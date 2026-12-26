@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
+import gst from '../src/util.js';
 
 test('operations: purchases, stock, sales, accounts, reports and persistence', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'sithee-operations-'));
@@ -95,8 +96,13 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
       assert.equal(statement.closing, 0); assert.equal(statement.entries.length, 4);
       assert.equal((await stock(product.id)).quantity, 15);
     });
-    await t.test('interstate purchases split tax using the supplier state', async () => {
-      const s = (await request('/api/suppliers', 'POST', { name: 'Interstate supplier', state_code: '29' }, 201)).supplier;
+    await t.test('interstate purchases use the state code from the supplier GSTIN', async () => {
+      const { states } = await request('/api/meta');
+      const expected = { '29': 'Karnataka', '30': 'Goa', '31': 'Lakshadweep', '32': 'Kerala', '33': 'Tamil Nadu' };
+      for (const [code, name] of Object.entries(expected)) assert.equal(states[code], name);
+      const gstin = gst.makeGstin('29', 'AAECS1234F');
+      const s = (await request('/api/suppliers', 'POST', { name: 'Interstate supplier', gstin, state_code: '33' }, 201)).supplier;
+      assert.equal(s.state_code, '29');
       const p = (await request('/api/purchases', 'POST', { supplierId: s.id, invoiceNo: 'KA-100', purchaseDate: today, items: [{ productId: other.id, qty: 2, rate: 30 }] }, 201)).purchase;
       assert.equal(p.cgst, 0); assert.equal(p.sgst, 0); assert.equal(p.igst, 7.2); assert.equal(p.total, 67);
       await request(`/api/purchases/${p.id}/receive`, 'POST', {}, 201);

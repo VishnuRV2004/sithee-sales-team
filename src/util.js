@@ -11,16 +11,14 @@ const STATES = {
   "17": "Meghalaya", "18": "Assam", "19": "West Bengal", "20": "Jharkhand",
   "21": "Odisha", "22": "Chhattisgarh", "23": "Madhya Pradesh", "24": "Gujarat",
   "25": "Daman & Diu", "26": "Dadra & Nagar Haveli and Daman & Diu", "27": "Maharashtra",
-  "28": "Karnataka", "29": "Goa", "30": "Lakshadweep", "31": "Kerala",
-  "32": "Tamil Nadu", "33": "Tamil Nadu", "34": "Puducherry", "35": "Andaman & Nicobar Islands",
+  "28": "Andhra Pradesh (before division)", "29": "Karnataka", "30": "Goa", "31": "Lakshadweep",
+  "32": "Kerala", "33": "Tamil Nadu", "34": "Puducherry", "35": "Andaman & Nicobar Islands",
   "36": "Telangana", "37": "Andhra Pradesh", "38": "Ladakh",
   "97": "Other Territory"
 };
-/* GSTN's canonical code for Tamil Nadu is 33; 32 is used on some old masters. */
 const STATE_NAME_TO_CODE = (() => {
   const map = {};
   for (const [code, name] of Object.entries(STATES)) {
-    if (code === "32") continue; // prefer 33 for Tamil Nadu
     map[name.toUpperCase()] = code;
   }
   return map;

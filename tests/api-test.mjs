@@ -180,8 +180,8 @@ async function login(user, pass) {
     /* inter-state IRN payload */
     const kerala = await req("/api/bills/TXN-1046/irn-payload");
     ok(kerala.status === 200 && kerala.json.validation.ok, "inter-state IRN payload validates", kerala.text);
-    ok(kerala.json.payload.SellerDtls.Stcd === 33 && kerala.json.payload.BuyerDtls.Pos === 31 && kerala.json.payload.ValDtls.IgstVal === 13200,
-      "IRN payload carries place of supply and IGST", JSON.stringify(kerala.json.payload.ValDtls));
+    ok(kerala.json.payload.SellerDtls.Stcd === 33 && kerala.json.payload.BuyerDtls.Pos === 32 && kerala.json.payload.ValDtls.IgstVal === 13200,
+      "IRN payload carries Kerala place of supply and IGST", JSON.stringify({ placeOfSupply: kerala.json.payload.BuyerDtls.Pos, igst: kerala.json.payload.ValDtls.IgstVal }));
 
     /* customer create/edit */
     await login("prep", "prep123");
