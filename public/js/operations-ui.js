@@ -9,10 +9,14 @@ export const option = (value, label, chosen) => `<option value="${esc(value)}" $
 export const tabs = (items, active) => `<nav class="ops-tabs no-print" aria-label="Module sections">${items.map(i => `<a class="btn ${active === i.key ? 'btn-primary' : ''}" href="${i.href}" ${active === i.key ? 'aria-current="page"' : ''}>${esc(i.label)}</a>`).join('')}</nav>`;
 export const table = (headers, rows, empty = 'No records yet') => rows.length ? `<div class="table-wrap"><table class="table"><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : `<div class="empty">${esc(empty)}</div>`;
 export const kpi = (label, value, sub = '') => `<div class="kpi"><div class="kpi-label">${esc(label)}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${esc(sub)}</div></div>`;
+export const simpleHeader = (title, help, actions = '') => `<div class="page-head"><div><h1 class="page-title">${esc(title)}</h1><p class="page-sub">${esc(help)}</p></div><div class="btn-row no-print">${actions}</div></div>`;
+export const simpleSteps = labels => `<ol class="simple-steps no-print" aria-label="How this page works">${labels.map((label, index) => `<li><span>${index + 1}</span>${esc(label)}</li>`).join('')}</ol>`;
+export const simpleEmpty = (title, help = '') => `<div class="simple-empty"><h3>${esc(title)}</h3>${help ? `<p>${esc(help)}</p>` : ''}</div>`;
+export const signedMoney = n => (Number(n) < 0 ? '−' : '') + money2(Math.abs(Number(n) || 0));
 export function formModal({ title, body, submit = 'Save', onSubmit, size = '' }) {
   const previousFocus = document.activeElement;
   const id = 'ops-form-' + Math.random().toString(36).slice(2);
-  const modal = openModal({ title, size,
+  const modal = openModal({ title, size: `${size} simple-dialog`,
     body: `<form id="${id}"><div class="form-error" role="alert" data-error hidden></div>${body}</form>`,
     footer: `<button class="btn" data-close>Cancel</button><button class="btn btn-primary" type="submit" form="${id}">${esc(submit)}</button>`,
     onClose: () => { if (previousFocus?.isConnected) previousFocus.focus(); } });
@@ -38,9 +42,9 @@ export function formModal({ title, body, submit = 'Save', onSubmit, size = '' })
 }
 export function paymentDialog(type, doc, refresh) {
   const customer = type === 'customer';
-  formModal({ title: `${customer ? 'Record receipt' : 'Record payment'} · ${doc.invoiceNo || doc.invoice_no || doc.id}`,
-    submit: customer ? 'Record receipt' : 'Record payment',
-    body: `<p class="help-note">Outstanding ${money2(doc.outstanding)}</p><div class="form-grid">${field('Amount', 'amount', doc.outstanding, 'number', 'min="0.01" step="0.01" required')}${field('Date', customer ? 'receiptDate' : 'paymentDate', todayISO(), 'date', 'required')}${field('Bank / cash reference', 'reference', '', 'text', 'required minlength="3" maxlength="100"')}</div>`,
+  formModal({ title: `${customer ? 'Money received' : 'Payment made'} · ${doc.invoiceNo || doc.invoice_no || doc.id}`,
+    submit: customer ? 'Save money received' : 'Save payment',
+    body: `<p class="simple-form-help">${customer ? 'The customer still owes' : 'You still owe the supplier'} <b>${money2(doc.outstanding)}</b>. Enter the payment you have already received or made.</p><div class="form-grid">${field('How much?', 'amount', doc.outstanding, 'number', 'min="0.01" step="0.01" required')}${field('Payment date', customer ? 'receiptDate' : 'paymentDate', todayISO(), 'date', 'required')}${field('Payment reference (bank, UPI or cash)', 'reference', '', 'text', 'required minlength="3" maxlength="100"')}</div>`,
     onSubmit: async values => { await post(customer ? `/api/accounts/receipts/${doc.id}` : `/api/purchases/${doc.id}/payments`, values); toast(customer ? 'Receipt recorded' : 'Payment recorded'); await refresh(); }
   });
 }
@@ -53,10 +57,14 @@ export function creditDialog(doc, refresh) {
 export function bindSearch(root, input, rows, count) {
   const el = root.querySelector(input);
   if (!el) return;
+  const section = el.closest('.simple-section');
+  const status = section ? document.createElement('p') : null;
+  if (status) { status.className = 'simple-help'; status.setAttribute('role', 'status'); status.hidden = true; section.append(status); }
   el.oninput = () => {
     let visible = 0;
     root.querySelectorAll(rows).forEach(row => { row.hidden = !row.textContent.toLowerCase().includes(el.value.trim().toLowerCase()); if (!row.hidden) visible++; });
     if (count) root.querySelector(count).textContent = `${visible} records`;
+    if (status) { status.hidden = visible > 0 || !el.value.trim(); status.textContent = 'No matches. Try another name.'; }
   };
 }
 export async function exported(action) { try { await action(); toast('CSV exported'); } catch (e) { toast(e.message, 'err'); } }

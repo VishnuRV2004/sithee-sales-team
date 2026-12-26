@@ -49,7 +49,7 @@ database after startup or drop the tables.
 
 ### Inventory, purchasing, credit accounts and reports
 
-The existing sales system now includes four connected workspaces:
+The existing sales system now includes four connected workspaces. Each page uses plain labels, large controls and a three-step guide. Product, purchase and account cards show the next action first, with extra details and downloads in expandable sections. The layout adapts to phones.
 
 | Workspace | Functions |
 | --- | --- |
@@ -62,13 +62,13 @@ Login 1 manages these records. The owner can inspect inventory, purchases, accou
 
 **Starting stock:** products from older installations remain untracked until an opening balance, stock setting or purchase receipt is recorded. Opening balances are entered from the physical count. Historical invoices are preserved without inventing stock history. Once tracking starts, posting a sale deducts its product quantities; insufficient stock rolls back the entire posting. Draft sales do not reserve stock. Stock units cannot be changed after tracking starts.
 
-**Purchases:** save a draft, add the supplier invoice number, then choose **Receive** after all goods arrive. Receipt updates stock and the supplier payable in one transaction. A supplier invoice cannot be received twice. Received purchases are locked; cancellation is available for drafts. This workflow records a full receipt rather than partial deliveries.
+**Purchases:** choose **Add purchase**, save a draft, add the supplier invoice number, then choose **Goods have arrived** after all goods arrive. The confirmation updates stock and the supplier payable in one transaction. A supplier invoice cannot be received twice. Received purchases are locked; cancellation is available for drafts. This workflow records a full receipt rather than partial deliveries.
 
 **Credit accounts:** use Accounts to record receipts against posted sales and payments against received purchases, with a date and bank/cash reference. Overpayments and duplicate references on the same invoice are rejected. Customer credit notes come from the bill record; supplier credit notes can be entered from Accounts or the purchase record. Credits reduce the account balance and can create an account credit after an invoice has already been paid. Goods returned under a credit note are entered separately as stock adjustments. These entries record payments made outside the application.
 
 Customer due dates default to the invoice's numeric day-based payment terms and can be set explicitly in Accounts. Supplier due dates are entered on the purchase draft. Statements include invoices, receipts/payments and credits, with an opening balance for the selected date range. The invoice balances beneath a statement remain current.
 
-Report date filters apply to invoice, payment and credit activity. Stock valuation and receivable/payable balances show the current position. The movement ledger displays and exports the latest 1,000 matching movements.
+Report date filters apply to invoice, payment and credit activity, with shortcuts for Today, This month and All dates. Stock valuation and receivable/payable balances show the current position. The movement ledger displays and exports the latest 1,000 matching movements. The Tax (GST) report has its own whole-month selector; its download is clearly labelled as the full sales register.
 
 ### Billing print option
 

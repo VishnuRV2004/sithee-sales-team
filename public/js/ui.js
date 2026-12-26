@@ -131,7 +131,7 @@ export function openModal({ title, subtitle, body, footer = "", size = "", onMou
   backdrop.innerHTML = `
     <div class="modal ${size}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="modal-head">
-        <div><h3>${title}</h3>${subtitle ? `<p>${subtitle}</p>` : ""}</div>
+        <div><h3>${esc(title)}</h3>${subtitle ? `<p>${subtitle}</p>` : ""}</div>
         <button class="btn btn-ghost icon-btn modal-close" data-close aria-label="Close">${icon("x")}</button>
       </div>
       <div class="modal-body">${body}</div>
