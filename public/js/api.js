@@ -1,0 +1,53 @@
+/* API client — same-origin fetch with cookies and JSON error handling. */
+
+export class ApiError extends Error {
+  constructor(message, status, body) {
+    super(message);
+    this.status = status;
+    this.body = body;
+  }
+}
+
+async function parse(res) {
+  const text = await res.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch (_) { json = null; }
+  return { res, text, json };
+}
+
+export async function api(path, { method = "GET", body, raw = false, signal } = {}) {
+  const headers = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const res = await fetch(path, {
+    method, headers, credentials: "same-origin",
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal
+  });
+  if (res.status === 401) {
+    window.dispatchEvent(new CustomEvent("auth:expired"));
+  }
+  const out = await parse(res);
+  if (!res.ok) {
+    const msg = (out.json && (out.json.error || out.json.message)) || `Request failed (${res.status})`;
+    throw new ApiError(msg, res.status, out.json);
+  }
+  return raw ? out : out.json;
+}
+
+export const get = (path, opts) => api(path, { ...opts, method: "GET" });
+export const post = (path, body, opts) => api(path, { ...opts, method: "POST", body });
+export const put = (path, body, opts) => api(path, { ...opts, method: "PUT", body });
+
+export async function downloadCsv(path, filename) {
+  const res = await fetch(path, { credentials: "same-origin" });
+  if (!res.ok) throw new ApiError("Export failed", res.status);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}

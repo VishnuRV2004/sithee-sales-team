@@ -1,0 +1,323 @@
+/* App bootstrap, authentication, navigation and hash router. */
+
+import { api, get, post } from "./api.js";
+import {
+  esc, icon, toast, openModal, confirmDialog, roleLabel, fmtDate, todayISO, statusPill
+} from "./ui.js";
+import * as dashboard from "./views/dashboard.js";
+import * as bills from "./views/bills.js";
+import * as billDetail from "./views/bill-detail.js";
+import * as preparation from "./views/preparation.js";
+import * as newBill from "./views/new-bill.js";
+import * as owner from "./views/owner.js";
+import * as reports from "./views/reports.js";
+import * as customers from "./views/customers.js";
+import * as documents from "./views/documents.js";
+import * as audit from "./views/audit.js";
+import * as settings from "./views/settings.js";
+import * as invoice from "./views/invoice.js";
+
+export const state = {
+  user: null,
+  company: null,
+  meta: null,
+  gstMode: "sandbox",
+  theme: "light"
+};
+
+const routes = [
+  { pattern: /^\/?$/, view: "home" },
+  { pattern: /^\/dashboard$/, view: "dashboard", title: "Dashboard", roles: ["l1", "admin"] },
+  { pattern: /^\/bills$/, view: "bills", title: "Sales register", roles: ["l1", "l2", "l3", "admin"] },
+  { pattern: /^\/bills\/([^/]+)$/, view: "bill", title: "Bill record", roles: ["l1", "l2", "l3", "admin"] },
+  { pattern: /^\/preparation$/, view: "preparation", title: "Bill preparation", roles: ["l1", "l2", "admin"] },
+  { pattern: /^\/new-bill$/, view: "new-bill", title: "New bill", roles: ["l1", "l2", "admin"] },
+  { pattern: /^\/owner$/, view: "owner", title: "Owner view", roles: ["l3", "l1", "admin"] },
+  { pattern: /^\/reports$/, view: "reports", title: "GST reports", roles: ["l1", "l3", "admin"] },
+  { pattern: /^\/documents$/, view: "documents", title: "Documents", roles: ["l1", "l3", "admin"] },
+  { pattern: /^\/customers$/, view: "customers", title: "Customers", roles: ["l1", "l2", "l3", "admin"] },
+  { pattern: /^\/audit$/, view: "audit", title: "Audit trail", roles: ["l1", "l3", "admin"] },
+  { pattern: /^\/settings$/, view: "settings", title: "Settings", roles: ["l1", "admin"] },
+  { pattern: /^\/invoice\/([^/]+)$/, view: "invoice", title: "Invoice", roles: ["l1", "l2", "l3", "admin"], bare: true }
+];
+
+const navFor = {
+  l1: [
+    { label: "Dashboard", icon: "dashboard", href: "#/dashboard" },
+    { label: "New bill", icon: "plus", href: "#/new-bill" },
+    { label: "Bill preparation", icon: "preparation", href: "#/preparation", count: "preparing" },
+    { label: "Review queue", icon: "review", href: "#/bills?status=awaiting", count: "pending" },
+    { label: "Sales register", icon: "register", href: "#/bills" },
+    { label: "Documents", icon: "documents", href: "#/documents" },
+    { label: "Customers", icon: "customers", href: "#/customers" },
+    { label: "GST reports", icon: "reports", href: "#/reports" },
+    { label: "Audit trail", icon: "audit", href: "#/audit" },
+    { label: "Settings", icon: "settings", href: "#/settings" }
+  ],
+  l2: [
+    { label: "Bill preparation", icon: "preparation", href: "#/preparation", count: "preparing" },
+    { label: "New bill", icon: "plus", href: "#/new-bill" },
+    { label: "Customers", icon: "customers", href: "#/customers" },
+    { label: "Sales register", icon: "register", href: "#/bills" }
+  ],
+  l3: [
+    { label: "Owner dashboard", icon: "owner", href: "#/owner" },
+    { label: "Sales register", icon: "register", href: "#/bills" },
+    { label: "GST reports", icon: "reports", href: "#/reports" },
+    { label: "Audit trail", icon: "audit", href: "#/audit" }
+  ]
+};
+navFor.admin = navFor.l1;
+
+const viewModules = {
+  dashboard, bills, bill: billDetail, preparation, "new-bill": newBill,
+  owner, reports, customers, documents, audit, settings, invoice
+};
+
+const $ = id => document.getElementById(id);
+
+/* ---------------- theme ---------------- */
+function applyTheme() {
+  const saved = localStorage.getItem("sithee-theme");
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  state.theme = saved || (prefersDark ? "dark" : "light");
+  document.documentElement.dataset.theme = state.theme;
+}
+applyTheme();
+document.getElementById("theme-btn").addEventListener("click", () => {
+  state.theme = state.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = state.theme;
+  localStorage.setItem("sithee-theme", state.theme);
+});
+
+/* ---------------- auth ---------------- */
+async function showLogin(message = "") {
+  state.user = null;
+  $("app").hidden = true;
+  $("login").style.display = "grid";
+  const err = $("login-error");
+  if (message) { err.textContent = message; err.hidden = false; }
+  else err.hidden = true;
+  $("login-user").focus();
+}
+
+async function bootApp(user) {
+  state.user = user;
+  $("login").style.display = "none";
+  $("app").hidden = false;
+  const me = await api("/api/auth/me");
+  state.company = me.company;
+  state.gstMode = me.gstMode;
+  await refreshMeta();
+  renderShell();
+  if (!location.hash || location.hash === "#/") {
+    const home = { l1: "#/dashboard", l2: "#/preparation", l3: "#/owner", admin: "#/dashboard" }[user.role] || "#/dashboard";
+    location.hash = home;
+  } else {
+    route();
+  }
+}
+
+export async function refreshMeta() {
+  try {
+    state.meta = await api("/api/meta");
+    state.company = state.meta.company;
+    state.gstMode = state.meta.gstMode;
+    renderNav();
+    renderTopbar();
+  } catch (e) { /* ignore */ }
+}
+
+function renderShell() {
+  renderNav();
+  renderTopbar();
+  $("user-name").textContent = state.user.name;
+  $("user-role").textContent = roleLabel(state.user.role);
+  $("avatar").textContent = (state.user.name || state.user.username).trim().charAt(0).toUpperCase();
+  $("logout-btn").onclick = logout;
+  $("profile-btn").onclick = changePassword;
+  $("user-btn").onclick = e => {
+    e.stopPropagation();
+    $("user-dropdown").hidden = !$("user-dropdown").hidden;
+  };
+  document.addEventListener("click", e => {
+    if (!e.target.closest("#user-menu")) $("user-dropdown").hidden = true;
+  });
+  $("menu-btn").onclick = () => document.body.classList.toggle("nav-open");
+  document.addEventListener("click", e => {
+    if (document.body.classList.contains("nav-open") && !e.target.closest("#sidebar") && !e.target.closest("#menu-btn")) {
+      document.body.classList.remove("nav-open");
+    }
+  });
+}
+
+function renderNav() {
+  const items = navFor[state.user.role] || [];
+  const counts = state.meta?.counts || {};
+  $("nav").innerHTML = items.map(it => `
+    <button class="nav-item" data-href="${it.href}">
+      ${icon(it.icon)}<span>${it.label}</span>
+      ${it.count && counts[it.count] != null ? `<span class="nav-count">${counts[it.count]}</span>` : ""}
+    </button>`).join("");
+  $("nav").querySelectorAll(".nav-item").forEach(btn => {
+    btn.onclick = () => {
+      document.body.classList.remove("nav-open");
+      location.hash = btn.dataset.href.slice(1);
+    };
+  });
+  markNav();
+}
+
+function markNav() {
+  const raw = (location.hash || "#/").slice(1);
+  const [path, queryPart] = raw.split("?");
+  const query = new URLSearchParams(queryPart || "");
+  $("nav").querySelectorAll(".nav-item").forEach(btn => {
+    const href = btn.dataset.href.replace(/^#/, "");
+    const [hrefPath, hrefQuery] = href.split("?");
+    const hrefStatus = new URLSearchParams(hrefQuery || "").get("status") || "";
+    let on = href === raw;
+    if (!on && path === "/bills" && hrefPath === "/bills") {
+      on = (query.get("status") || "") === hrefStatus;
+    }
+    if (!on && path.startsWith("/bills/") && hrefPath === "/bills" && !hrefStatus) on = true;
+    btn.classList.toggle("on", on);
+  });
+}
+
+function renderTopbar() {
+  $("gst-mode").innerHTML = `${icon("shield")} ${state.gstMode === "sandbox" ? "Sandbox mode" : "Live integration"}`;
+  $("mode-chip").className = "mode-chip" + (state.gstMode === "sandbox" ? "" : " live");
+  $("mode-chip").textContent = state.gstMode === "sandbox" ? "Sandbox" : "Live";
+  $("topbar-date").textContent = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Calcutta", weekday: "short", day: "2-digit", month: "short", year: "numeric" }).format(new Date());
+}
+
+async function logout() {
+  await post("/api/auth/logout").catch(() => {});
+  showLogin();
+  location.hash = "";
+}
+
+function changePassword() {
+  $("user-dropdown").hidden = true;
+  const { root, close } = openModal({
+    title: "Change password",
+    subtitle: "Use at least 8 characters. All active sessions stay signed in until they expire.",
+    body: `
+      <div class="form-grid">
+        <label class="field span-2"><span>Current password</span><input class="input" type="password" name="current" autocomplete="current-password"></label>
+        <label class="field"><span>New password</span><input class="input" type="password" name="next" autocomplete="new-password"></label>
+        <label class="field"><span>Re-enter new password</span><input class="input" type="password" name="confirm" autocomplete="new-password"></label>
+      </div>`,
+    footer: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-primary" data-save>Update password</button>`
+  });
+  root.querySelector("[data-cancel]").onclick = close;
+  root.querySelector("[data-save]").onclick = async e => {
+    const v = {};
+    root.querySelectorAll("[name]").forEach(el => { v[el.name] = el.value; });
+    if (v.next !== v.confirm) return toast("Passwords do not match", "err");
+    if (v.next.length < 8) return toast("New password must be at least 8 characters", "err");
+    try {
+      await post("/api/auth/password", { current: v.current, next: v.next });
+      toast("Password changed");
+      close();
+    } catch (err) { toast(err.message, "err"); }
+  };
+}
+
+/* ---------------- login form ---------------- */
+$("login-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const btn = $("login-btn");
+  const old = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = "Signing in…";
+  try {
+    const res = await post("/api/auth/login", {
+      username: $("login-user").value.trim(),
+      password: $("login-pass").value
+    });
+    $("login-pass").value = "";
+    await bootApp(res.user);
+  } catch (err) {
+    const el = $("login-error");
+    el.textContent = err.message || "Sign-in failed";
+    el.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = old;
+  }
+});
+document.querySelectorAll(".demo-row").forEach(row => {
+  row.onclick = () => {
+    $("login-user").value = row.dataset.u;
+    $("login-pass").value = row.dataset.p;
+    $("login-form").requestSubmit();
+  };
+});
+$("toggle-pass").onclick = () => {
+  const input = $("login-pass");
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  $("toggle-pass").textContent = show ? "Hide" : "Show";
+};
+window.addEventListener("auth:expired", () => showLogin("Your session has expired. Sign in again."));
+
+/* ---------------- router ---------------- */
+function parseHash() {
+  const raw = (location.hash || "#/").slice(1);
+  const [pathPart, queryPart] = raw.split("?");
+  const query = Object.fromEntries(new URLSearchParams(queryPart || ""));
+  const path = pathPart.startsWith("/") ? pathPart : "/" + pathPart;
+  return { path, query };
+}
+
+async function route() {
+  if (!state.user) return;
+  const { path, query } = parseHash();
+  const match = routes.find(r => r.pattern.test(path));
+  if (!match) {
+    $("view").innerHTML = `<div class="card card-pad"><h2>Page not found</h2><p class="muted mt-1">The page you requested does not exist.</p><p class="mt-2"><a class="btn btn-primary" href="#/dashboard">Go to dashboard</a></p></div>`;
+    return;
+  }
+  if (match.roles && !match.roles.includes(state.user.role)) {
+    $("view").innerHTML = `<div class="card card-pad"><h2>Not permitted</h2><p class="muted mt-1">Your role (${roleLabel(state.user.role)}) cannot open this page.</p><p class="mt-2"><a class="btn btn-primary" href="#/dashboard">Go to dashboard</a></p></div>`;
+    return;
+  }
+  const modalRoot = $("modal-root");
+  if (modalRoot) modalRoot.innerHTML = "";
+  document.body.style.overflow = "";
+  const title = match.title || "Sithee";
+  $("crumb").textContent = title;
+  document.title = `${title} · Sithee Noodles`;
+  markNav();
+  $("view").innerHTML = `<div class="loading-state">${icon("refresh", 20)} Loading…</div>`;
+  try {
+    const view = viewModules[match.view];
+    const params = {};
+    if (match.pattern.source.includes("([^/]+)")) {
+      const m = path.match(match.pattern);
+      params.id = m[1];
+    }
+    await view.render($("view"), { params, query, state, refreshMeta });
+  } catch (err) {
+    console.error(err);
+    if (err.status === 401) return;
+    $("view").innerHTML = `<div class="card card-pad"><div class="alert-strip danger">${icon("warning")}<div><b>Something went wrong</b><div>${esc(err.message || "Unable to load this page")}</div></div></div><button class="btn mt-2" id="retry-btn">Retry</button></div>`;
+    const retry = $("retry-btn");
+    if (retry) retry.onclick = () => location.reload();
+  }
+  window.scrollTo({ top: 0 });
+}
+
+window.addEventListener("hashchange", () => { if (state.user) route(); });
+
+/* ---------------- boot ---------------- */
+(async function boot() {
+  try {
+    const me = await api("/api/auth/me");
+    await bootApp(me.user);
+  } catch (_) {
+    showLogin();
+  }
+})();

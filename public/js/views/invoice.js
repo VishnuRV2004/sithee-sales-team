@@ -1,0 +1,139 @@
+/* Printable GST tax invoice with IRN and signed QR. */
+
+import { get } from "../api.js";
+import {
+  esc, money, money2, fmtDate, fmtDateTime, icon, amountInWords
+} from "../ui.js";
+
+export async function render(root, ctx) {
+  const id = ctx.params.id;
+  let data;
+  try {
+    data = await get(`/api/bills/${id}`);
+  } catch (e) {
+    root.innerHTML = `<div class="card card-pad"><h2>Invoice not available</h2><p class="muted">${esc(e.message)}</p></div>`;
+    return;
+  }
+  const b = data.bill;
+  const c = ctx.state.company;
+  const states = ctx.state.meta?.states || {};
+  const posted = b.status === "posted";
+  const hasIrn = b.irn && b.irnStatus === "ACT";
+
+  const items = b.items.map((it, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><b>${esc(it.description)}</b><br><span class="tiny">HSN ${esc(it.hsn)} · ${esc(it.unit)}</span></td>
+      <td class="num">${Number(it.qty).toLocaleString("en-IN")}</td>
+      <td class="num">${money2(it.rate)}</td>
+      <td class="num">${money2(it.discount || 0)}</td>
+      <td class="num">${money2(it.taxable)}</td>
+      <td class="num">${it.cgstAmount ? `${num2(it.cgstRate)}<br>${money2(it.cgstAmount)}` : "—"}</td>
+      <td class="num">${it.sgstAmount ? `${num2(it.sgstRate)}<br>${money2(it.sgstAmount)}` : "—"}</td>
+      <td class="num">${it.igstAmount ? `${num2(it.igstRate)}<br>${money2(it.igstAmount)}` : "—"}</td>
+      <td class="num strong">${money2(it.amount)}</td>
+    </tr>`).join("");
+
+  const taxWords = b.igst ? "IGST" : "CGST + SGST";
+  root.innerHTML = `
+    <div class="print-page">
+      <div class="print-toolbar">
+        <a class="btn btn-sm" href="#/bills/${b.id}">${icon("arrowRight")} Back to record</a>
+        <div class="btn-row">
+          ${!posted ? `<span class="pill warn">Draft — not an issued invoice</span>` : `<span class="pill ok">Posted invoice</span>`}
+          <button class="btn btn-primary" id="print-btn">${icon("print")} Print / Save PDF</button>
+        </div>
+      </div>
+
+      <div class="invoice-sheet">
+        ${!posted ? `<div class="inv-watermark"><span>DRAFT</span></div>` : ""}
+        <div class="inv-head">
+          <div class="inv-brand">
+            <div class="brand-mark">SN</div>
+            <div>
+              <b>${esc(c.tradeName || c.legalName)}</b>
+              <small>${esc(c.legalName)}</small>
+              <div class="inv-address">${esc(c.address1)}, ${esc(c.address2)}, ${esc(c.city)} — ${esc(c.pin)}<br>GSTIN: <span class="mono">${esc(c.gstin)}</span> · Ph: ${esc(c.phone)}</div>
+            </div>
+          </div>
+          <div class="inv-title">
+            <h1>${b.igst ? "Tax Invoice" : "Tax Invoice"}</h1>
+            <div class="tagline">${b.igst ? "Inter-state supply" : "Intra-state supply"} · ${taxWords}</div>
+            <div class="inv-meta">
+              Invoice no. <b>${esc(b.invoiceNo || b.id)}</b><br>
+              Dated <b>${fmtDate(b.invoiceDate)}</b><br>
+              Place of supply <b>${esc(states[b.placeOfSupply] || b.placeOfSupply)} (${esc(b.placeOfSupply)})</b>
+            </div>
+          </div>
+        </div>
+
+        <div class="inv-parties">
+          <div class="party">
+            <h4>Sold by (supplier)</h4>
+            <b>${esc(c.legalName)}</b>
+            <p>${esc(c.address1)}, ${esc(c.address2)}, ${esc(c.city)} — ${esc(c.pin)}<br>
+              State: ${esc(states[c.stateCode] || c.stateCode)} · Ph: ${esc(c.phone)}</p>
+            <div class="gstin">GSTIN ${esc(c.gstin)}</div>
+          </div>
+          <div class="party">
+            <h4>Buyer / billed to</h4>
+            <b>${esc(b.customerName)}</b>
+            <p>${esc(b.customerAddress || "—")}<br>
+              State: ${esc(states[b.placeOfSupply] || b.placeOfSupply)} ${b.customerPhone ? "· Ph: " + esc(b.customerPhone) : ""}</p>
+            <div class="gstin">GSTIN ${b.customerGstin ? esc(b.customerGstin) : "URP (unregistered)"}</div>
+          </div>
+        </div>
+
+        <table class="inv-items">
+          <thead><tr>
+            <th style="width:4%">#</th><th style="width:28%">Description</th><th class="num" style="width:7%">Qty</th>
+            <th class="num" style="width:8%">Rate</th><th class="num" style="width:8%">Disc.</th><th class="num" style="width:9%">Taxable</th>
+            <th class="num" style="width:8%">CGST</th><th class="num" style="width:8%">SGST</th><th class="num" style="width:8%">IGST</th><th class="num" style="width:10%">Amount</th>
+          </tr></thead>
+          <tbody>${items}</tbody>
+        </table>
+
+        <div class="inv-totals">
+          <div class="inv-words"><b>Amount in words</b>${esc(amountInWords(b.total))}</div>
+          <div class="inv-sum">
+            <div class="line"><span>Taxable value</span><span>${money2(b.taxable)}</span></div>
+            ${b.cgst ? `<div class="line"><span>CGST</span><span>${money2(b.cgst)}</span></div>` : ""}
+            ${b.sgst ? `<div class="line"><span>SGST</span><span>${money2(b.sgst)}</span></div>` : ""}
+            ${b.igst ? `<div class="line"><span>IGST</span><span>${money2(b.igst)}</span></div>` : ""}
+            ${b.discount ? `<div class="line"><span>Discount</span><span>${money2(b.discount)}</span></div>` : ""}
+            <div class="line"><span>Round-off</span><span>${money2(b.roundOff)}</span></div>
+            <div class="line grand"><span>Total invoice value</span><span>${money(b.total)}</span></div>
+          </div>
+        </div>
+
+        <div class="inv-foot">
+          <div class="inv-bank">
+            <b>Bank details</b><br>
+            ${esc(c.bankName)} · A/c ${esc(c.accountNo)}<br>
+            IFSC: <span class="mono">${esc(c.ifsc)}</span><br>
+            ${b.paymentTerms ? "Payment terms: " + esc(b.paymentTerms) : ""}
+          </div>
+          <div class="inv-qr">
+            ${hasIrn ? `<img src="/api/bills/${b.id}/qr.svg" alt="GST e-invoice signed QR">
+              <small>Signed QR — verify at einvoice1.gst.gov.in</small>` : `<div class="tiny muted" style="width:130px;padding:40px 8px;text-align:center">Signed QR is added when the IRN is generated.</div>`}
+          </div>
+          <div class="inv-sign">
+            <b>For ${esc(c.tradeName || c.legalName)}</b><br>
+            <span>Authorised signatory</span>
+            <div style="margin-top:26px;border-top:1px solid #17211f;width:160px"></div>
+          </div>
+        </div>
+
+        ${hasIrn ? `<div class="inv-note">
+          <b>e-Invoice details:</b> IRN <span class="mono">${esc(b.irn)}</span> · Ack no. <span class="mono">${esc(b.ackNo)}</span> · Ack dt ${esc(b.ackDt)}${b.ewbNo ? ` · E-way bill ${esc(b.ewbNo)} valid till ${fmtDateTime(b.ewbValidTill)}` : ""}<br>
+          This is a computer-generated invoice. IRN is obtained from the GSTN Invoice Registration Portal and the signed QR is embedded.
+        </div>` : `<div class="inv-note">This invoice is not yet registered with the IRP. IRN and signed QR are added after generation.</div>`}
+
+        ${b.creditNotes.length ? `<div class="inv-note"><b>Credit notes linked:</b> ${b.creditNotes.map(cn => `${esc(cn.cn_no)} (−${money(cn.amount)})`).join(", ")}</div>` : ""}
+      </div>
+    </div>`;
+
+  root.querySelector("#print-btn").onclick = () => window.print();
+}
+
+function num2(n) { return (Math.round(Number(n) * 100) / 100).toString(); }
