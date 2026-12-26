@@ -72,6 +72,8 @@ Report date filters apply to invoice, payment and credit activity. Stock valuati
 
 ### Billing print option
 
+The **New bill** page uses three steps: choose a customer, add products and quantities, then check the total and save. Catalog prices and GST fill in automatically. Extra details contain the bill date, payment terms, notes and optional attachment. After saving, a confirmation screen offers draft printing, continued editing and sending the bill to Main records for checking. The saved server total is shown on confirmation.
+
 Choose **Print invoice** on a posted bill, in the sales register or in Accounts. Draft bills have **Print draft** and retain their draft watermark. The invoice page provides **Print / Save PDF**, using A4 print styles that hide navigation and repeat item headers across pages. The printer or PDF destination is selected in the browser print dialog.
 
 ### Local regression checks
@@ -80,6 +82,7 @@ All of these commands run against temporary test databases, leaving the working 
 
 ```bash
 npm run test:operations
+npm run test:billing
 npm run test:regeneration
 npm run test:api:isolated
 ```

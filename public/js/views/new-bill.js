@@ -1,397 +1,217 @@
-/* Login 2 — create or edit an original bill with live GST totals. */
+import { get, post, put } from '../api.js';
+import { esc, money2, icon, todayISO, amountInWords } from '../ui.js';
+import { billingTotals } from '../billing-totals.js';
 
-import { get, post, put } from "../api.js";
-import {
-  esc, money, money2, num, icon, toast, fmtDate, todayISO
-} from "../ui.js";
+const blankItem = () => ({ description: '', hsn: '', unit: 'PCS', qty: 1, rate: 0, gstRate: 0 });
 
 export async function render(root, ctx) {
-  console.log("newbill start", root && root.id);
-  const editId = ctx.query.id;
   let editing = null;
-  if (editId) {
-    try {
-      const res = await get(`/api/bills/${editId}`);
-      editing = res.bill;
-      if (editing.status !== "preparing" || editing.activeRegenerationId) {
-        toast(editing.activeRegenerationId && ctx.state.user.role !== "l1" ? "Discard the regenerated draft in Login 2 before editing" : "This bill cannot be edited here. Open its record to continue.", "warn");
-        location.hash = "#/bills/" + editId;
-        return;
-      }
-    } catch (e) {
-      toast(e.message, "err");
-      location.hash = "#/preparation";
+  if (ctx.query.id) {
+    const data = await get('/api/bills/' + encodeURIComponent(ctx.query.id));
+    editing = data.bill;
+    if (editing.status !== 'preparing' || editing.activeRegenerationId) {
+      location.hash = '#/bills/' + editing.id;
       return;
     }
   }
-
-  const meta = ctx.state.meta;
-  const company = ctx.state.company;
-  const customers = meta.customers || [];
-  const products = meta.products || [];
-  const gstRates = meta.gstRates || [0, 0.1, 0.25, 1, 1.5, 3, 5, 7.5, 12, 18, 28];
-  const reviewThreshold = meta.thresholds?.review || 100000;
-
-  let customerId = editing?.customerId || "";
-  let discount = editing?.discount || 0;
-  let invoiceDate = editing?.invoiceDate || todayISO();
-  let paymentTerms = editing?.paymentTerms || "30 days credit";
-  let notes = editing?.notes || "";
-  let originalFile = null;
-  let originalFileName = "";
-  let items = (editing?.items || []).map(it => ({
-    ...(it.productId ? { productId: it.productId } : {}),
-    description: it.description, hsn: it.hsn, unit: it.unit || "PCS",
-    qty: it.qty, rate: it.rate, gstRate: it.gstRate
-  }));
-  if (!items.length) items = [{ description: "", hsn: "", unit: "PCS", qty: 1, rate: 0, gstRate: 12 }];
-
-  const customer = () => customers.find(c => c.id === Number(customerId));
+  const meta = ctx.state.meta || {}, company = ctx.state.company;
+  const customers = meta.customers || [], products = meta.products || [];
+  const items = editing ? editing.items.map(item => ({ ...item })) : [blankItem()];
+  const existingDiscount = Number(editing?.discount) || 0;
+  let savedBill = editing, originalFile = null, loadingFile = false, saving = false;
 
   root.innerHTML = `
-    <div class="page-head">
-      <div>
-        <div class="page-title">${editing ? "Edit draft" : "New original bill"}</div>
-        <div class="page-sub">${editing ? `${editing.id} · ${esc(editing.customerName)}${ctx.state.user.role === "l1" ? "" : ` · source bill preserved at ${money(editing.sourceValue)}`}` : "Enter the bill exactly as received. GST is computed on every line."}</div>
+    <div class="billing-page">
+      <div class="page-head">
+        <div><h1 class="page-title">${editing ? 'Edit bill' : 'Make a bill'}</h1><p class="page-sub">Choose a customer. Add products. We’ll do the maths.</p></div>
+        <a class="btn" href="#/preparation">Back to bills</a>
       </div>
-      <div class="btn-row">
-        <a class="btn" href="#/preparation">Back</a>
-        ${editing ? `<a class="btn" href="#/bills/${editing.id}">View record</a>` : ""}
-      </div>
-    </div>
-
-    <form id="bill-form" class="newbill-grid">
-      <div class="newbill-main">
-        <div class="card card-pad">
-          <div class="form-section-title">Customer</div>
-          <div class="customer-pick">
-            <select class="select" id="customer-select" name="customerId" required>
-              <option value="">Select a customer…</option>
-              ${customers.map(c => `<option value="${c.id}" ${Number(customerId) === c.id ? "selected" : ""}>${esc(c.name)}${c.gstin ? " · " + esc(c.gstin) : " · unregistered"}</option>`).join("")}
-            </select>
-            <a class="btn btn-sm" href="#/customers">${icon("plus")} New customer</a>
-          </div>
-          <div id="customer-card"></div>
-        </div>
-
-        <div class="items-editor">
-          <div class="items-editor-head">
-            <div><div class="card-title">Line items</div><div class="card-sub">Product master drives HSN and GST rate</div></div>
-            <button type="button" class="btn btn-sm" id="add-item">${icon("plus")} Add line</button>
-          </div>
-          <div id="items-list" style="overflow-x:auto"></div>
-          <div class="items-foot">
-            <div class="flex-between" style="width:100%;flex-wrap:wrap;gap:10px">
-              <div class="flex">
-                <span class="tiny muted">Invoice discount (₹)</span>
-                <input class="input num" id="discount" type="number" min="0" step="0.01" value="${esc(discount)}" style="width:130px">
+      <ol class="billing-steps" aria-label="Three steps to make a bill">
+        <li><span>1</span> Choose customer</li><li><span>2</span> Add products</li><li><span>3</span> Check and save</li>
+      </ol>
+      <form id="bill-form" class="billing-layout" novalidate>
+        <div class="billing-main">
+          <section class="billing-section" aria-labelledby="billing-customer-title">
+            <div class="billing-heading"><span class="billing-step-number">1</span><div><h2 id="billing-customer-title">Who is buying?</h2><p>Pick the customer’s name.</p></div></div>
+            <label class="field"><span>Customer name</span><select class="select" id="customer-select" required aria-describedby="customer-hint">
+              <option value="">Choose a customer</option>
+              ${customers.map(customer => `<option value="${customer.id}" ${customer.id === editing?.customerId ? 'selected' : ''}>${esc(customer.name)}</option>`).join('')}
+            </select></label>
+            <div id="customer-card" class="billing-customer-info"></div>
+            <p class="billing-help" id="customer-hint">Name missing? <a href="#/customers">Open customers</a> to add it.</p>
+          </section>
+          <section class="billing-section" aria-labelledby="billing-products-title">
+            <div class="billing-heading"><span class="billing-step-number">2</span><div><h2 id="billing-products-title">What are they buying?</h2><p>Choose a product and enter how many.</p></div></div>
+            <div id="items-list" class="billing-products"></div>
+            <button type="button" class="btn billing-add" id="add-item">${icon('plus')} Add another product</button>
+            <p class="billing-help">Prices and tax come from your product list.</p>
+          </section>
+          <details class="billing-section billing-extra" id="bill-extra">
+            <summary>Extra details <span>Only if you need them</span></summary>
+            <div class="billing-extra-body">
+              <div class="form-grid">
+                <label class="field"><span>Bill date</span><input class="input" type="date" id="invoice-date" value="${esc(editing?.invoiceDate || todayISO())}" max="${todayISO()}" required></label>
+                <label class="field"><span>When will the customer pay?</span><input class="input" id="payment-terms" maxlength="120" value="${esc(editing?.paymentTerms || '30 days credit')}"></label>
               </div>
-              <span class="tiny muted" id="discount-note">Allocated proportionally across lines</span>
+              <label class="field"><span>Notes</span><textarea class="textarea" id="notes" placeholder="For example: deliver on Monday" maxlength="1000">${esc(editing?.notes || '')}</textarea></label>
+              <label class="field"><span>Attach an original bill (optional)</span><input class="input" type="file" id="file-input" accept=".pdf,.png,.jpg,.jpeg,.webp"><span class="billing-help" id="file-name">${esc(editing?.originalFile || 'PDF or image, up to 4 MB')}</span></label>
             </div>
-          </div>
+          </details>
         </div>
+        <aside class="billing-section billing-summary" aria-labelledby="billing-total-title">
+          <div class="billing-heading"><span class="billing-step-number">3</span><div><h2 id="billing-total-title">Check your bill</h2><p id="bill-ready">Choose a customer and a product to start.</p></div></div>
+          <div class="billing-summary-line"><span>Products</span><b id="t-subtotal">₹0.00</b></div>
+          ${existingDiscount ? '<div class="billing-summary-line"><span>Existing discount</span><b id="t-discount"></b></div>' : ''}
+          <div class="billing-summary-line"><span>Tax (GST)</span><b id="t-tax">₹0.00</b></div>
+          <div class="billing-summary-line" id="round-line" hidden><span>Rounding</span><b id="t-round"></b></div>
+          <div class="billing-grand"><span>Customer pays</span><output id="t-total" aria-live="polite" aria-atomic="true">₹0.00</output></div>
+          <p class="billing-help" id="amount-words"></p>
+          <details class="billing-tax-details"><summary>See tax details</summary><div id="tax-details"></div></details>
+          <div id="bill-error" class="form-error" role="alert" tabindex="-1" hidden></div>
+          <button type="submit" class="btn btn-primary btn-block" id="save-btn">Save bill</button>
+          <p class="billing-save-note">You can print it or send it for checking after saving.</p>
+        </aside>
+      </form>
+    </div>`;
 
-        <div class="card card-pad">
-          <div class="form-section-title">Invoice details</div>
-          <div class="form-grid-3">
-            <label class="field"><span>Invoice date</span><input class="input" type="date" id="invoice-date" value="${esc(invoiceDate)}" max="${todayISO()}"></label>
-            <label class="field"><span>Payment terms</span><input class="input" id="payment-terms" value="${esc(paymentTerms)}"></label>
-            <label class="field"><span>Place of supply</span><input class="input" id="pos" value="" disabled></label>
-          </div>
-          <label class="field mt-2"><span>Notes / evidence</span><textarea class="textarea" id="notes" placeholder="Purchase order reference, discount support, delivery note…">${esc(notes)}</textarea></label>
-        </div>
-
-        <div class="card card-pad">
-          <div class="form-section-title">Original bill attachment</div>
-          <div class="upload-box">
-            ${icon("upload")}
-            <input type="file" id="file-input" accept=".pdf,.png,.jpg,.jpeg,.webp">
-            <span class="file-name" id="file-name">${editing?.originalFile ? esc(editing.originalFile) : "PDF, PNG, JPG or WebP · max 4 MB"}</span>
-          </div>
-          <p class="help-note mt-1">${ctx.state.user.role === "l1" ? "The attachment is stored with the bill record." : "The uploaded original is stored with the record. It is never modified by AI assist or draft edits."}</p>
-        </div>
-      </div>
-
-      <aside class="totals-panel">
-        <div class="card">
-          <div class="totals-head"><b>Bill summary</b><small>Live GST computation</small></div>
-          <div class="totals-body">
-            <div class="line-total"><span>Taxable value</span><b id="t-taxable">₹0</b></div>
-            <div class="line-total"><span>Discount</span><b id="t-discount">₹0</b></div>
-            <div class="line-total"><span>CGST</span><b id="t-cgst">₹0</b></div>
-            <div class="line-total"><span>SGST</span><b id="t-sgst">₹0</b></div>
-            <div class="line-total"><span>IGST</span><b id="t-igst">₹0</b></div>
-            <div class="line-total"><span>Round-off</span><b id="t-round">₹0</b></div>
-            <div class="line-total grand"><span>Invoice total</span><b id="t-total">₹0</b></div>
-            <p class="help-note" id="amount-words" style="margin-top:8px"></p>
-            <div id="review-flag" class="mt-2"></div>
-          </div>
-        </div>
-        <div class="card card-pad mt-2">
-          <div class="card-title">Place of supply</div>
-          <div class="detail-line mt-1"><span>Buyer state</span><b id="pos-state">—</b></div>
-          <div class="detail-line"><span>Tax type</span><b id="tax-type">—</b></div>
-          <div class="detail-line"><span>E-way bill</span><b id="eway-flag">—</b></div>
-          <div class="alert-strip mt-1">${icon("info")}<div class="tiny">IRN is required for a registered buyer when supplier turnover exceeds ₹5 crore.</div></div>
-        </div>
-        <div class="btn-row mt-2">
-          <button type="submit" class="btn btn-block btn-lg btn-primary" id="save-btn">${editing ? "Save draft" : "Save draft"}</button>
-          <button type="button" class="btn btn-block btn-lg" id="submit-btn">${icon("arrowRight")} Save &amp; submit</button>
-          <a class="btn btn-block" href="#/preparation">Cancel</a>
-        </div>
-      </aside>
-    </form>`;
-
-  const listEl = root.querySelector("#items-list");
-  const customerSelect = root.querySelector("#customer-select");
-  console.log("nb elements", !!customerSelect, !!root.querySelector("#discount"), !!root.querySelector("#file-input"), !!root.querySelector("#items-list"));
-  const discountEl = root.querySelector("#discount");
-  const notesEl = root.querySelector("#notes");
-  const dateEl = root.querySelector("#invoice-date");
-  const paymentEl = root.querySelector("#payment-terms");
-  const fileInput = root.querySelector("#file-input");
-  if (!customerSelect) throw new Error("customerSelect missing");
-  if (!discountEl) throw new Error("discount missing");
-  if (!fileInput) throw new Error("fileInput missing");
-  if (!listEl) throw new Error("items list missing");
-  const fileName = root.querySelector("#file-name");
-
-  function placeOfSupply() {
-    const c = customer();
-    return c ? (c.gstin ? c.gstin.slice(0, 2) : c.state_code) : "33";
+  const form = root.querySelector('#bill-form'), list = root.querySelector('#items-list');
+  const customerSelect = root.querySelector('#customer-select');
+  const errorBox = root.querySelector('#bill-error');
+  const customer = () => customers.find(value => value.id === Number(customerSelect.value));
+  function totals() {
+    const selected = customer();
+    return billingTotals(items, { supplierState: company.stateCode,
+      buyerState: selected ? selected.gstin?.slice(0, 2) || selected.state_code : company.stateCode,
+      existingDiscount });
   }
-
-  function compute() {
-    const pos = placeOfSupply();
-    const intra = String(pos) === String(company.stateCode || "33");
-    const gross = items.map(i => (Number(i.qty) || 0) * (Number(i.rate) || 0));
-    const subtotal = gross.reduce((a, b) => a + b, 0);
-    const disc = Math.min(Math.max(0, Number(discount) || 0), subtotal);
-    let taxable = 0, cgst = 0, sgst = 0, igst = 0;
-    const perLine = items.map((it, idx) => {
-      const allocated = subtotal > 0 ? Math.round(disc * gross[idx] / subtotal * 100) / 100 : 0;
-      const lineTaxable = Math.round((gross[idx] - allocated) * 100) / 100;
-      const tax = Math.round(lineTaxable * (Number(it.gstRate) || 0)) / 100;
-      let c = 0, s = 0, i = 0;
-      if (intra) { c = Math.round(tax / 2 * 100) / 100; s = Math.round((tax - c) * 100) / 100; }
-      else i = tax;
-      taxable += lineTaxable; cgst += c; sgst += s; igst += i;
-      return { lineTaxable, c, s, i };
-    });
-    taxable = Math.round(taxable * 100) / 100;
-    cgst = Math.round(cgst * 100) / 100;
-    sgst = Math.round(sgst * 100) / 100;
-    igst = Math.round(igst * 100) / 100;
-    const raw = Math.round((taxable + cgst + sgst + igst) * 100) / 100;
-    const total = Math.round(raw);
-    const roundOff = Math.round((total - raw) * 100) / 100;
-    return { subtotal, discount: disc, taxable, cgst, sgst, igst, roundOff, total, intra, pos, perLine };
+  function showError(message, input, focus = true) {
+    errorBox.textContent = message; errorBox.hidden = false;
+    if (input) { input.setAttribute('aria-invalid', 'true'); if (focus) input.focus(); }
+    else if (focus) errorBox.focus();
   }
-
+  function clearError() {
+    errorBox.hidden = true;
+    root.querySelectorAll('[aria-invalid]').forEach(element => element.removeAttribute('aria-invalid'));
+  }
   function paintTotals() {
-    const t = compute();
-    root.querySelector("#t-taxable").textContent = money(t.taxable);
-    root.querySelector("#t-discount").textContent = money(t.discount);
-    root.querySelector("#t-cgst").textContent = money2(t.cgst);
-    root.querySelector("#t-sgst").textContent = money2(t.sgst);
-    root.querySelector("#t-igst").textContent = money2(t.igst);
-    root.querySelector("#t-round").textContent = money2(t.roundOff);
-    root.querySelector("#t-total").textContent = money(t.total);
-    root.querySelector("#amount-words").textContent = "Rupees " + numberToWords(t.total) + " Only";
-    root.querySelector("#pos").value = t.pos + " · " + (meta.states?.[t.pos] || "Other");
-    root.querySelector("#pos-state").textContent = (meta.states?.[t.pos] || "Other") + " (" + t.pos + ")";
-    root.querySelector("#tax-type").textContent = t.intra ? "CGST + SGST (intra-state)" : "IGST (inter-state)";
-    const assessable = Math.round((t.taxable + t.cgst + t.sgst + t.igst) * 100) / 100;
-    const tnIntra = String(company.stateCode) === "33" && String(t.pos) === "33";
-    const ewbThreshold = tnIntra ? meta.thresholds?.ewbTamilNadu || 100000 : meta.thresholds?.ewb || 50000;
-    root.querySelector("#eway-flag").textContent = `${assessable > ewbThreshold ? "Required above" : "Not required up to"} ${money(ewbThreshold)}${tnIntra ? " · Tamil Nadu" : ""}`;
-    const c = customer();
-    const flag = root.querySelector("#review-flag");
-    if (c && !c.gstin && t.taxable >= reviewThreshold) {
-      flag.innerHTML = `<div class="alert-strip">${icon("warning")}<div>Review flag — unregistered bill above ₹${reviewThreshold.toLocaleString("en-IN")}. Login 1 reviews it before posting; this does not change document eligibility.</div></div>`;
-    } else flag.innerHTML = "";
-    root.querySelectorAll(".amount-preview").forEach((el, i) => {
-      const it = items[i];
-      if (!it) return;
-      el.textContent = money2((Number(it.qty) || 0) * (Number(it.rate) || 0));
-    });
+    const values = totals();
+    root.querySelector('#t-subtotal').textContent = money2(values.subtotal);
+    if (existingDiscount) root.querySelector('#t-discount').textContent = '−' + money2(values.discount);
+    root.querySelector('#t-tax').textContent = money2(values.tax);
+    root.querySelector('#t-total').textContent = money2(values.total);
+    root.querySelector('#round-line').hidden = !values.roundOff;
+    root.querySelector('#t-round').textContent = (values.roundOff < 0 ? '−' : '+') + money2(Math.abs(values.roundOff));
+    root.querySelector('#amount-words').textContent = amountInWords(values.total);
+    root.querySelector('#bill-ready').textContent = customer() && items.every(item => item.description)
+      ? `For ${customer().name} · ${items.length} product${items.length === 1 ? '' : 's'}` : 'Choose a customer and a product to start.';
+    root.querySelector('#tax-details').innerHTML = `<div class="billing-summary-line"><span>CGST</span><b>${money2(values.cgst)}</b></div><div class="billing-summary-line"><span>SGST</span><b>${money2(values.sgst)}</b></div><div class="billing-summary-line"><span>IGST</span><b>${money2(values.igst)}</b></div><p class="billing-help">Tax is worked out automatically from the products and customer’s state.</p>`;
+    list.querySelectorAll('[data-line-total]').forEach((element, index) => { element.textContent = money2(values.lines[index].total); });
+    list.querySelectorAll('[data-less]').forEach((button, index) => { button.disabled = Number(items[index].qty) <= 1; });
   }
-
-  function paintCustomerCard() {
-    const c = customer();
-    const el = root.querySelector("#customer-card");
-    if (!c) { el.innerHTML = ""; return; }
-    el.innerHTML = `<div class="selected-customer">
-      <div><b>${esc(c.name)}</b><div class="muted">${c.legal_name && c.legal_name !== c.name ? esc(c.legal_name) : ""}</div>
-        <div class="muted mono">${c.gstin ? esc(c.gstin) : "Unregistered buyer"}</div></div>
-      <div class="right"><span class="pill ${c.gstin ? "ok" : "muted"}">${c.gstin ? "Registered" : "B2C / unregistered"}</span>
-        <div class="tiny muted mt-1">${esc(meta.states?.[c.state_code] || "")} ${c.pin ? "· " + esc(c.pin) : ""}</div>
-        ${c.phone ? `<div class="tiny muted">${esc(c.phone)}</div>` : ""}</div>
-    </div>`;
+  function paintCustomer() {
+    const selected = customer();
+    root.querySelector('#customer-card').innerHTML = selected ? `<div><b>${esc(selected.name)}</b><span>${esc(meta.states?.[selected.state_code] || selected.state_code)}${selected.phone ? ' · ' + esc(selected.phone) : ''}</span></div><details><summary>Customer details</summary><p>${esc(selected.billing_address || '')}</p><p>${selected.gstin ? 'GSTIN: ' + esc(selected.gstin) : 'Retail customer (no GST number)'}</p></details>` : '';
   }
-
-  function itemRowHtml(it, idx) {
-    const productMatch = products.find(p => p.id === it.productId) || products.find(p => p.name === it.description);
-    return `<div class="item-edit-row" data-idx="${idx}">
-      <div>
-        <select class="select product-pick" data-field="product">
-          <option value="">Product…</option>
-          ${products.map(p => `<option value="${p.id}" ${productMatch && productMatch.id === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
-        </select>
-      </div>
-      <input class="input" data-field="description" placeholder="Description" value="${esc(it.description)}" maxlength="100">
-      <input class="input mono" data-field="hsn" placeholder="HSN" value="${esc(it.hsn)}" maxlength="8">
-      <input class="input num" data-field="qty" type="number" min="0" step="0.01" value="${esc(it.qty)}">
-      <input class="input num" data-field="rate" type="number" min="0" step="0.01" value="${esc(it.rate)}">
-      <input class="input num" data-field="gstRate" type="number" min="0" step="0.5" value="${esc(it.gstRate)}">
-      <div class="amount-preview">₹0</div>
-      <button type="button" class="item-remove" title="Remove line">${icon("x", 15)}</button>
-    </div>`;
-  }
-
-  function paintItems() {
-    listEl.innerHTML = `<div class="item-edit-row item-edit-head">
-      <div>Product</div><div>Description</div><div>HSN</div><div class="num">Qty</div>
-      <div class="num">Rate</div><div class="num">GST %</div><div class="num">Amount</div><div></div>
-    </div>` + items.map((it, i) => itemRowHtml(it, i)).join("");
-    listEl.querySelectorAll(".item-edit-row:not(.item-edit-head)").forEach((row, idx) => {
-      const item = items[idx];
-      const get = f => row.querySelector(`[data-field="${f}"]`);
-      const pick = row.querySelector(".product-pick");
-      if (!pick) throw new Error("product pick missing row " + idx);
-      pick.onchange = e => {
-        const p = products.find(x => x.id === Number(e.target.value));
-        if (!p) { delete item.productId; return; }
-        if (p) {
-          item.productId = p.id;
-          item.description = p.name; item.hsn = p.hsn; item.rate = p.rate; item.gstRate = p.gst_rate; item.unit = p.unit;
-          get("description").value = p.name; get("hsn").value = p.hsn; get("rate").value = p.rate; get("gstRate").value = p.gst_rate;
-          if (!Number(item.qty)) item.qty = 1;
-          get("qty").value = item.qty;
-          recalc();
-        }
-      };
-      ["description", "hsn", "qty", "rate", "gstRate"].forEach(f => {
-        get(f).oninput = () => {
-          item[f] = ["qty", "rate", "gstRate"].includes(f) ? Number(get(f).value) : get(f).value;
-          recalc();
-        };
-      });
-      row.querySelector(".item-remove").onclick = () => {
-        if (items.length === 1) { toast("A bill needs at least one line", "warn"); return; }
-        items.splice(idx, 1);
-        paintItems(); recalc();
+  function paintItems(focusIndex) {
+    list.innerHTML = items.map((item, index) => {
+      const chosen = products.find(product => product.id === item.productId) || products.find(product => product.name === item.description);
+      const legacy = !chosen && !!item.description;
+      return `<article class="billing-product" aria-label="Product ${index + 1}">
+        <div class="billing-product-top"><span>Product ${index + 1}</span>${items.length > 1 ? `<button type="button" class="btn btn-ghost" data-remove="${index}" aria-label="Remove product ${index + 1}">Remove</button>` : ''}</div>
+        <label class="field"><span>Product name</span><select class="select product-pick" data-index="${index}" required aria-label="Product ${index + 1} name"><option value="">Choose a product</option>${legacy ? `<option value="existing" selected>${esc(item.description)} (existing item)</option>` : ''}${products.map(product => {
+          const added = items.some((other, otherIndex) => otherIndex !== index && (other.productId === product.id || other.description === product.name));
+          return `<option value="${product.id}" ${chosen?.id === product.id ? 'selected' : ''} ${added ? 'disabled' : ''}>${esc(product.name)}${added ? ' (already added)' : ''}</option>`;
+        }).join('')}</select></label>
+        <div class="billing-product-bottom">
+          <div class="billing-quantity"><label for="billing-qty-${index}">How many?${item.description ? ' (' + esc(item.unit) + ')' : ''}</label><div><button type="button" class="btn" data-less="${index}" aria-label="One less of product ${index + 1}">−</button><input class="input num" id="billing-qty-${index}" data-qty="${index}" type="number" inputmode="decimal" min="0.001" max="1000000" step="0.001" value="${esc(item.qty)}" required><button type="button" class="btn" data-more="${index}" aria-label="One more of product ${index + 1}">+</button></div></div>
+          <div class="billing-product-price"><span>Price each</span><b>${item.description ? money2(item.rate) : '—'}</b><small>${item.description ? esc(item.gstRate) + '% tax added' : 'Choose a product first'}</small></div>
+          <div class="billing-product-total"><span>With tax</span><b data-line-total>₹0.00</b></div>
+        </div>
+        ${item.description ? `<details class="billing-product-details"><summary>Product details</summary><span>HSN ${esc(item.hsn)} · Stock unit ${esc(item.unit)}</span></details>` : ''}
+      </article>`;
+    }).join('');
+    list.querySelectorAll('.product-pick').forEach(select => {
+      select.onchange = () => {
+        const index = Number(select.dataset.index), product = products.find(value => value.id === Number(select.value));
+        const quantity = items[index].qty;
+        items[index] = product ? { productId: product.id, description: product.name, hsn: product.hsn, unit: product.unit, qty: quantity, rate: product.rate, gstRate: product.gst_rate } : blankItem();
+        clearError(); paintItems(index);
       };
     });
-  }
-
-  function recalc() {
-    discount = Number(discountEl.value) || 0;
+    list.querySelectorAll('[data-qty]').forEach(input => {
+      input.oninput = () => { items[Number(input.dataset.qty)].qty = input.value; clearError(); paintTotals(); };
+      input.onblur = () => { if (!input.validity.valid) showError('Enter a quantity above zero, using up to 3 decimal places.', input, false); };
+    });
+    for (const action of ['less', 'more']) list.querySelectorAll(`[data-${action}]`).forEach(button => {
+      button.onclick = () => {
+        const index = Number(button.dataset[action]);
+        items[index].qty = Math.max(1, Math.min(1000000, Math.round(((Number(items[index].qty) || 0) + (action === 'more' ? 1 : -1)) * 1000) / 1000));
+        list.querySelector(`[data-qty="${index}"]`).value = items[index].qty;
+        clearError(); paintTotals();
+      };
+    });
+    list.querySelectorAll('[data-remove]').forEach(button => button.onclick = () => {
+      items.splice(Number(button.dataset.remove), 1); clearError(); paintItems(Math.max(0, Number(button.dataset.remove) - 1));
+    });
     paintTotals();
+    if (focusIndex != null) list.querySelector(`[data-qty="${focusIndex}"]`)?.focus();
   }
-
-  root.querySelector("#add-item").onclick = () => {
-    items.push({ description: "", hsn: "", unit: "PCS", qty: 1, rate: 0, gstRate: 12 });
-    paintItems(); recalc();
+  customerSelect.onchange = () => { clearError(); paintCustomer(); paintTotals(); };
+  root.querySelector('#add-item').onclick = () => {
+    if (items.length >= 50) return showError('A bill can contain up to 50 products.');
+    items.push(blankItem()); clearError(); paintItems(); list.querySelector(`[data-index="${items.length - 1}"]`).focus();
   };
-  customerSelect.onchange = () => {
-    customerId = customerSelect.value;
-    paintCustomerCard(); recalc();
-  };
-  discountEl.oninput = recalc;
-  paintCustomerCard();
-  paintItems();
-  recalc();
-
-  fileInput.onchange = () => {
-    const file = fileInput.files[0];
-    if (!file) return;
-    if (file.size > 4 * 1024 * 1024) { toast("File must be under 4 MB", "err"); fileInput.value = ""; return; }
-    const reader = new FileReader();
-    reader.onload = () => {
-      originalFile = reader.result;
-      originalFileName = file.name;
-      fileName.textContent = file.name + " · " + Math.round(file.size / 1024) + " KB";
-    };
-    reader.readAsDataURL(file);
-  };
-
-  function validate() {
-    if (!customerSelect.value) { toast("Select a customer", "err"); customerSelect.focus(); return null; }
-    const cleaned = [];
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      const description = String(it.description || "").trim();
-      if (!description) { toast(`Line ${i + 1}: enter a description`, "err"); return null; }
-      if (!/^\d{4,8}$/.test(String(it.hsn || "").replace(/\D/g, ""))) { toast(`Line ${i + 1}: HSN must be 4-8 digits`, "err"); return null; }
-      if (!(Number(it.qty) > 0)) { toast(`Line ${i + 1}: quantity must be positive`, "err"); return null; }
-      if (Number(it.rate) < 0) { toast(`Line ${i + 1}: rate is invalid`, "err"); return null; }
-      cleaned.push({
-        description, hsn: String(it.hsn).replace(/\D/g, ""), unit: it.unit || "PCS",
-        qty: Number(it.qty), rate: Number(it.rate), gstRate: Number(it.gstRate)
-      });
-    }
-    if (discount < 0) { toast("Discount cannot be negative", "err"); return null; }
-    if (dateEl.value > todayISO()) { toast("Invoice date cannot be in the future", "err"); return null; }
-    return {
-      customerId: Number(customerSelect.value),
-      items: cleaned,
-      discount: Number(discount) || 0,
-      invoiceDate: dateEl.value || todayISO(),
-      paymentTerms: paymentEl.value.trim() || "30 days credit",
-      notes: notesEl.value.trim(),
-      originalFile
-    };
-  }
-
-  async function save(submit) {
-    const payload = validate();
-    if (!payload) return;
-    const btn = root.querySelector(submit ? "#submit-btn" : "#save-btn");
-    btn.disabled = true;
-    btn.textContent = submit ? "Saving & submitting…" : "Saving…";
+  root.querySelector('#file-input').onchange = async event => {
+    const input = event.target, file = input.files[0]; originalFile = null;
+    if (!file) { root.querySelector('#file-name').textContent = editing?.originalFile || 'PDF or image, up to 4 MB'; return; }
+    if (file.size > 4 * 1024 * 1024 || !/\.(pdf|png|jpe?g|webp)$/i.test(file.name)) { input.value = ''; return showError('Choose a PDF or image smaller than 4 MB.', input); }
+    loadingFile = true; root.querySelector('#file-name').textContent = 'Reading file…';
     try {
-      let bill;
-      if (editing) {
-        const res = await put(`/api/bills/${editing.id}`, payload);
-        bill = res.bill;
-      } else {
-        const res = await post("/api/bills", payload);
-        bill = res.bill;
-      }
-      if (submit) {
-        const res = await post(`/api/bills/${bill.id}/submit`);
-        bill = res.bill;
-      }
-      toast(submit ? "Bill submitted to Login 1" : "Draft saved", "ok", bill.id);
-      await ctx.refreshMeta();
-      location.hash = "#/bills/" + bill.id;
-    } catch (e) {
-      toast(e.message, "err");
-      btn.disabled = false;
-      btn.textContent = submit ? "Save & submit" : "Save draft";
+      originalFile = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('Could not read this file. Please choose it again.')); reader.readAsDataURL(file); });
+      root.querySelector('#file-name').textContent = file.name;
+    } catch (error) { showError(error.message, input); }
+    finally { loadingFile = false; }
+  };
+  function payload() {
+    clearError();
+    if (!customer()) { showError('First, choose the customer’s name.', customerSelect); return null; }
+    for (let index = 0; index < items.length; index++) {
+      if (!items[index].description) { showError(`Choose a name for product ${index + 1}.`, list.querySelector(`[data-index="${index}"]`)); return null; }
+      const quantity = list.querySelector(`[data-qty="${index}"]`);
+      if (!quantity.validity.valid || !Number.isFinite(Number(items[index].qty))) { showError(`Check how many of product ${index + 1} you are selling.`, quantity); return null; }
     }
+    const date = root.querySelector('#invoice-date');
+    if (!date.validity.valid || date.value > todayISO()) { root.querySelector('#bill-extra').open = true; showError('Choose today or an earlier date for this bill.', date); return null; }
+    if (loadingFile) { showError('Please wait a moment for the attached file to finish loading.'); return null; }
+    return { customerId: customer().id, items: items.map(item => ({ ...item, qty: Number(item.qty) })),
+      discount: existingDiscount, invoiceDate: date.value, paymentTerms: root.querySelector('#payment-terms').value.trim() || '30 days credit', notes: root.querySelector('#notes').value.trim(), originalFile };
   }
-
-  root.querySelector("#bill-form").addEventListener("submit", e => { e.preventDefault(); save(false); });
-  root.querySelector("#submit-btn").onclick = () => save(true);
-  root.querySelector("#save-btn").type = "submit";
-}
-
-function numberToWords(n) {
-  const ones = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
-    "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
-  const tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
-  const two = x => x < 20 ? ones[x] : tens[Math.floor(x / 10)] + (x % 10 ? " " + ones[x % 10] : "");
-  const three = x => x > 99 ? ones[Math.floor(x / 100)] + " Hundred" + (x % 100 ? " " + two(x % 100) : "") : two(x);
-  const parts = [];
-  const crore = Math.floor(n / 10000000);
-  const lakh = Math.floor((n % 10000000) / 100000);
-  const thousand = Math.floor((n % 100000) / 1000);
-  const hundred = n % 1000;
-  if (crore) parts.push(three(crore) + " Crore");
-  if (lakh) parts.push(two(lakh) + " Lakh");
-  if (thousand) parts.push(two(thousand) + " Thousand");
-  if (hundred) parts.push(three(hundred));
-  return parts.length ? parts.join(" ") : "Zero";
+  form.onsubmit = async event => {
+    event.preventDefault(); if (saving) return;
+    const data = payload(); if (!data) return;
+    saving = true; const saveButton = root.querySelector('#save-btn'); saveButton.disabled = true; saveButton.textContent = 'Saving…';
+    try {
+      const response = savedBill ? await put('/api/bills/' + savedBill.id, data) : await post('/api/bills', data);
+      savedBill = response.bill; await ctx.refreshMeta(); showSaved();
+    } catch (error) { showError(error.message); saveButton.disabled = false; saveButton.textContent = 'Save bill'; }
+    finally { saving = false; }
+  };
+  function showSaved() {
+    root.innerHTML = `<section class="billing-saved billing-section" aria-labelledby="bill-saved-title"><span class="billing-success-mark">${icon('check', 28)}</span><h1 id="bill-saved-title" tabindex="-1">${savedBill.status === 'preparing' ? 'Your bill is saved' : 'Sent for checking'}</h1><p>${esc(savedBill.customerName)} · ${esc(savedBill.id)}</p><div class="billing-grand"><span>Bill total</span><b>${money2(savedBill.total)}</b></div><p class="billing-help">${savedBill.status === 'preparing' ? 'This is a draft. You can print it, keep editing, or send it to Main records.' : 'Main records (Login 1) can now check and approve this bill.'}</p><div class="form-error" data-send-error role="alert" hidden></div><div class="billing-saved-actions">${savedBill.status === 'preparing' ? '<button class="btn btn-primary" data-send>Send for checking</button>' : ''}<a class="btn" href="#/invoice/${savedBill.id}" target="_blank" rel="noopener">${icon('print')} Print draft</a>${savedBill.status === 'preparing' ? '<button class="btn" data-edit>Keep editing</button>' : ''}<a class="btn" href="#/bills/${savedBill.id}">View bill</a></div><button class="btn billing-another" data-another>Make another bill</button></section>`;
+    root.querySelector('#bill-saved-title').focus();
+    root.querySelector('[data-send]')?.addEventListener('click', async event => {
+      const button = event.currentTarget, error = root.querySelector('[data-send-error]');
+      button.disabled = true; button.textContent = 'Sending…'; error.hidden = true;
+      try { const response = await post('/api/bills/' + savedBill.id + '/submit'); savedBill = response.bill; await ctx.refreshMeta(); showSaved(); }
+      catch (failure) { error.textContent = failure.message; error.hidden = false; button.disabled = false; button.textContent = 'Send for checking'; }
+    });
+    root.querySelector('[data-edit]')?.addEventListener('click', () => {
+      if (ctx.query.id === savedBill.id) render(root, { ...ctx, query: { id: savedBill.id } });
+      else location.hash = '#/new-bill?id=' + savedBill.id;
+    });
+    root.querySelector('[data-another]').onclick = () => {
+      if (ctx.query.id) location.hash = '#/new-bill'; else render(root, { ...ctx, query: {} });
+    };
+  }
+  paintCustomer(); paintItems();
 }
