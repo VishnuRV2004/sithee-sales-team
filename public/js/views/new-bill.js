@@ -40,6 +40,7 @@ export async function render(root, ctx) {
   let originalFile = null;
   let originalFileName = "";
   let items = (editing?.items || []).map(it => ({
+    ...(it.productId ? { productId: it.productId } : {}),
     description: it.description, hsn: it.hsn, unit: it.unit || "PCS",
     qty: it.qty, rate: it.rate, gstRate: it.gstRate
   }));
@@ -230,7 +231,7 @@ export async function render(root, ctx) {
   }
 
   function itemRowHtml(it, idx) {
-    const productMatch = products.find(p => p.name === it.description) || products.find(p => String(p.hsn) === String(it.hsn));
+    const productMatch = products.find(p => p.id === it.productId) || products.find(p => p.name === it.description);
     return `<div class="item-edit-row" data-idx="${idx}">
       <div>
         <select class="select product-pick" data-field="product">
@@ -260,7 +261,9 @@ export async function render(root, ctx) {
       if (!pick) throw new Error("product pick missing row " + idx);
       pick.onchange = e => {
         const p = products.find(x => x.id === Number(e.target.value));
+        if (!p) { delete item.productId; return; }
         if (p) {
+          item.productId = p.id;
           item.description = p.name; item.hsn = p.hsn; item.rate = p.rate; item.gstRate = p.gst_rate; item.unit = p.unit;
           get("description").value = p.name; get("hsn").value = p.hsn; get("rate").value = p.rate; get("gstRate").value = p.gst_rate;
           if (!Number(item.qty)) item.qty = 1;

@@ -15,6 +15,7 @@ function computeInvoice(items, opts = {}) {
     const gstRate = Number(it.gstRate) || 0;
     return {
       slNo: idx + 1,
+      ...(it.productId ? { productId: Number(it.productId) } : {}),
       description: String(it.description || "").trim(),
       hsn: String(it.hsn || "").trim(),
       unit: String(it.unit || "PCS").toUpperCase(),

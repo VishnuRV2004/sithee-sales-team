@@ -32,7 +32,7 @@ export async function render(root, ctx) {
         <div class="page-sub">${new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Calcutta", weekday: "long", day: "2-digit", month: "long", year: "numeric" }).format(new Date())} · ${q.length} bill${q.length === 1 ? "" : "s"} waiting for review</div>
       </div>
       <div class="btn-row">
-        <a class="btn" href="#/reports">${icon("reports")} GST report</a>
+        <a class="btn" href="#/reports?tab=gst">${icon("reports")} GST report</a>
         <a class="btn btn-primary" href="#/bills?status=awaiting">${icon("review")} Review queue ${q.length ? `<span class="pill warn" style="background:#fff3">${q.length}</span>` : ""}</a>
       </div>
     </div>

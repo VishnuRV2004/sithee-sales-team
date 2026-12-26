@@ -73,7 +73,7 @@ export async function render(root, ctx) {
     root.querySelector("#result-count").textContent = `${visible} record${visible === 1 ? "" : "s"}`;
   };
   root.querySelectorAll("tr[data-id]").forEach(tr => {
-    tr.onclick = e => { if (!e.target.closest("button")) location.hash = "#/bills/" + tr.dataset.id; };
+    tr.onclick = e => { if (!e.target.closest("a")) location.hash = "#/bills/" + tr.dataset.id; };
   });
   root.querySelector("#export-btn").onclick = async () => {
     try {
@@ -94,6 +94,6 @@ function row(b) {
     <td>${docChip("irn", b)}</td>
     <td>${docChip("ewb", b)}</td>
     <td>${statusPill(b.status)}</td>
-    <td class="actions"><button class="btn btn-sm" data-open="${b.id}">Open</button></td>
+    <td class="actions"><div class="btn-row"><button class="btn btn-sm" data-open="${b.id}">Open</button><a class="btn btn-sm" href="#/invoice/${b.id}" target="_blank" rel="noopener">${icon('print')} ${b.status === 'posted' ? 'Print invoice' : 'Print draft'}</a></div></td>
   </tr>`;
 }

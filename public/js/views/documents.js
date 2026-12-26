@@ -20,7 +20,7 @@ export async function render(root, ctx) {
         <div class="page-sub">IRN, e-way bill numbers and validity — one place to audit compliance</div>
       </div>
       <div class="btn-row">
-        <a class="btn" href="#/reports">${icon("reports")} GST report</a>
+        <a class="btn" href="#/reports?tab=gst">${icon("reports")} GST report</a>
         ${ctx.state.user.role === "l1" ? `<a class="btn" href="#/audit">${icon("audit")} Audit trail</a>` : ""}
       </div>
     </div>

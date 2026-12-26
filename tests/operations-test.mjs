@@ -1,0 +1,165 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
+
+test('operations: purchases, stock, sales, accounts, reports and persistence', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'sithee-operations-'));
+  const dbPath = join(dir, 'test.db');
+  const socket = createServer();
+  await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
+  const port = socket.address().port;
+  await new Promise(resolve => socket.close(resolve));
+  let server, cookie = '', output = '';
+  const request = async (path, method = 'GET', body, expected = 200) => {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { cookie, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    if (r.headers.has('set-cookie')) cookie = r.headers.get('set-cookie').split(';')[0];
+    const text = await r.text();
+    let data; try { data = JSON.parse(text); } catch { data = text; }
+    assert.equal(r.status, expected, typeof data === 'string' ? data : JSON.stringify(data));
+    return data;
+  };
+  const start = async () => {
+    server = spawn(process.execPath, ['server.js'], { cwd: new URL('../', import.meta.url), windowsHide: true,
+      env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', SITHEE_DB: dbPath }, stdio: ['ignore', 'pipe', 'pipe'] });
+    server.stdout.on('data', c => { output += c; }); server.stderr.on('data', c => { output += c; });
+    for (let i = 0; i < 150; i++) { try { await request('/api/health'); return; } catch { if (server.exitCode !== null) throw new Error(output); await new Promise(r => setTimeout(r, 50)); } }
+    throw new Error(output);
+  };
+  const stop = async () => { if (server && server.exitCode === null) { const exited = once(server, 'exit'); server.kill(); await exited; } };
+  const login = user => request('/api/auth/login', 'POST', { username: user, password: user + '123' });
+  const stock = async id => (await request('/api/inventory')).products.find(p => p.id === id);
+  const approve = async bill => { await request(`/api/bills/${bill.id}/submit`, 'POST'); await request(`/api/bills/${bill.id}/approve`, 'POST', {}); };
+  let product, other, supplier, purchase, sale, customer, today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  try {
+    await start();
+    await t.test('permissions protect every financial mutation', async () => {
+      await request('/api/inventory', 'GET', undefined, 401);
+      await login('prep');
+      await request('/api/inventory');
+      for (const path of ['/api/purchases', '/api/accounts', '/api/reports/operations']) await request(path, 'GET', undefined, 403);
+      for (const path of ['/api/inventory/products', '/api/suppliers', '/api/accounts/receipts/TXN-1']) await request(path, 'POST', {}, 403);
+      await login('owner'); await request('/api/accounts'); await request('/api/purchases');
+      await request('/api/purchases', 'POST', {}, 403);
+      await login('main');
+    });
+    await t.test('product, supplier and numeric validation', async () => {
+      await request('/api/inventory/products', 'POST', { name: 'Invalid', hsn: '1902', unit: 'PCS', rate: -1, gst_rate: 12 }, 400);
+      product = (await request('/api/inventory/products', 'POST', { name: 'Operations test noodles', hsn: '19023090', unit: 'PCS', rate: 50, gst_rate: 12 }, 201)).product;
+      other = (await request('/api/inventory/products', 'POST', { name: 'Operations test empty product', hsn: '19023090', unit: 'PCS', rate: 25, gst_rate: 12 }, 201)).product;
+      supplier = (await request('/api/suppliers', 'POST', { name: 'Operations supplier', state_code: '33' }, 201)).supplier;
+      await request('/api/suppliers', 'POST', { name: supplier.name, state_code: '33' }, 409);
+      await request('/api/suppliers', 'POST', { name: 'Invalid GST supplier', gstin: 'bad' }, 400);
+      for (const quantity of [null, -1, 'Infinity', 0]) await request(`/api/inventory/${product.id}/adjust`, 'POST', { quantity, unitCost: 10, reason: 'Opening count', mode: 'opening' }, 400);
+      await request(`/api/inventory/${product.id}/adjust`, 'POST', { quantity: 5, unitCost: 10, reason: 'Opening physical count', mode: 'opening' }, 201);
+      await request(`/api/inventory/${product.id}/adjust`, 'POST', { quantity: 5, unitCost: 10, reason: 'Duplicate opening count', mode: 'opening' }, 409);
+      assert.equal((await stock(product.id)).quantity, 5);
+      await request(`/api/products/${product.id}`, 'PUT', { ...product, rate: -1 }, 400);
+      await request(`/api/products/${product.id}`, 'PUT', { ...product, unit: 'BOX' }, 409);
+      await request(`/api/products/${product.id}`, 'PUT', { ...product, description: 'Product edit checked' });
+      await request(`/api/inventory/${other.id}/settings`, 'PUT', { reorderLevel: 2 });
+      assert.equal((await stock(other.id)).low_stock, true);
+    });
+    await t.test('drafts do not affect stock; receipt is atomic and unique', async () => {
+      const input = { supplierId: supplier.id, invoiceNo: 'SUP-100', purchaseDate: today, dueDate: today, items: [{ productId: product.id, qty: 10, rate: 20 }] };
+      await request('/api/purchases', 'POST', { ...input, purchaseDate: '2026-02-30' }, 400);
+      await request('/api/purchases', 'POST', { ...input, items: [input.items[0], input.items[0]] }, 400);
+      purchase = (await request('/api/purchases', 'POST', input, 201)).purchase;
+      assert.equal(purchase.total, 224); assert.equal(purchase.cgst, 12); assert.equal(purchase.igst, 0);
+      assert.equal(purchase.items[0].productId, product.id);
+      assert.equal((await stock(product.id)).quantity, 5);
+      await request(`/api/purchases/${purchase.id}/receive`, 'POST', {}, 201);
+      assert.equal((await stock(product.id)).quantity, 15);
+      assert.ok(Math.abs((await stock(product.id)).average_cost - 250 / 15) < 0.000001);
+      await request(`/api/purchases/${purchase.id}/receive`, 'POST', {}, 409);
+      await request(`/api/purchases/${purchase.id}`, 'PUT', input, 409);
+      await request(`/api/purchases/${purchase.id}/cancel`, 'POST', {}, 409);
+      const duplicate = (await request('/api/purchases', 'POST', { ...input, invoiceNo: 'sup-100' }, 201)).purchase;
+      await request(`/api/purchases/${duplicate.id}/receive`, 'POST', {}, 409);
+      await request(`/api/purchases/${duplicate.id}/cancel`, 'POST', {}, 201);
+      assert.equal((await stock(product.id)).quantity, 15);
+    });
+    await t.test('supplier payments, credits, duplicates and account statement reconcile', async () => {
+      await request(`/api/purchases/${purchase.id}/payments`, 'POST', { amount: 100, paymentDate: today, reference: 'BANK-100' }, 201);
+      await request(`/api/purchases/${purchase.id}/payments`, 'POST', { amount: 100, paymentDate: today, reference: 'BANK-100' }, 409);
+      await request(`/api/purchases/${purchase.id}/credits`, 'POST', { amount: 24, creditDate: today, reference: 'SCN-100', reason: 'Supplier price correction' }, 201);
+      await request(`/api/purchases/${purchase.id}/payments`, 'POST', { amount: 101, paymentDate: today, reference: 'OVERPAY' }, 400);
+      const p = (await request(`/api/purchases/${purchase.id}/payments`, 'POST', { amount: 100, paymentDate: today, reference: 'BANK-101' }, 201)).purchase;
+      assert.equal(p.outstanding, 0); assert.equal(p.paid, 200); assert.equal(p.creditTotal, 24);
+      const statement = await request(`/api/accounts/statement?type=supplier&id=${supplier.id}`);
+      assert.equal(statement.closing, 0); assert.equal(statement.entries.length, 4);
+      assert.equal((await stock(product.id)).quantity, 15);
+    });
+    await t.test('interstate purchases split tax using the supplier state', async () => {
+      const s = (await request('/api/suppliers', 'POST', { name: 'Interstate supplier', state_code: '29' }, 201)).supplier;
+      const p = (await request('/api/purchases', 'POST', { supplierId: s.id, invoiceNo: 'KA-100', purchaseDate: today, items: [{ productId: other.id, qty: 2, rate: 30 }] }, 201)).purchase;
+      assert.equal(p.cgst, 0); assert.equal(p.sgst, 0); assert.equal(p.igst, 7.2); assert.equal(p.total, 67);
+      await request(`/api/purchases/${p.id}/receive`, 'POST', {}, 201);
+      assert.equal((await stock(other.id)).quantity, 2);
+    });
+    await t.test('posted sales deduct identified products exactly once; failures roll back all lines', async () => {
+      customer = (await request('/api/customers', 'POST', { name: 'Operations customer', state_code: '33', billing_address: 'Test address', city: 'Erode', pin: '638001' }, 201)).customer;
+      const line = (p, qty) => ({ productId: p.id, description: p.name, hsn: p.hsn, unit: p.unit, qty, rate: p.rate, gstRate: p.gst_rate });
+      sale = (await request('/api/bills', 'POST', { customerId: customer.id, invoiceDate: today, items: [line(product, 4)] }, 201)).bill;
+      assert.equal(sale.items[0].productId, product.id);
+      await approve(sale); await request(`/api/bills/${sale.id}/post`, 'POST');
+      assert.equal((await stock(product.id)).quantity, 11);
+      await request(`/api/bills/${sale.id}/post`, 'POST', {}, 400);
+      assert.equal((await stock(product.id)).quantity, 11);
+      const insufficient = (await request('/api/bills', 'POST', { customerId: customer.id, items: [line(product, 1), line(other, 3)] }, 201)).bill;
+      await approve(insufficient);
+      await request(`/api/bills/${insufficient.id}/post`, 'POST', {}, 409);
+      assert.equal((await stock(product.id)).quantity, 11); assert.equal((await stock(other.id)).quantity, 2);
+      assert.equal((await request(`/api/bills/${insufficient.id}`)).bill.status, 'approved');
+      const movements = (await request('/api/inventory/movements?productId=' + product.id)).movements;
+      assert.equal(movements.filter(m => m.kind === 'sale').length, 1);
+      const precise = (await request('/api/bills', 'POST', { customerId: customer.id, items: [line(product, 0.0001)] }, 201)).bill;
+      await approve(precise);
+      await request(`/api/bills/${precise.id}/post`, 'POST', {}, 400);
+      assert.equal((await stock(product.id)).quantity, 11);
+    });
+    await t.test('receipts, due dates and customer credit notes update credit accounts', async () => {
+      const r = await request(`/api/accounts/receipts/${sale.id}`, 'POST', { amount: 100, receiptDate: today, reference: 'CUSTOMER-BANK-1' }, 201);
+      assert.equal(r.invoice.outstanding, 124);
+      await request(`/api/accounts/receipts/${sale.id}`, 'POST', { amount: 100, receiptDate: today, reference: 'CUSTOMER-BANK-1' }, 409);
+      await request(`/api/accounts/receipts/${sale.id}`, 'POST', { amount: 125, receiptDate: today, reference: 'OVER-RECEIPT' }, 400);
+      await request(`/api/bills/${sale.id}/credit-note`, 'POST', { amount: 24, reason: 'Customer agreed credit' }, 201);
+      await request(`/api/accounts/due-date/${sale.id}`, 'PUT', { dueDate: today });
+      const statement = await request(`/api/accounts/statement?type=customer&id=${customer.id}&from=${today}&to=${today}`);
+      assert.equal(statement.opening, 0); assert.equal(statement.closing, 100); assert.equal(statement.entries.length, 3);
+      assert.equal(statement.documents[0].outstanding, 100); assert.equal(statement.documents[0].dueDate, today);
+      assert.equal((await request('/api/reports/outstanding')).invoices.find(b => b.id === sale.id).outstanding, 100);
+      assert.equal((await stock(product.id)).quantity, 11);
+      const next = new Date(today); next.setUTCDate(next.getUTCDate() + 1);
+      const filtered = await request(`/api/accounts/statement?type=customer&id=${customer.id}&from=${next.toISOString().slice(0, 10)}`);
+      assert.equal(filtered.opening, 100); assert.equal(filtered.closing, 100); assert.equal(filtered.entries.length, 0);
+    });
+    await t.test('reports, exports and audit reconcile the new transactions', async () => {
+      const report = await request(`/api/reports/operations?from=${today}&to=${today}`);
+      assert.equal(report.summary.purchaseTotal, 291);
+      assert.equal(report.summary.receipts, 100); assert.equal(report.summary.payments, 200);
+      assert.ok(report.salesProducts.some(p => p.name === product.name && p.quantity === 4));
+      const filteredStock = await request('/api/reports/operations?productId=' + product.id);
+      assert.ok(filteredStock.movements.every(m => m.product_id === product.id));
+      await request('/api/reports/operations?from=2026-12-31&to=2026-01-01', 'GET', undefined, 400);
+      for (const type of ['summary', 'inventory', 'movements', 'purchases', 'sales']) assert.match(await request('/api/reports/operations/export?type=' + type), /,/);
+      assert.match(await request(`/api/accounts/export?type=customer&id=${customer.id}`), /CUSTOMER-BANK-1/);
+      const audit = (await request('/api/audit?limit=200')).audit;
+      assert.ok(audit.some(a => a.action === 'Customer receipt recorded'));
+      assert.ok(audit.some(a => a.action === 'Purchase received'));
+    });
+    await t.test('balances and inventory survive a restart', async () => {
+      await stop(); await start();
+      assert.equal((await stock(product.id)).quantity, 11);
+      assert.equal((await request(`/api/accounts/statement?type=customer&id=${customer.id}`)).closing, 100);
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stock_movements WHERE product_id=? AND kind=?').get(product.id, 'sale').count, 1);
+      db.close();
+    });
+  } finally { await stop(); await rm(dir, { recursive: true, force: true }); }
+});
