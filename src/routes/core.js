@@ -310,14 +310,13 @@ function registerRoutes(router) {
   register(router, "PUT", "/api/products/:id", ["l1"], (req, res, ctx) => {
     const existing = get("SELECT * FROM products WHERE id = ?", ctx.params.id);
     if (!existing) throw new HttpError(404, "Product not found");
-    const { name, hsn, unit, rate, gst_rate, description } = ctx.body;
-    if (String(name || "").trim().length < 3) throw new HttpError(400, "Product name is too short");
-    if (!/^\d{4,8}$/.test(String(hsn || "").replace(/\D/g, ""))) throw new HttpError(400, "HSN must be 4-8 digits");
-    const rates = [0, 0.1, 0.25, 1, 1.5, 3, 5, 7.5, 12, 18, 28];
-    if (!rates.includes(Number(gst_rate))) throw new HttpError(400, "Unsupported GST rate");
+    const stock = require('../inventory');
+    const p = stock.validateProduct(ctx.body);
+    if (p.unit !== existing.unit && get('SELECT product_id FROM inventory_accounts WHERE product_id=?', existing.id)) throw new HttpError(409, 'A tracked product’s stock unit cannot be changed');
+    if (get('SELECT id FROM products WHERE lower(name)=lower(?) AND id<>?', p.name, existing.id)) throw new HttpError(409, 'A product with this name already exists');
     run(`UPDATE products SET name=?, description=?, hsn=?, unit=?, rate=?, gst_rate=? WHERE id=?`,
-      String(name).trim(), String(description || ""), String(hsn).replace(/\D/g, ""), String(unit || "PCS").toUpperCase(),
-      Number(rate), Number(gst_rate), ctx.params.id);
+      p.name, p.description, p.hsn, p.unit, p.rate, p.gstRate, ctx.params.id);
+    stock.audit(ctx.user, 'Product updated', { productId: existing.id, name: p.name });
     return { status: 200, body: { ok: true, product: get("SELECT * FROM products WHERE id = ?", ctx.params.id) } };
   });
 }

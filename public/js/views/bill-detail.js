@@ -70,7 +70,8 @@ export async function render(root, ctx) {
           ${b.canGenerateIrn ? `<button class="btn btn-primary" id="irn-btn">${icon("shield")} Generate e-invoice</button>` : ""}
           ${b.canGenerateEwb ? `<button class="btn ${b.canGenerateIrn ? "" : "btn-primary"}" id="ewb-btn">${icon("truck")} Generate e-way bill</button>` : ""}
           ${role === "l1" && b.status === "approved" ? `<button class="btn btn-primary" id="post-btn" ${b.canPost ? "" : "disabled"} title="${b.canPost ? "" : esc(postBlockReason(b))}">Post sale</button>` : ""}
-          ${posted ? `<a class="btn" href="#/invoice/${b.id}" target="_blank">${icon("print")} Print</a>` : ""}
+          <a class="btn" href="#/invoice/${b.id}" target="_blank" rel="noopener">${icon("print")} ${posted ? 'Print invoice' : 'Print draft'}</a>
+          ${posted && ['l1','l3','admin'].includes(role) ? `<a class="btn" href="#/accounts?type=customer&id=${encodeURIComponent(b.customerId || 'name:' + b.customerName)}">${icon('bank')} Customer account</a>` : ''}
           ${role === "l1" && posted ? `<button class="btn" id="cn-btn">${icon("invoice")} Credit note</button>` : ""}
           ${irnCancellable ? `<button class="btn btn-outline-danger" id="cancel-irn">Cancel IRN</button>` : ""}
           ${ewbCancellable ? `<button class="btn" id="extend-btn" ${canExtend ? "" : "disabled"} title="${canExtend ? "" : "Extension opens 8 hours before expiry"}">${icon("calendar")} Extend e-way</button><button class="btn btn-outline-danger" id="cancel-ewb">Cancel e-way</button>` : ""}

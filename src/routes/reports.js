@@ -170,11 +170,12 @@ function registerRoutes(router) {
     const limit = Math.min(200, Math.max(1, Number(ctx.query.limit) || 50));
     const rows = ctx.query.bill
       ? all("SELECT * FROM audit WHERE bill_id = ? ORDER BY id DESC LIMIT ?", ctx.query.bill, limit)
-      : all("SELECT * FROM audit WHERE bill_id IS NOT NULL ORDER BY id DESC LIMIT ?", limit);
+      : all("SELECT * FROM audit WHERE action != 'Signed in' ORDER BY id DESC LIMIT ?", limit);
     return { status: 200, body: { ok: true, audit: rows } };
   });
 
   register(router, "GET", "/api/reports/outstanding", ["l1", "l3"], (req, res, ctx) => {
+    const accountMap = new Map(require('../accounts').overview('customer').documents.map(d => [d.id, d]));
     const rows = all(`SELECT id, invoice_no, customer_name, customer_gstin, total, payment_terms, posted_at
       FROM bills WHERE status = 'posted' ORDER BY posted_at DESC`);
     const cnMap = {};
@@ -184,7 +185,9 @@ function registerRoutes(router) {
       body: {
         ok: true,
         invoices: rows.map(r => ({
-          ...r, creditNotes: cnMap[r.id] || 0, net: round2(Number(r.total) - (cnMap[r.id] || 0))
+          ...r, creditNotes: cnMap[r.id] || 0, net: round2(Number(r.total) - (cnMap[r.id] || 0)),
+          paid: accountMap.get(r.id)?.paid || 0, outstanding: accountMap.get(r.id)?.outstanding ?? 0,
+          dueDate: accountMap.get(r.id)?.dueDate || ''
         }))
       }
     };

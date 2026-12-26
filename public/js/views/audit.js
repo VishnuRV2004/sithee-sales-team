@@ -17,7 +17,7 @@ export async function render(root, ctx) {
     <div class="page-head">
       <div>
         <div class="page-title">Audit trail</div>
-        <div class="page-sub">${role === "l1" ? "Bill activity and GST API calls" : "Every action and GST API call, in order"}</div>
+        <div class="page-sub">Sales, purchases, stock, account activity and GST API calls</div>
       </div>
       <div class="filters">
         <div class="search">${icon("search")}<input class="input" id="audit-search" placeholder="Filter by bill, actor, action…"></div>
@@ -26,7 +26,7 @@ export async function render(root, ctx) {
 
     <div class="grid-2">
       <div class="card">
-        <div class="card-head"><div class="card-title">${role === "l1" ? "Bill activity" : "System audit"}</div><span class="pill muted">${audit.audit.length} events</span></div>
+        <div class="card-head"><div class="card-title">System activity</div><span class="pill muted">${audit.audit.length} events</span></div>
         ${audit.audit.length ? `<div class="card-pad" id="audit-list" style="padding-top:4px">
           ${audit.audit.map(a => `
             <div class="activity-row" data-text="${esc((a.bill_id || "") + " " + a.actor + " " + a.action + " " + (a.detail || "")).toLowerCase()}">

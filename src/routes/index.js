@@ -6,6 +6,7 @@ const core = require("./core");
 const documents = require("./documents");
 const reports = require("./reports");
 const settings = require("./settings");
+const operations = require("./operations");
 
 function buildRouter() {
   const router = new Router();
@@ -17,6 +18,7 @@ function buildRouter() {
   documents.registerRoutes(router);
   reports.registerRoutes(router);
   settings.registerRoutes(router);
+  operations.registerRoutes(router);
   return router;
 }
 

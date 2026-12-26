@@ -213,7 +213,12 @@ function validateItems(inputItems) {
     if (!allowedGst.includes(gstRate)) throw new HttpError(400, `Item ${i + 1}: GST rate must be one of ${allowedGst.join(", ")}%`);
     if (seen.has(description)) throw new HttpError(400, `Item ${i + 1}: duplicate description`);
     seen.add(description);
-    return { description, hsn, unit: String(it.unit || "PCS").toUpperCase().slice(0, 5), qty, rate, gstRate };
+    const unit = String(it.unit || "PCS").toUpperCase().slice(0, 5);
+    const product = it.productId ? get('SELECT * FROM products WHERE id=? AND active=1', Number(it.productId))
+      : get('SELECT * FROM products WHERE name=? COLLATE NOCASE AND unit=? AND active=1', description, unit);
+    if (it.productId && !product) throw new HttpError(400, `Item ${i + 1}: product not found`);
+    if (product && product.unit !== unit) throw new HttpError(400, `Item ${i + 1}: unit must match the product stock unit`);
+    return { ...(product ? { productId: product.id } : {}), description, hsn, unit, qty, rate, gstRate };
   });
 }
 
@@ -554,8 +559,11 @@ function postBill(id, user) {
     if (!row.ewb_no || row.ewb_status !== "ACT") throw new HttpError(400, "Generate the e-way bill before posting this sale");
     if (new Date(row.ewb_valid_till) < new Date()) throw new HttpError(400, "The e-way bill has expired; extend it before posting");
   }
-  run("UPDATE bills SET status='posted', posted_at=?, updated_at=? WHERE id=?", isoNow(), isoNow(), id);
-  appendAudit(id, user.username, user.role, `Sale posted — ${row.invoice_no} locked as an issued record`, null);
+  transaction(() => {
+    require('./inventory').saleMovements(row, user);
+    run("UPDATE bills SET status='posted', posted_at=?, updated_at=? WHERE id=?", isoNow(), isoNow(), id);
+    appendAudit(id, user.username, user.role, `Sale posted — ${row.invoice_no} locked as an issued record`, null);
+  });
   return serialize(getBill(id), { company, gst });
 }
 

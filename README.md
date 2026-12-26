@@ -1,4 +1,4 @@
-# Sithee Noodles — GST Sales & Compliance
+# Sithee Noodles — Sales, Inventory, Purchases & Accounts
 
 A complete, working sales system for **Sithee Foods Pvt Ltd** (Sithee Noodles), built for the Phase I workflow:
 bill preparation → review → e-invoice (IRN) → e-way bill → posted sale → credit notes, with an owner view that
@@ -45,6 +45,45 @@ database after startup or drop the tables.
 ---
 
 ## What is implemented
+
+### Inventory, purchasing, credit accounts and reports
+
+The existing sales system now includes four connected workspaces:
+
+| Workspace | Functions |
+| --- | --- |
+| Inventory | Add/edit products, opening stock, additions/removals with reasons, reorder levels, weighted average cost, stock valuation and movement ledger |
+| Purchases | Supplier directory, editable purchase drafts, supplier invoice references, full goods receipt, draft cancellation, payments and supplier credit notes |
+| Accounts | Customer receivables, supplier payables, invoice receipts/payments, due dates, ageing, credit-note adjustments, dated account statements, statement printing and CSV export |
+| Reports | Sales by product, purchases by supplier, stock valuation/movements, cash and credit activity, and the existing GST report |
+
+Login 1 manages these records. The owner can inspect inventory, purchases, accounts and reports without changing them. Bill preparation can inspect inventory; purchase and account records remain restricted to main records and the owner.
+
+**Starting stock:** products from older installations remain untracked until an opening balance, stock setting or purchase receipt is recorded. Opening balances are entered from the physical count. Historical invoices are preserved without inventing stock history. Once tracking starts, posting a sale deducts its product quantities; insufficient stock rolls back the entire posting. Draft sales do not reserve stock. Stock units cannot be changed after tracking starts.
+
+**Purchases:** save a draft, add the supplier invoice number, then choose **Receive** after all goods arrive. Receipt updates stock and the supplier payable in one transaction. A supplier invoice cannot be received twice. Received purchases are locked; cancellation is available for drafts. This workflow records a full receipt rather than partial deliveries.
+
+**Credit accounts:** use Accounts to record receipts against posted sales and payments against received purchases, with a date and bank/cash reference. Overpayments and duplicate references on the same invoice are rejected. Customer credit notes come from the bill record; supplier credit notes can be entered from Accounts or the purchase record. Credits reduce the account balance and can create an account credit after an invoice has already been paid. Goods returned under a credit note are entered separately as stock adjustments. These entries record payments made outside the application.
+
+Customer due dates default to the invoice's numeric day-based payment terms and can be set explicitly in Accounts. Supplier due dates are entered on the purchase draft. Statements include invoices, receipts/payments and credits, with an opening balance for the selected date range. The invoice balances beneath a statement remain current.
+
+Report date filters apply to invoice, payment and credit activity. Stock valuation and receivable/payable balances show the current position. The movement ledger displays and exports the latest 1,000 matching movements.
+
+### Billing print option
+
+Choose **Print invoice** on a posted bill, in the sales register or in Accounts. Draft bills have **Print draft** and retain their draft watermark. The invoice page provides **Print / Save PDF**, using A4 print styles that hide navigation and repeat item headers across pages. The printer or PDF destination is selected in the browser print dialog.
+
+### Local regression checks
+
+All of these commands run against temporary test databases, leaving the working sales database intact:
+
+```bash
+npm run test:operations
+npm run test:regeneration
+npm run test:api:isolated
+```
+
+The operations suite exercises purchase receipt, average costing, duplicate documents, supplier payments/credits, stock-safe sales posting, customer receipts, statements, report exports, role permissions and restart persistence.
 
 ### Login 2 bill regeneration
 
@@ -135,7 +174,10 @@ with AES-256-GCM using a local master key in `data/.master-key`, and are never r
 | `#/preparation` | Login 2 workspace: drafts, AI-assisted bills, submit |
 | `#/new-bill` | Create or edit an original bill with live GST totals |
 | `#/owner` | Owner reconciliation, GST liability, monthly chart, pending documents |
-| `#/reports` | Month-wise GST report and export |
+| `#/reports` | Sales, purchase, inventory and GST reports with CSV exports |
+| `#/inventory` | Product master, stock balances, opening counts, adjustments and movement ledger |
+| `#/purchases` | Supplier directory, purchase drafts, receipts and supplier payments |
+| `#/accounts` | Customer receivables, supplier payables, ageing and statements |
 | `#/documents` | IRN/e-way bill register with validity |
 | `#/customers` | Customer master with GSTIN validation |
 | `#/audit` | System audit and GST API call log |
@@ -219,7 +261,13 @@ integration secrets cannot be decrypted. Keep it with the backup, and restrict i
 
 ## Tests
 
-With the server running on port 3000:
+For an isolated database (recommended):
+
+```bash
+npm run test:api:isolated
+```
+
+The original command below targets the server running on port 3000 and creates test records in that server's database:
 
 ```bash
 npm test

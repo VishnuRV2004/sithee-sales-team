@@ -1,82 +1,24 @@
-/* GST reports — month-wise liability and export. */
-
-import { get, downloadCsv } from "../api.js";
-import { esc, money, money2, icon, toast } from "../ui.js";
+import { get, downloadCsv } from '../api.js';
+import { esc, money2, qty, field, table, tabs, kpi, exported } from '../operations-ui.js';
+import * as gst from './gst-reports.js';
 
 export async function render(root, ctx) {
-  const data = await get("/api/reports/gst");
-  const { months, totals } = data;
-
-  root.innerHTML = `
-    <div class="page-head">
-      <div>
-        <div class="page-title">GST report</div>
-        <div class="page-sub">Posted invoices and credit notes by month · ${data.gstMode === "sandbox" ? "Sandbox" : "Live"} integration</div>
-      </div>
-      <div class="btn-row">
-        <button class="btn" id="export-btn">${icon("download")} Export register CSV</button>
-        <a class="btn" href="#/reports">${icon("refresh")} Refresh</a>
-      </div>
-    </div>
-
-    <div class="kpi-grid">
-      <div class="kpi accent"><div class="kpi-label">Invoiced</div><div class="kpi-value">${money(totals.total)}</div><div class="kpi-sub">${totals.invoices || 0} invoices</div></div>
-      <div class="kpi"><div class="kpi-label">Taxable value</div><div class="kpi-value">${money(totals.taxable)}</div><div class="kpi-sub">B2B ${totals.b2b || 0} · B2C ${totals.b2c || 0}</div></div>
-      <div class="kpi blue"><div class="kpi-label">GST collected</div><div class="kpi-value">${money(totals.cgst + totals.sgst + totals.igst)}</div><div class="kpi-sub">CGST ${money(totals.cgst)} · SGST ${money(totals.sgst)} · IGST ${money(totals.igst)}</div></div>
-      <div class="kpi gold"><div class="kpi-label">Credit notes</div><div class="kpi-value">−${money(totals.creditNotes)}</div><div class="kpi-sub">separate adjustments</div></div>
-      <div class="kpi"><div class="kpi-label">Net invoiced</div><div class="kpi-value">${money(totals.net)}</div><div class="kpi-sub">after credit notes</div></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><div><div class="card-title">Month-wise GST summary</div><div class="card-sub">Basis: invoice date. Credit notes are shown against the original invoice month.</div></div><span class="pill ${data.gstMode === "sandbox" ? "info" : "ok"}">${data.gstMode === "sandbox" ? "Sandbox" : "Live"}</span></div>
-      ${months.length ? `<div class="table-wrap"><table class="table report-table">
-        <thead><tr>
-          <th>Month</th><th class="num">Invoices</th><th class="num">B2B / B2C</th>
-          <th class="num">Taxable</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th>
-          <th class="num">Invoice total</th><th class="num">Credit notes</th><th class="num">Net</th>
-        </tr></thead>
-        <tbody>
-          ${months.map(m => `<tr>
-            <td><b>${esc(m.label)}</b></td><td class="num">${m.invoices}</td><td class="num">${m.b2b} / ${m.b2c}</td>
-            <td class="num">${money2(m.taxable)}</td><td class="num">${money2(m.cgst)}</td><td class="num">${money2(m.sgst)}</td><td class="num">${money2(m.igst)}</td>
-            <td class="num strong">${money2(m.total)}</td>
-            <td class="num" style="color:var(--danger)">${m.creditNotes ? "−" + money2(m.creditNotes) : "—"}</td>
-            <td class="num strong">${money2(m.net)}</td>
-          </tr>`).join("")}
-        </tbody>
-        <tfoot><tr>
-          <td>Total</td><td class="num">${totals.invoices || 0}</td><td class="num">${totals.b2b || 0} / ${totals.b2c || 0}</td>
-          <td class="num">${money2(totals.taxable)}</td><td class="num">${money2(totals.cgst)}</td><td class="num">${money2(totals.sgst)}</td><td class="num">${money2(totals.igst)}</td>
-          <td class="num strong">${money2(totals.total)}</td>
-          <td class="num" style="color:var(--danger)">${totals.creditNotes ? "−" + money2(totals.creditNotes) : "—"}</td>
-          <td class="num strong">${money2(totals.net)}</td>
-        </tr></tfoot>
-      </table></div>` : `<div class="empty">No posted invoices yet.</div>`}
-    </div>
-
-    <div class="grid-2e mt-3">
-      <div class="card card-pad">
-        <div class="card-title">How to read this report</div>
-        <div class="detail-line mt-1"><span>CGST + SGST</span><b>Intra-state supplies (same state)</b></div>
-        <div class="detail-line"><span>IGST</span><b>Inter-state supplies</b></div>
-        <div class="detail-line"><span>Credit notes</span><b>Shown separately, never netted silently</b></div>
-        <div class="detail-line"><span>Net</span><b>Invoice total less credit notes</b></div>
-        <p class="help-note mt-2">This report follows the posted register and is suitable for cross-checking GSTR-1 before filing. Confirm with your accountant before filing — state-specific rules and exemptions apply.</p>
-      </div>
-      <div class="card card-pad">
-        <div class="card-title">Reconciliation</div>
-        <div class="detail-line mt-1"><span>Posted invoice value</span><b>${money2(totals.total)}</b></div>
-        <div class="detail-line"><span>Less credit notes</span><b>${money2(totals.creditNotes)}</b></div>
-        <div class="detail-line"><span>Net invoiced</span><b>${money2(totals.net)}</b></div>
-        <a class="btn btn-sm mt-2" href="#/owner">${icon("owner")} Owner reconciliation</a>
-        <p class="help-note mt-2">The owner total adds the pipeline separately so that original bill values in preparation are not lost and posted invoices are not double-counted.</p>
-      </div>
-    </div>`;
-
-  root.querySelector("#export-btn").onclick = async () => {
-    try {
-      await downloadCsv("/api/reports/export", `sithee-register-${new Date().toISOString().slice(0, 10)}.csv`);
-      toast("Register exported");
-    } catch (e) { toast(e.message, "err"); }
-  };
+  const tab = ['sales', 'purchases', 'inventory', 'gst'].includes(ctx.query.tab) ? ctx.query.tab : 'overview';
+  const sections = [{ key: 'overview', label: 'Overview' }, { key: 'sales', label: 'Product sales' }, { key: 'purchases', label: 'Purchases' }, { key: 'inventory', label: 'Inventory' }, { key: 'gst', label: 'GST' }];
+  const query = new URLSearchParams({ ...(ctx.query.from ? { from: ctx.query.from } : {}), ...(ctx.query.to ? { to: ctx.query.to } : {}) });
+  const nav = tabs(sections.map(s => ({ ...s, href: '#/reports?tab=' + s.key + (query.size ? '&' + query : '') })), tab);
+  if (tab === 'gst') { root.innerHTML = `${nav}<div data-gst-report></div>`; await gst.render(root.querySelector('[data-gst-report]'), ctx); return; }
+  const data = await get('/api/reports/operations?' + query), s = data.summary;
+  const exportType = { overview: 'summary', sales: 'sales', purchases: 'purchases', inventory: 'inventory' }[tab];
+  let content = '';
+  if (tab === 'overview') content = `<div class="kpi-grid mt-3">${kpi('Posted sales', money2(s.salesTotal), `${s.salesCount} invoices in period`)}${kpi('Received purchases', money2(s.purchaseTotal), `${s.purchaseCount} invoices in period`)}${kpi('Stock value', money2(s.stockValue), `${s.trackedProducts} products tracked · current`)}${kpi('Customer balance', money2(s.receivables), 'Current, after credits and receipts')}${kpi('Supplier balance', money2(s.payables), 'Current, after credits and payments')}</div>
+    <div class="grid-2e mt-3"><div class="card card-pad"><div class="card-title">Sales and purchase activity</div><div class="card-sub">Invoice value including GST · selected period</div>${[['Sales', s.salesTotal], ['Purchases', s.purchaseTotal]].map(([label, value]) => `<div class="ops-chart-row"><div><span>${label}</span><b>${money2(value)}</b></div><div class="ops-bar"><span style="width:${Math.max(0, Math.min(100, value / Math.max(1, s.salesTotal, s.purchaseTotal) * 100))}%"></span></div></div>`).join('')}<p class="help-note mt-2">This compares invoice activity; it is not a profit calculation.</p></div><div class="card card-pad"><div class="card-title">Cash and credit activity</div>${[['Customer receipts', s.receipts], ['Supplier payments', s.payments], ['Customer credit notes', s.salesCredits], ['Supplier credit notes', s.supplierCredits]].map(([label, value]) => `<div class="detail-line mt-1"><span>${label}</span><b>${money2(value)}</b></div>`).join('')}<a class="btn btn-sm mt-2" href="#/accounts">Open accounts</a></div></div>
+    <div class="card mt-3"><div class="card-head"><div><div class="card-title">Stock needing attention</div><div class="card-sub">Current balances at or below reorder level</div></div><a class="btn btn-sm" href="#/inventory">Inventory</a></div>${table(['Product', 'On hand', 'Reorder level', 'Unit'], data.inventory.filter(p => p.low_stock).map(p => `<tr><td>${esc(p.name)}</td><td>${qty(p.quantity)}</td><td>${qty(p.reorder_level)}</td><td>${esc(p.unit)}</td></tr>`), 'No low-stock alerts')}</div>`;
+  if (tab === 'sales') content = `<div class="card mt-3"><div class="card-head"><div><div class="card-title">Sales by product</div><div class="card-sub">Posted invoices in the selected period</div></div></div>${table(['Product', 'Unit', 'Quantity sold', 'Taxable sales'], data.salesProducts.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.unit)}</td><td class="num">${qty(p.quantity)}</td><td class="num">${money2(p.taxable)}</td></tr>`), 'No posted sales in this period')}</div>`;
+  if (tab === 'purchases') content = `<div class="card mt-3"><div class="card-head"><div><div class="card-title">Purchases by supplier</div><div class="card-sub">Received purchases with invoice dates in the selected period</div></div></div>${table(['Supplier', 'Invoices', 'Taxable purchases', 'Invoice total'], data.suppliers.map(p => `<tr><td>${esc(p.name)}</td><td>${p.count}</td><td class="num">${money2(p.taxable)}</td><td class="num">${money2(p.total)}</td></tr>`), 'No received purchases in this period')}</div><div class="card mt-3">${table(['Purchase', 'Date', 'Supplier', 'Invoice', 'Total', 'Credits', 'Paid', 'Current balance'], data.purchases.map(p => `<tr><td>${esc(p.id)}</td><td>${esc(p.purchase_date)}</td><td>${esc(p.supplier_name)}</td><td>${esc(p.invoice_no)}</td><td>${money2(p.total)}</td><td>${money2(p.creditTotal)}</td><td>${money2(p.paid)}</td><td>${money2(p.outstanding)}</td></tr>`))}</div>`;
+  if (tab === 'inventory') content = `<div class="card mt-3"><div class="card-head"><div><div class="card-title">Current stock valuation</div><div class="card-sub">Weighted average cost, excluding GST</div></div><button class="btn btn-sm" data-movements>Export period movements</button></div>${table(['Product', 'Unit', 'On hand', 'Average cost', 'Stock value', 'Status'], data.inventory.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.unit)}</td><td>${p.tracked ? qty(p.quantity) : '—'}</td><td>${p.tracked ? money2(p.average_cost) : '—'}</td><td>${p.tracked ? money2(p.stock_value) : '—'}</td><td>${p.tracked ? p.low_stock ? 'Low stock' : 'Tracked' : 'Not tracking'}</td></tr>`))}</div><div class="card mt-3"><div class="card-head"><div class="card-title">Period movements · latest 1,000</div></div>${table(['Date', 'Product', 'Type', 'Reference', 'Movement', 'Balance'], data.movements.map(m => `<tr><td>${esc(m.created_at.slice(0, 10))}</td><td>${esc(m.product_name)}</td><td>${esc(m.kind)}</td><td>${esc(m.reference)}</td><td>${qty(m.quantity)} ${esc(m.unit)}</td><td>${qty(m.balance)}</td></tr>`), 'No movements in this period')}</div>`;
+  root.innerHTML = `<div class="page-head"><div><div class="page-title">Reports</div><div class="page-sub">Sales, purchases, stock and credit accounts</div></div><button class="btn" data-export>Export CSV</button></div>${nav}<form id="report-period" class="ops-filters card card-pad">${field('From', 'from', ctx.query.from, 'date')}${field('To', 'to', ctx.query.to, 'date')}<button class="btn btn-primary" type="submit">Apply dates</button><a class="btn" href="#/reports?tab=${tab}">All dates</a></form><p class="help-note mt-2">Activity follows invoice, payment and credit dates. Stock valuation and account balances show the current position.</p>${content}`;
+  root.querySelector('#report-period').onsubmit = e => { e.preventDefault(); location.hash = '#/reports?tab=' + tab + '&' + new URLSearchParams(new FormData(e.target)); };
+  root.querySelector('[data-export]').onclick = () => exported(() => downloadCsv('/api/reports/operations/export?type=' + exportType + '&' + query, 'sithee-' + exportType + '.csv'));
+  root.querySelector('[data-movements]')?.addEventListener('click', () => exported(() => downloadCsv('/api/reports/operations/export?type=movements&' + query, 'sithee-stock-movements.csv')));
 }

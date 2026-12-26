@@ -16,6 +16,9 @@ import * as documents from "./views/documents.js";
 import * as audit from "./views/audit.js";
 import * as settings from "./views/settings.js";
 import * as invoice from "./views/invoice.js";
+import * as inventory from "./views/inventory.js";
+import * as purchases from "./views/purchases.js";
+import * as accounts from "./views/accounts.js";
 
 export const state = {
   user: null,
@@ -33,7 +36,10 @@ const routes = [
   { pattern: /^\/preparation$/, view: "preparation", title: "Bill preparation", roles: ["l1", "l2", "admin"] },
   { pattern: /^\/new-bill$/, view: "new-bill", title: "New bill", roles: ["l1", "l2", "admin"] },
   { pattern: /^\/owner$/, view: "owner", title: "Owner view", roles: ["l3", "l1", "admin"] },
-  { pattern: /^\/reports$/, view: "reports", title: "GST reports", roles: ["l1", "l3", "admin"] },
+  { pattern: /^\/reports$/, view: "reports", title: "Reports", roles: ["l1", "l3", "admin"] },
+  { pattern: /^\/inventory$/, view: "inventory", title: "Inventory", roles: ["l1", "l2", "l3", "admin"] },
+  { pattern: /^\/purchases$/, view: "purchases", title: "Purchases", roles: ["l1", "l3", "admin"] },
+  { pattern: /^\/accounts$/, view: "accounts", title: "Accounts", roles: ["l1", "l3", "admin"] },
   { pattern: /^\/documents$/, view: "documents", title: "Documents", roles: ["l1", "l3", "admin"] },
   { pattern: /^\/customers$/, view: "customers", title: "Customers", roles: ["l1", "l2", "l3", "admin"] },
   { pattern: /^\/audit$/, view: "audit", title: "Audit trail", roles: ["l1", "l3", "admin"] },
@@ -50,11 +56,15 @@ const navFor = {
     { label: "Sales register", icon: "register", href: "#/bills" },
     { label: "Documents", icon: "documents", href: "#/documents" },
     { label: "Customers", icon: "customers", href: "#/customers" },
-    { label: "GST reports", icon: "reports", href: "#/reports" },
+    { label: "Inventory", icon: "building", href: "#/inventory" },
+    { label: "Purchases", icon: "truck", href: "#/purchases" },
+    { label: "Accounts", icon: "bank", href: "#/accounts" },
+    { label: "Reports", icon: "reports", href: "#/reports" },
     { label: "Audit trail", icon: "audit", href: "#/audit" },
     { label: "Settings", icon: "settings", href: "#/settings" }
   ],
   l2: [
+    { label: "Inventory", icon: "building", href: "#/inventory" },
     { label: "Bill preparation", icon: "preparation", href: "#/preparation", count: "preparing" },
     { label: "New bill", icon: "plus", href: "#/new-bill" },
     { label: "Customers", icon: "customers", href: "#/customers" },
@@ -63,7 +73,10 @@ const navFor = {
   l3: [
     { label: "Owner dashboard", icon: "owner", href: "#/owner" },
     { label: "Sales register", icon: "register", href: "#/bills" },
-    { label: "GST reports", icon: "reports", href: "#/reports" },
+    { label: "Inventory", icon: "building", href: "#/inventory" },
+    { label: "Purchases", icon: "truck", href: "#/purchases" },
+    { label: "Accounts", icon: "bank", href: "#/accounts" },
+    { label: "Reports", icon: "reports", href: "#/reports" },
     { label: "Audit trail", icon: "audit", href: "#/audit" }
   ]
 };
@@ -71,7 +84,7 @@ navFor.admin = navFor.l1;
 
 const viewModules = {
   dashboard, bills, bill: billDetail, preparation, "new-bill": newBill,
-  owner, reports, customers, documents, audit, settings, invoice
+  owner, reports, customers, documents, audit, settings, invoice, inventory, purchases, accounts
 };
 
 const $ = id => document.getElementById(id);

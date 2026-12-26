@@ -23,7 +23,7 @@ export async function render(root, ctx) {
       </div>
       <div class="btn-row">
         <button class="btn" id="export-btn">${icon("download")} Export register</button>
-        <a class="btn btn-primary" href="#/reports">${icon("reports")} GST report</a>
+        <a class="btn btn-primary" href="#/reports?tab=gst">${icon("reports")} GST report</a>
       </div>
     </div>
 
@@ -77,7 +77,7 @@ export async function render(root, ctx) {
           <div class="detail-line"><span>SGST</span><b>${money2(summary.sgst)}</b></div>
           <div class="detail-line"><span>IGST</span><b>${money2(summary.igst)}</b></div>
           <div class="detail-line"><span>Total tax collected</span><b>${money2(summary.taxCollected)}</b></div>
-          <a class="btn btn-sm mt-2" href="#/reports">${icon("reports")} Detailed GST report</a>
+          <a class="btn btn-sm mt-2" href="#/reports?tab=gst">${icon("reports")} Detailed GST report</a>
         </div>
       </div>
     </div>

@@ -191,6 +191,103 @@ for (const [column, type] of Object.entries({ created_role: "TEXT", original_sna
 db.exec(`UPDATE bills SET created_role = (SELECT role FROM users WHERE username = bills.created_by)
   WHERE created_role IS NULL`);
 
+// Additive operations schema: existing invoices and products are preserved.
+db.exec(`
+CREATE TABLE IF NOT EXISTS suppliers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  gstin TEXT NOT NULL DEFAULT '',
+  state_code TEXT NOT NULL DEFAULT '33',
+  address TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inventory_accounts (
+  product_id INTEGER PRIMARY KEY REFERENCES products(id),
+  quantity REAL NOT NULL DEFAULT 0 CHECK(quantity >= 0),
+  average_cost REAL NOT NULL DEFAULT 0 CHECK(average_cost >= 0),
+  reorder_level REAL NOT NULL DEFAULT 0 CHECK(reorder_level >= 0)
+);
+CREATE TABLE IF NOT EXISTS stock_movements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  kind TEXT NOT NULL CHECK(kind IN ('opening','adjustment','purchase','sale')),
+  reference TEXT NOT NULL,
+  quantity REAL NOT NULL,
+  unit_cost REAL NOT NULL,
+  balance REAL NOT NULL,
+  reason TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(product_id,kind,reference)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_product_date ON stock_movements(product_id,created_at,id);
+CREATE TABLE IF NOT EXISTS purchases (
+  id TEXT PRIMARY KEY,
+  supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+  supplier_name TEXT NOT NULL,
+  supplier_state TEXT NOT NULL,
+  supplier_gstin TEXT NOT NULL DEFAULT '',
+  invoice_no TEXT NOT NULL DEFAULT '',
+  purchase_date TEXT NOT NULL,
+  due_date TEXT NOT NULL DEFAULT '',
+  items TEXT NOT NULL,
+  taxable REAL NOT NULL,
+  cgst REAL NOT NULL,
+  sgst REAL NOT NULL,
+  igst REAL NOT NULL,
+  round_off REAL NOT NULL,
+  total REAL NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','received','cancelled')),
+  notes TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  received_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_purchase_supplier_invoice
+  ON purchases(supplier_id,invoice_no COLLATE NOCASE) WHERE status='received';
+CREATE TABLE IF NOT EXISTS purchase_payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  purchase_id TEXT NOT NULL REFERENCES purchases(id),
+  amount REAL NOT NULL CHECK(amount > 0),
+  payment_date TEXT NOT NULL,
+  reference TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_purchase_payment ON purchase_payments(purchase_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_purchase_payment_ref ON purchase_payments(purchase_id,reference COLLATE NOCASE);
+CREATE TABLE IF NOT EXISTS customer_receipts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bill_id TEXT NOT NULL REFERENCES bills(id),
+  amount REAL NOT NULL CHECK(amount > 0),
+  receipt_date TEXT NOT NULL,
+  reference TEXT NOT NULL COLLATE NOCASE,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(bill_id,reference)
+);
+CREATE TABLE IF NOT EXISTS bill_due_dates (
+  bill_id TEXT PRIMARY KEY REFERENCES bills(id),
+  due_date TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS purchase_credits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  purchase_id TEXT NOT NULL REFERENCES purchases(id),
+  amount REAL NOT NULL CHECK(amount > 0),
+  credit_date TEXT NOT NULL,
+  reference TEXT NOT NULL COLLATE NOCASE,
+  reason TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(purchase_id,reference)
+);
+`);
+
 function prepare(sql) { return db.prepare(sql); }
 
 function get(sql, ...params) {
