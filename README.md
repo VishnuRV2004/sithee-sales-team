@@ -5,6 +5,7 @@ bill preparation → review → e-invoice (IRN) → e-way bill → posted sale �
 reconciles every rupee.
 
 The app is a zero-dependency Node.js application with SQLite persistence and a responsive, role-based web interface.
+The interface uses a fixed light theme across the login screen, navigation and workspaces, including when the device prefers dark mode.
 It ships with a **built-in GST sandbox simulator**, so the full e-invoice and e-way bill workflow can be exercised
 end-to-end without live portal credentials. Live connectivity is wired through configurable **GSP bridge** or
 **NIC direct (JWT)** modes in Settings.

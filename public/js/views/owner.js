@@ -34,14 +34,14 @@ export async function render(root, ctx) {
       <div class="hero-split">
         <div>
           <div class="stat-line"><span>Posted · Login 1 legit records</span><b>${money(summary.taxable)}</b></div>
-          <div class="bar" style="margin-top:8px;background:rgba(255,255,255,.14)"><span style="width:${postedShare.toFixed(1)}%;background:#f6c453"></span></div>
+          <div class="bar" style="margin-top:8px"><span style="width:${postedShare.toFixed(1)}%;background:var(--gold)"></span></div>
           <div class="stat-line" style="margin-top:10px"><span>Pipeline · Login 2 originals</span><b>${money(summary.pipelineValue)}</b></div>
-          <div class="bar" style="margin-top:8px;background:rgba(255,255,255,.14)"><span style="width:${pipeShare.toFixed(1)}%;background:#4fb3a5"></span></div>
-          <div class="legend" style="color:#c6d9d4;margin-top:8px"><span><i style="background:#f6c453"></i>Posted invoices</span><span><i style="background:#4fb3a5"></i>Pipeline originals</span></div>
+          <div class="bar" style="margin-top:8px"><span style="width:${pipeShare.toFixed(1)}%;background:var(--accent)"></span></div>
+          <div class="legend" style="margin-top:8px"><span><i style="background:var(--gold)"></i>Posted invoices</span><span><i style="background:var(--accent)"></i>Pipeline originals</span></div>
         </div>
         <div>
           <div class="stat-line"><span>Posted invoice count</span><b>${summary.postedCount}</b></div>
-          <div class="stat-line"><span>Credit notes (separate)</span><b style="color:#ffb4ac">−${money(summary.adjustments)}</b></div>
+          <div class="stat-line"><span>Credit notes (separate)</span><b style="color:var(--danger)">−${money(summary.adjustments)}</b></div>
           <div class="stat-line"><span>Net invoiced</span><b>${money(summary.netInvoiced)}</b></div>
           <div class="stat-line"><span>Pipeline records</span><b>${summary.pipelineCount}</b></div>
           <div class="stat-line"><span>GST collected on posted sales</span><b>${money(summary.taxCollected)}</b></div>

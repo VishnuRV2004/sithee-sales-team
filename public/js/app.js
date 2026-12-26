@@ -91,17 +91,11 @@ const $ = id => document.getElementById(id);
 
 /* ---------------- theme ---------------- */
 function applyTheme() {
-  const saved = localStorage.getItem("sithee-theme");
-  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  state.theme = saved || (prefersDark ? "dark" : "light");
+  state.theme = "light";
   document.documentElement.dataset.theme = state.theme;
+  try { localStorage.setItem("sithee-theme", state.theme); } catch (_) { /* Light styles also work without storage. */ }
 }
 applyTheme();
-document.getElementById("theme-btn").addEventListener("click", () => {
-  state.theme = state.theme === "dark" ? "light" : "dark";
-  document.documentElement.dataset.theme = state.theme;
-  localStorage.setItem("sithee-theme", state.theme);
-});
 
 /* ---------------- auth ---------------- */
 async function showLogin(message = "") {
