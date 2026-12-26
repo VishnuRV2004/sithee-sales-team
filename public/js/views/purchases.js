@@ -1,41 +1,161 @@
 import { get, post, put, downloadCsv } from '../api.js';
-import { esc, toast, money2, qty, field, select, option, tabs, kpi, canWrite, formModal, bindSearch, exported, paymentDialog, creditDialog, todayISO, simpleHeader, simpleSteps, simpleEmpty } from '../operations-ui.js';
+import { esc, icon, toast, money2, qty, field, select, option, tabs, canWrite, formModal, bindSearch, exported, paymentDialog, creditDialog, todayISO, simpleHeader, simpleSteps, simpleEmpty } from '../operations-ui.js';
 import { billingTotals } from '../billing-totals.js';
+import { purchaseActivityPeriod, purchaseFilters, purchaseMatches, purchaseOverview, purchasePeriods } from '../purchase-overview.js';
+import { purchaseDashboard } from './purchase-dashboard.js';
+
+const statusLabel = { draft: 'Not received yet', received: 'Goods received', cancelled: 'Cancelled' };
+
+function purchasesUrl(view, period, status) {
+  const params = new URLSearchParams();
+  if (view !== 'overview') params.set('tab', view);
+  if (period !== (view === 'bills' ? 'all' : 'month')) params.set('period', period);
+  if (status) params.set('status', status);
+  return '#/purchases' + (params.size ? '?' + params : '');
+}
+
+function purchaseBillRow(purchase, writable) {
+  const id = esc(purchase.id);
+  const draft = purchase.status === 'draft';
+  const received = purchase.status === 'received';
+  let action = '';
+  if (writable && draft) {
+    action = purchase.invoice_no
+      ? `<button type="button" class="btn btn-primary" data-receive="${id}">Goods have arrived</button>`
+      : `<button type="button" class="btn btn-primary" data-edit="${id}">Enter bill number</button>`;
+  } else if (writable && received && purchase.outstanding > 0) {
+    action = `<button type="button" class="btn btn-primary" data-pay="${id}">Record payment</button>`;
+  }
+
+  return `<article class="purchase-record" data-search-card>
+    <div class="purchase-record-info">
+      <div class="purchase-record-name">
+        <h3>${esc(purchase.supplier_name)}</h3>
+        <span class="pill ${received ? 'ok' : draft ? 'warn' : ''}">${statusLabel[purchase.status]}</span>
+      </div>
+      <p>${esc(purchase.invoice_no || 'No supplier bill number yet')} · ${esc(purchase.purchase_date)} · ${id}</p>
+    </div>
+    <dl class="purchase-record-totals">
+      <div><dt>Bill total</dt><dd>${money2(purchase.total)}</dd></div>
+      <div><dt>Still to pay</dt><dd>${received ? money2(Math.max(0, purchase.outstanding)) : 'After goods arrive'}</dd></div>
+    </dl>
+    <div class="purchase-record-actions">
+      <div class="btn-row">${action}<button type="button" class="btn" data-open="${id}">View purchase</button></div>
+      <details class="purchase-record-more">
+        <summary>More options</summary>
+        <p>Payment due: ${esc(purchase.due_date || 'Not set')}</p>
+        ${purchase.outstanding < 0 ? `<p>Credit with supplier: ${money2(-purchase.outstanding)}</p>` : ''}
+        <div class="btn-row">
+          ${writable && draft ? `${purchase.invoice_no ? `<button type="button" class="btn" data-edit="${id}">Edit purchase</button>` : ''}<button type="button" class="btn" data-cancel="${id}">Cancel purchase</button>` : ''}
+          <a class="btn" href="#/accounts?type=supplier&amp;id=${encodeURIComponent(purchase.supplier_id)}">Supplier account</a>
+        </div>
+      </details>
+    </div>
+  </article>`;
+}
+
+function supplierRow(supplier, writable, states) {
+  return `<article class="purchase-record" data-search-card>
+    <div class="purchase-record-info">
+      <div class="purchase-record-name"><h3>${esc(supplier.name)}</h3></div>
+      <p>${esc(supplier.phone || 'No phone added')}${supplier.email ? ' · ' + esc(supplier.email) : ''}</p>
+    </div>
+    <dl class="purchase-record-totals">
+      <div>
+        <dt>${supplier.outstanding < 0 ? 'Credit with this supplier' : 'We still owe'}</dt>
+        <dd>${money2(Math.abs(supplier.outstanding))}</dd>
+      </div>
+    </dl>
+    <div class="purchase-record-actions">
+      <div class="btn-row">
+        <a class="btn btn-primary" href="#/accounts?type=supplier&amp;id=${encodeURIComponent(supplier.id)}">Open account</a>
+        ${writable ? `<button type="button" class="btn" data-edit-supplier="${esc(supplier.id)}">Edit supplier</button>` : ''}
+      </div>
+      <details class="purchase-record-more">
+        <summary>More details</summary>
+        <p>${esc(supplier.address || 'No address added')}</p>
+        <p>GSTIN: ${esc(supplier.gstin || 'Not registered')} · ${esc(states?.[supplier.state_code] || supplier.state_code)}</p>
+        <dl class="purchase-record-totals">
+          <div><dt>Total bought</dt><dd>${money2(supplier.purchased)}</dd></div>
+          <div><dt>Payments made</dt><dd>${money2(supplier.paid)}</dd></div>
+          <div><dt>Supplier credits</dt><dd>${money2(supplier.credits)}</dd></div>
+        </dl>
+      </details>
+    </div>
+  </article>`;
+}
 
 export async function render(root, ctx) {
+  const requestedHash = location.hash;
   const [pData, sData, inventory] = await Promise.all([get('/api/purchases'), get('/api/suppliers'), get('/api/inventory')]);
+  if (location.hash !== requestedHash) return;
   const purchases = pData.purchases, suppliers = sData.suppliers, products = inventory.products;
   const supplierTab = ctx.query.tab === 'suppliers', writable = canWrite(ctx);
+  const view = supplierTab ? 'suppliers' : ctx.query.tab === 'bills' || ctx.query.status || ctx.query.id ? 'bills' : 'overview';
   const refresh = async () => { await ctx.refreshMeta(); await render(root, ctx); };
-  const received = purchases.filter(purchase => purchase.status === 'received');
-  const shown = purchases.filter(purchase => !ctx.query.status || purchase.status === ctx.query.status);
-  const statusLabel = { draft: 'Not received yet', received: 'Goods received', cancelled: 'Cancelled' };
-  root.innerHTML = `<div class="simple-page">
-    ${simpleHeader('Purchases', 'Keep track of what you buy and what you owe suppliers.', writable ? '<button class="btn btn-primary" data-new>Add purchase</button><button class="btn" data-supplier>Add supplier</button>' : '')}
-    ${simpleSteps(['Choose a supplier', 'Add what you bought', 'Mark goods received'])}
-    ${tabs([{ key: 'purchases', label: 'What we bought', href: '#/purchases' }, { key: 'suppliers', label: 'Our suppliers', href: '#/purchases?tab=suppliers' }], supplierTab ? 'suppliers' : 'purchases')}
-    <div class="kpi-grid">${kpi('Waiting for goods', purchases.filter(purchase => purchase.status === 'draft').length)}${kpi('Purchases received', received.length)}${kpi('We still owe', money2(received.reduce((sum, purchase) => sum + Math.max(0, purchase.outstanding), 0)), 'Current unpaid purchase bills')}</div>
-    <section class="simple-section">
-      <div class="simple-section-head"><h2>${supplierTab ? 'Our suppliers' : 'Purchase bills'}</h2><label class="field"><span>Find a supplier or bill</span><input class="input" type="search" id="purchase-search" placeholder="Type a name or bill number"></label></div>
-      ${!supplierTab ? `<div class="simple-filter-bar">${select('Show', 'status', [['', 'All purchases'], ['draft', 'Waiting for goods'], ['received', 'Goods received'], ['cancelled', 'Cancelled']].map(([value, label]) => option(value, label, ctx.query.status || '')).join(''))}</div>` : ''}
-      <div class="simple-card-grid">${supplierTab ? suppliers.map(supplier => `<article class="simple-record" data-search-card>
-        <h3>${esc(supplier.name)}</h3><p class="simple-meta">${esc(supplier.phone || 'No phone added')}${supplier.email ? ' · ' + esc(supplier.email) : ''}</p>
-        <p class="simple-meta">${supplier.outstanding < 0 ? 'Credit with this supplier' : 'We still owe'}</p><div class="simple-number">${money2(Math.abs(supplier.outstanding))}</div>
-        <div class="btn-row"><a class="btn btn-primary" href="#/accounts?type=supplier&id=${supplier.id}">Open account</a>${writable ? `<button class="btn" data-edit-supplier="${supplier.id}">Edit supplier</button>` : ''}</div>
-        <details class="simple-more"><summary>More details</summary><p class="simple-meta">${esc(supplier.address || 'No address added')}</p><p class="simple-meta">GSTIN: ${esc(supplier.gstin || 'Not registered')} · ${esc(ctx.state.meta?.states?.[supplier.state_code] || supplier.state_code)}</p><div class="simple-facts"><div><span>Total bought</span><b>${money2(supplier.purchased)}</b></div><div><span>Payments made</span><b>${money2(supplier.paid)}</b></div><div><span>Supplier credits</span><b>${money2(supplier.credits)}</b></div></div></details>
-      </article>`).join('') || simpleEmpty('Add your first supplier', 'A supplier is the person or business you buy from.') : shown.map(purchase => `<article class="simple-record" data-search-card>
-        <div class="simple-record-head"><h3>${esc(purchase.supplier_name)}</h3><span class="pill ${purchase.status === 'received' ? 'ok' : purchase.status === 'draft' ? 'warn' : ''}">${statusLabel[purchase.status]}</span></div>
-        <p class="simple-meta">${esc(purchase.invoice_no || 'No supplier bill number yet')} · ${esc(purchase.purchase_date)}</p><p class="simple-meta">${esc(purchase.id)}</p>
-        <div class="simple-facts"><div><span>Bill total</span><b>${money2(purchase.total)}</b></div><div><span>Still to pay</span><b>${purchase.status === 'received' ? money2(Math.max(0, purchase.outstanding)) : 'After goods arrive'}</b></div></div>
-        <div class="btn-row">${writable && purchase.status === 'draft' ? `<button class="btn btn-primary" data-receive="${purchase.id}">Goods have arrived</button>` : ''}${writable && purchase.status === 'received' && purchase.outstanding > 0 ? `<button class="btn btn-primary" data-pay="${purchase.id}">Record payment</button>` : ''}<button class="btn" data-open="${purchase.id}">View purchase</button></div>
-        <details class="simple-more"><summary>More options</summary><div class="btn-row">${writable && purchase.status === 'draft' ? `<button class="btn" data-edit="${purchase.id}">Edit purchase</button><button class="btn" data-cancel="${purchase.id}">Cancel purchase</button>` : ''}<a class="btn" href="#/accounts?type=supplier&id=${purchase.supplier_id}">Supplier account</a></div><p class="simple-meta">Payment due: ${esc(purchase.due_date || 'Not set')}</p>${purchase.outstanding < 0 ? `<p class="simple-meta">Credit with supplier: ${money2(-purchase.outstanding)}</p>` : ''}</details>
-      </article>`).join('') || simpleEmpty('No purchases here yet', writable ? 'Choose Add purchase to enter a supplier bill.' : 'Purchase bills appear here when they are added.')}</div>
+  const today = todayISO();
+  const { period, from, to } = purchaseActivityPeriod(today, ctx.query.period ?? (view === 'bills' ? 'all' : 'month'));
+  const reportParams = new URLSearchParams({ tab: 'purchases', ...(from && { from, to }) });
+  const filter = purchaseFilters.some(([key]) => key === ctx.query.status) ? ctx.query.status : '';
+  const shown = view === 'bills' ? purchases.filter(purchase =>
+    purchaseMatches(purchase, filter, today) && (!from || (purchase.purchase_date >= from && purchase.purchase_date <= to))) : [];
+  const oldTabs = Array.from(root.querySelectorAll('.purchase-toolbar .ops-tabs a'));
+  const previousTab = oldTabs.findIndex(tab => tab.getAttribute('aria-current') === 'page');
+  const tabWasFocused = oldTabs.includes(document.activeElement);
+  const navigation = tabs([
+    { key: 'overview', label: 'Overview', href: purchasesUrl('overview', period) },
+    { key: 'bills', label: 'What we bought', href: purchasesUrl('bills', period) },
+    { key: 'suppliers', label: 'Our suppliers', href: purchasesUrl('suppliers', period) }
+  ], view);
+  const search = `<label class="field">
+    <span>${supplierTab ? 'Find a supplier' : 'Find a supplier or bill'}</span>
+    <input class="input" type="search" id="purchase-search" placeholder="${supplierTab ? 'Type a supplier name' : 'Type a name or bill number'}">
+  </label>`;
+  root.innerHTML = `<div class="simple-page purchase-page">
+    ${simpleHeader('Purchases', 'Track incoming goods and supplier payments.', writable ? '<button class="btn btn-primary" data-new>Add purchase</button><button class="btn" data-supplier>Add supplier</button>' : '')}
+    <div class="purchase-toolbar no-print">
+      ${navigation}
+      <div class="purchase-toolbar-actions">
+        ${select('Activity period', 'period', purchasePeriods.map(([key, label]) => option(key, label, period)).join(''))}
+        <a class="btn btn-sm" href="#/reports?${esc(reportParams.toString())}">Purchase report ${icon('arrowRight')}</a>
+      </div>
+    </div>
+    ${view === 'overview' ? purchaseDashboard(purchaseOverview(purchases, today, period), suppliers, writable) : `
+    ${simpleSteps(['Record the supplier bill', 'Mark goods received', 'Record payment'])}
+    <section class="simple-section purchase-records">
+      <div class="simple-section-head">
+        <h2>${supplierTab ? 'Our suppliers' : 'Purchase bills'}</h2>
+        <div class="purchase-record-filters">
+          ${search}
+          ${supplierTab ? '' : select('Show', 'status', purchaseFilters.map(([value, label]) => option(value, label, filter)).join(''))}
+        </div>
+      </div>
+      ${supplierTab ? suppliers.map(supplier => supplierRow(supplier, writable, ctx.state.meta?.states)).join('')
+        || simpleEmpty('Add your first supplier', 'A supplier is the person or business you buy from.')
+        : shown.map(purchase => purchaseBillRow(purchase, writable)).join('') || (from || filter
+        ? simpleEmpty('No matching purchases', 'Choose another activity period or purchase status.')
+        : simpleEmpty('No purchases here yet', writable ? 'Choose Add purchase to enter a supplier bill.' : 'Purchase bills appear here when they are added.'))}
     </section>
-    <details class="simple-tools"><summary>More options</summary><button class="btn" data-export>Download received purchases (CSV)</button><p class="simple-help">Saving a purchase keeps a draft. Stock and supplier balances update only after you confirm that the goods arrived. Received purchases stay locked.</p></details>
+    <details class="simple-tools"><summary>More options</summary><button class="btn" data-export>Download received purchases (CSV)</button><p class="simple-help">Saving a purchase keeps a draft. Stock and supplier balances update only after you confirm that the goods arrived. Received purchases stay locked.</p></details>`}
     </div>`;
+  const newTabs = root.querySelectorAll('.purchase-toolbar .ops-tabs a');
+  const activeTab = root.querySelector('.purchase-toolbar .ops-tabs [aria-current="page"]');
+  if (newTabs[previousTab] && newTabs[previousTab] !== activeTab) {
+    const start = newTabs[previousTab].getBoundingClientRect();
+    const end = activeTab.getBoundingClientRect();
+    activeTab.style.setProperty('--purchase-tab-start', `translate(${start.x - end.x}px, ${start.y - end.y}px) scaleX(${start.width / end.width})`);
+    activeTab.classList.add('purchase-tab-slide');
+  }
+  if (tabWasFocused) activeTab.focus({ preventScroll: true });
   bindSearch(root, '#purchase-search', '[data-search-card]');
-  root.querySelector('[name=status]')?.addEventListener('change', event => { location.hash = '#/purchases' + (event.target.value ? '?status=' + event.target.value : ''); });
-  root.querySelector('[data-export]').onclick = () => exported(() => downloadCsv('/api/reports/operations/export?type=purchases', 'sithee-received-purchases.csv'));
+  root.querySelector('[name=status]')?.addEventListener('change', event => {
+    location.hash = purchasesUrl('bills', period, event.target.value);
+  });
+  root.querySelector('[name=period]')?.addEventListener('change', event => {
+    location.hash = purchasesUrl(view, event.target.value, filter);
+  });
+  root.querySelector('[data-export]')?.addEventListener('click', () =>
+    exported(() => downloadCsv('/api/reports/operations/export?type=purchases', 'sithee-received-purchases.csv')));
   root.querySelector('[data-supplier]')?.addEventListener('click', () => supplierForm());
   root.querySelector('[data-new]')?.addEventListener('click', () => purchaseForm());
   root.querySelectorAll('[data-edit-supplier]').forEach(button => button.onclick = () => supplierForm(suppliers.find(supplier => supplier.id === Number(button.dataset.editSupplier))));

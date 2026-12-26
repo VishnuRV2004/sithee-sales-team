@@ -162,8 +162,8 @@ function renderNav() {
   const items = navFor[state.user.role] || [];
   const counts = state.meta?.counts || {};
   $("nav").innerHTML = items.map(it => `
-    <button class="nav-item" data-href="${it.href}">
-      ${icon(it.icon)}<span>${it.label}</span>
+    <button type="button" class="nav-item" data-href="${it.href}">
+      ${icon(it.icon)}<span class="nav-text">${it.label}</span>
       ${it.count && counts[it.count] != null ? `<span class="nav-count">${counts[it.count]}</span>` : ""}
     </button>`).join("");
   $("nav").querySelectorAll(".nav-item").forEach(btn => {
@@ -176,20 +176,17 @@ function renderNav() {
 }
 
 function markNav() {
-  const raw = (location.hash || "#/").slice(1);
-  const [path, queryPart] = raw.split("?");
-  const query = new URLSearchParams(queryPart || "");
-  $("nav").querySelectorAll(".nav-item").forEach(btn => {
-    const href = btn.dataset.href.replace(/^#/, "");
-    const [hrefPath, hrefQuery] = href.split("?");
-    const hrefStatus = new URLSearchParams(hrefQuery || "").get("status") || "";
-    let on = href === raw;
-    if (!on && path === "/bills" && hrefPath === "/bills") {
-      on = (query.get("status") || "") === hrefStatus;
-    }
-    if (!on && path.startsWith("/bills/") && hrefPath === "/bills" && !hrefStatus) on = true;
-    btn.classList.toggle("on", on);
-  });
+  const { path, query } = parseHash();
+  const modulePath = path.startsWith("/invoice/") ? "/bills" : "/" + path.split("/")[1];
+  const items = Array.from($("nav").querySelectorAll(".nav-item"));
+  const review = path === "/bills" && query.status === "awaiting"
+    ? items.find(item => item.dataset.href === "#/bills?status=awaiting")
+    : null;
+  const active = review || items.find(item => item.dataset.href === "#" + modulePath);
+  for (const item of items) {
+    if (item === active) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
 }
 
 function renderTopbar() {
@@ -298,7 +295,10 @@ async function route() {
   $("crumb").textContent = title;
   document.title = `${title} · Sithee Noodles`;
   markNav();
-  $("view").innerHTML = `<div class="loading-state">${icon("refresh", 20)} Loading…</div>`;
+  const viewRoot = $("view");
+  if (match.view !== 'purchases' || !viewRoot.querySelector('.purchase-page')) {
+    viewRoot.innerHTML = `<div class="loading-state">${icon("refresh", 20)} Loading…</div>`;
+  }
   try {
     const view = viewModules[match.view];
     const params = {};
@@ -306,7 +306,7 @@ async function route() {
       const m = path.match(match.pattern);
       params.id = m[1];
     }
-    await view.render($("view"), { params, query, state, refreshMeta });
+    await view.render(viewRoot, { params, query, state, refreshMeta });
   } catch (err) {
     console.error(err);
     if (err.status === 401) return;
