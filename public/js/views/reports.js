@@ -1,59 +1,245 @@
 import { get, downloadCsv } from '../api.js';
-import { esc, toast, money2, qty, field, select, option, kpi, exported, todayISO, bindSearch, simpleHeader, simpleSteps, simpleEmpty, signedMoney } from '../operations-ui.js';
+import {
+  activityPeriodSelect, bindSearch, esc, exported, field, icon, kpi, money2, option, qty, renderWorkspace,
+  select, signedMoney, simpleEmpty, simpleHeader, tabs, toast, todayISO, workspaceToolbar
+} from '../operations-ui.js';
+import { activityPeriod, activityPeriods } from '../operations-overview.js';
+import { fmtDate } from '../ui.js';
+import { inventoryUrl, movementLabels, stockStatus } from './inventory-dashboard.js';
+
+const reportTabs = [
+  { key: 'overview', label: 'Overview', exportType: 'summary' },
+  { key: 'sales', label: 'Sales', exportType: 'sales' },
+  { key: 'purchases', label: 'Purchases', exportType: 'purchases' },
+  { key: 'inventory', label: 'Stock', exportType: 'inventory' },
+  { key: 'gst', label: 'GST', exportType: 'sales-register' }
+];
+
+function reportUrl(tab, dates, month) {
+  const params = new URLSearchParams(dates);
+  if (tab !== 'overview') params.set('tab', tab);
+  if (month) params.set('month', month);
+  return '#/reports' + (params.size ? '?' + params : '');
+}
+
+const count = (number, name) => qty(number) + ' ' + name + (number === 1 ? '' : 's');
+const quantity = (amount, unit) => qty(amount) + ' ' + esc(unit);
+
+function reportFacts(facts) {
+  return `<dl class="ops-record-totals">${facts.map(([label, value]) =>
+    `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`;
+}
+
+function reportRow(name, { meta = '', status = '', facts, actions = '', searchable = false }) {
+  return `<article class="ops-record report-row"${searchable ? ' data-report-card' : ''}>
+    <div class="ops-record-info">
+      <div class="ops-record-name"><h3>${esc(name)}</h3>${status}</div>
+      ${meta ? `<p>${meta}</p>` : ''}
+    </div>
+    ${reportFacts(facts)}
+    ${actions ? `<div class="ops-record-actions">${actions}</div>` : ''}
+  </article>`;
+}
+
+function rowDetails(label, body) {
+  return `<details class="ops-record-more"><summary>${label}</summary>${body}</details>`;
+}
+
+function reportSection(title, help, rows, empty, searchLabel) {
+  return `<section class="simple-section ops-records report-records">
+    <div class="simple-section-head">
+      <div><h2>${title}</h2><p>${help}</p></div>
+      ${searchLabel ? `<div class="ops-record-filters"><label class="field"><span>${searchLabel}</span>
+        <input class="input" type="search" id="report-search" placeholder="Type a name">
+      </label></div>` : ''}
+    </div>
+    ${rows.join('') || simpleEmpty(empty)}
+  </section>`;
+}
+
+function reportDisclosure(label, body) {
+  return `<details class="ops-panel report-disclosure"><summary>${label}</summary>${body}</details>`;
+}
+
+function overviewReport({ summary, inventory }) {
+  const lowStock = inventory.filter(product => product.low_stock);
+  return `<div class="kpi-grid ops-metrics">
+    ${kpi('Sales bills', money2(summary.salesTotal), count(summary.salesCount, 'posted bill') + ' · Including GST')}
+    ${kpi('Purchases received', money2(summary.purchaseTotal), count(summary.purchaseCount, 'bill') + ' · Including GST')}
+    ${kpi('Stock value now', money2(summary.stockValue), 'Current stock cost before GST')}
+  </div>
+  <div class="ops-panels">
+    <section class="ops-panel">
+      <header class="ops-panel-head"><h2>Payments in and out</h2><a class="ops-panel-link" href="#/accounts">Open accounts ${icon('chevron')}</a></header>
+      <ul class="ops-panel-list report-summary-list">
+        <li><span>Money received from customers</span><strong>${money2(summary.receipts)}</strong></li>
+        <li><span>Money paid to suppliers</span><strong>${money2(summary.payments)}</strong></li>
+      </ul>
+    </section>
+    <section class="ops-panel">
+      <header class="ops-panel-head"><h2>Low-stock alerts</h2><a class="ops-panel-link" href="${esc(inventoryUrl('stock', { status: 'low' }))}">Open inventory ${icon('chevron')}</a></header>
+      ${lowStock.length ? `<ul class="ops-panel-list report-summary-list">${lowStock.map(product =>
+        `<li><span>${esc(product.name)}</span><strong>${quantity(product.quantity, product.unit)} left</strong></li>`).join('')}</ul>` :
+        '<p class="ops-panel-empty">No products are at or below their warning level.</p>'}
+    </section>
+  </div>
+  ${reportDisclosure('More money totals', `<div class="report-disclosure-body">
+    ${reportFacts([
+      ['Current net customer balance', signedMoney(summary.receivables)], ['Current net supplier balance', signedMoney(summary.payables)],
+      ['Customer credit notes in these dates', money2(summary.salesCredits)], ['Supplier credit notes in these dates', money2(summary.purchaseCredits)]
+    ])}
+    <p class="report-note">A negative account balance represents a credit. Sales and purchase totals compare bill activity. Profit requires a separate calculation.</p>
+  </div>`)}`;
+}
+
+function salesReport(products) {
+  return reportSection('Sales by product', 'Posted sales bills in the chosen dates.', products.map(product =>
+    reportRow(product.name, {
+      searchable: true,
+      facts: [['Quantity sold', quantity(product.quantity, product.unit)], ['Sales before tax', money2(product.taxable)]]
+    })
+  ), 'No sales in these dates', 'Find a product');
+}
+
+function purchaseReport({ suppliers, purchases }) {
+  const bills = purchases.map(purchase => reportRow(purchase.supplier_name, {
+    meta: [purchase.invoice_no, purchase.purchase_date].filter(Boolean).map(esc).join(' · '),
+    facts: [
+      ['Bill total', money2(purchase.total)], ['Current balance', signedMoney(purchase.outstanding)],
+      ['Payments made', money2(purchase.paid)], ['Supplier credit notes', money2(purchase.creditTotal)]
+    ],
+    actions: `<a class="btn" href="#/purchases?id=${encodeURIComponent(purchase.id)}">View purchase</a>`
+  }));
+  return reportSection('Purchases by supplier', 'Received goods grouped by supplier bill date.', suppliers.map(supplier =>
+    reportRow(supplier.name, {
+      searchable: true,
+      facts: [['Purchase bills', qty(supplier.count)], ['Total including GST', money2(supplier.total)]],
+      actions: rowDetails('More details', `<p>Before tax: ${money2(supplier.taxable)}</p>`)
+    })
+  ), 'No received purchases in these dates', 'Find a supplier') +
+  reportDisclosure('See each purchase bill', bills.join('') || '<p class="ops-panel-empty">No purchase bills in these dates.</p>');
+}
+
+function inventoryReport({ inventory, movements }) {
+  const history = movements.map(movement => reportRow(movement.product_name, {
+    meta: [movement.movement_date, movementLabels[movement.kind] || movement.kind, movement.reference].map(esc).join(' · '),
+    facts: [
+      ['Change', (movement.quantity > 0 ? '+' : '−') + quantity(Math.abs(movement.quantity), movement.unit)],
+      ['Stock afterwards', quantity(movement.balance, movement.unit)]
+    ]
+  }));
+  return reportSection('What stock do we have now?', 'Quantities and values show current stock.', inventory.map(product => {
+    const [label, tone] = stockStatus(product);
+    return reportRow(product.name, {
+      status: `<span class="pill ${tone}">${label}</span>`, searchable: true,
+      facts: [
+        ['In stock', product.tracked ? quantity(product.quantity, product.unit) : '— ' + esc(product.unit)],
+        ['Stock value', product.tracked ? money2(product.stock_value) : 'Not counted yet']
+      ],
+      actions: rowDetails('More details', reportFacts([
+        ['Average cost each before tax', money2(product.average_cost)],
+        ['Low-stock warning at', quantity(product.reorder_level, product.unit)]
+      ]))
+    });
+  }), 'No products yet', 'Find a product') + reportDisclosure('See stock changes in the chosen dates',
+    `<div class="report-disclosure-body report-disclosure-tools">
+      ${history.length === 1000 ? '<p class="report-note">Showing the latest 1,000 matching changes.</p>' : ''}
+      <button type="button" class="btn btn-sm" data-movements>Download stock changes (CSV)</button>
+    </div>
+    ${history.join('') || '<p class="ops-panel-empty">No stock changes in these dates.</p>'}`);
+}
+
+function gstReport(months) {
+  const total = key => months.reduce((sum, month) => sum + Number(month[key] || 0), 0);
+  const rows = months.map(month => reportRow(month.label, {
+    meta: count(month.invoices, 'posted bill'),
+    facts: [['Bill total', money2(month.total)], ['Tax on the bills', money2(month.cgst + month.sgst + month.igst)]],
+    actions: rowDetails('See tax details', reportFacts([
+      ['Value before tax', money2(month.taxable)], ['CGST', money2(month.cgst)], ['SGST', money2(month.sgst)],
+      ['IGST', money2(month.igst)], ['Cess', money2(month.cess)], ['Credit notes', money2(month.creditNotes)],
+      ['Bill value after credit notes', money2(month.net)],
+      ['Registered customer bills', qty(month.b2b)], ['Retail customer bills', qty(month.b2c)]
+    ]))
+  }));
+  return `<div class="kpi-grid ops-metrics">
+    ${kpi('Bill totals', money2(total('total')), 'Including GST')}
+    ${kpi('Tax on the bills', money2(total('cgst') + total('sgst') + total('igst')), 'Credit notes shown separately')}
+    ${kpi('Credit notes', money2(total('creditNotes')), 'By original invoice month')}
+  </div>` + reportSection('Tax by month', 'Credit notes are grouped under the original invoice month.', rows, 'No posted bills in this month');
+}
 
 export async function render(root, ctx) {
-  const tab = ['sales', 'purchases', 'inventory', 'gst'].includes(ctx.query.tab) ? ctx.query.tab : 'overview';
-  const query = new URLSearchParams({ ...(ctx.query.from ? { from: ctx.query.from } : {}), ...(ctx.query.to ? { to: ctx.query.to } : {}) });
-  const choices = [
-    { key: 'sales', label: 'Sales', help: 'What did we sell?' },
-    { key: 'purchases', label: 'Purchases', help: 'What did we buy?' },
-    { key: 'inventory', label: 'Stock', help: 'What is left on the shelves?' },
-    { key: 'gst', label: 'Tax (GST)', help: 'Tax on our sales bills' }
-  ];
-  const tax = tab === 'gst' ? await get('/api/reports/gst') : null;
-  const data = tax ? null : await get('/api/reports/operations?' + query);
-  const nav = `<nav class="simple-choice-grid no-print" aria-label="Choose a report">${choices.map(choice => `<a class="simple-choice ${choice.key === tab ? 'on' : ''}" href="#/reports?tab=${choice.key}${choice.key !== 'gst' && query.size ? '&' + query : ''}" ${choice.key === tab ? 'aria-current="page"' : ''}><b>${choice.label}</b><span>${choice.help}</span></a>`).join('')}</nav>`;
-  const period = `${ctx.query.from || 'Beginning'} to ${ctx.query.to || 'today'}`;
-  let content = '', exportType = { overview: 'summary', sales: 'sales', purchases: 'purchases', inventory: 'inventory' }[tab];
-  if (tab === 'overview') {
-    const summary = data.summary;
-    content = `<div class="kpi-grid">${kpi('Sales bills', money2(summary.salesTotal), `${summary.salesCount} posted bills · including tax`)}${kpi('Purchases received', money2(summary.purchaseTotal), `${summary.purchaseCount} bills · including tax`)}${kpi('Stock value now', money2(summary.stockValue), 'Current stock cost, before tax')}</div>
-      <section class="simple-section"><h2>Money in and money out</h2><p class="simple-help">Payments recorded in the chosen dates</p><div class="simple-facts"><div><span>Money received from customers</span><b>${money2(summary.receipts)}</b></div><div><span>Payments made to suppliers</span><b>${money2(summary.payments)}</b></div></div><a class="btn" href="#/accounts">Open accounts</a></section>
-      <section class="simple-section"><h2>Anything running low?</h2><p class="simple-help">Based on stock right now</p><div class="simple-card-grid">${data.inventory.filter(product => product.low_stock).map(product => `<article class="simple-record"><h3>${esc(product.name)}</h3><div class="simple-number">${qty(product.quantity)} <small>${esc(product.unit)} left</small></div><div class="btn-row"><a class="btn" href="#/inventory">Open inventory</a></div></article>`).join('') || simpleEmpty('No low-stock warnings', 'Count your stock and set warning levels in Inventory to use these alerts.')}</div></section>
-      <details class="simple-section"><summary>More money totals</summary><div class="simple-facts"><div><span>Current net customer balance</span><b>${signedMoney(summary.receivables)}</b></div><div><span>Current net supplier balance</span><b>${signedMoney(summary.payables)}</b></div><div><span>Customer credit notes in these dates</span><b>${money2(summary.salesCredits)}</b></div><div><span>Supplier credit notes in these dates</span><b>${money2(summary.supplierCredits)}</b></div></div><p class="simple-help">A minus account balance means a credit. Sales and purchase totals compare bills; they are not a profit calculation.</p></details>`;
+  const requestedHash = location.hash;
+  const active = reportTabs.find(report => report.key === ctx.query.tab) || reportTabs[0];
+  const { key: tab, exportType } = active;
+  const from = ctx.query.from || '', to = ctx.query.to || '', month = ctx.query.month || '';
+  const dates = { ...(from && { from }), ...(to && { to }) };
+  const query = new URLSearchParams(dates);
+  const gst = tab === 'gst';
+  const data = await get(gst ? '/api/reports/gst' : '/api/reports/operations?' + query);
+  if (location.hash !== requestedHash) return;
+
+  const today = todayISO();
+  const period = !query.size ? 'all' : (activityPeriods.find(([key]) => {
+    const range = activityPeriod(today, key);
+    return key !== 'all' && range.from === from && range.to === to;
+  })?.[0] || 'custom');
+  const navigation = tabs(reportTabs.map(report => ({ ...report, href: reportUrl(report.key, dates, month) })), tab);
+  const controls = gst
+    ? select('Invoice month', 'gst-month', option('', 'All months', month) +
+      data.months.map(item => option(item.key, item.label, month)).join(''))
+    : `${activityPeriodSelect(period, period === 'custom' ? option('custom', 'Custom range', period) : '')}
+      <button type="button" class="btn btn-sm" data-custom-dates aria-expanded="false" aria-controls="report-period">Custom dates</button>`;
+  const dateForm = `<form id="report-period" class="report-period-form no-print" hidden>
+    ${field('From', 'from', from, 'date')}${field('To', 'to', to, 'date')}
+    <button class="btn btn-primary btn-sm" type="submit">Apply dates</button>
+  </form>`;
+  const dateLabel = query.size ? `${from ? fmtDate(from) : 'Beginning'} to ${to ? fmtDate(to) : 'latest records'}` : 'All dates';
+  let content;
+  switch (tab) {
+    case 'sales': content = salesReport(data.salesProducts); break;
+    case 'purchases': content = purchaseReport(data); break;
+    case 'inventory': content = inventoryReport(data); break;
+    case 'gst': content = gstReport(data.months.filter(item => !month || item.key === month)); break;
+    default: content = overviewReport(data);
   }
-  if (tab === 'sales') content = section('What did we sell?', 'Posted sales bills in the chosen dates', data.salesProducts.map(product => `<article class="simple-record" data-report-card><h3>${esc(product.name)}</h3><div class="simple-facts"><div><span>How many sold?</span><b>${qty(product.quantity)} ${esc(product.unit)}</b></div><div><span>Sales before tax</span><b>${money2(product.taxable)}</b></div></div></article>`), 'No sales in these dates');
-  if (tab === 'purchases') content = section('Who did we buy from?', 'Goods received, grouped by supplier bill date', data.suppliers.map(supplier => `<article class="simple-record" data-report-card><h3>${esc(supplier.name)}</h3><p class="simple-meta">${supplier.count} purchase bill${supplier.count === 1 ? '' : 's'}</p><div class="simple-number">${money2(supplier.total)}</div><p class="simple-meta">Including tax</p><details class="simple-more"><summary>More details</summary><p class="simple-help">Before tax: ${money2(supplier.taxable)}</p></details></article>`), 'No received purchases in these dates') + `<details class="simple-section"><summary>See each purchase bill</summary><div class="simple-card-grid">${data.purchases.map(purchase => `<article class="simple-record"><h3>${esc(purchase.supplier_name)}</h3><p class="simple-meta">${esc(purchase.invoice_no)} · ${esc(purchase.purchase_date)}</p><div class="simple-facts"><div><span>Bill total</span><b>${money2(purchase.total)}</b></div><div><span>Current balance</span><b>${signedMoney(purchase.outstanding)}</b></div><div><span>Payments made</span><b>${money2(purchase.paid)}</b></div><div><span>Supplier credit notes</span><b>${money2(purchase.creditTotal)}</b></div></div><a class="btn" href="#/purchases?id=${purchase.id}">View purchase</a></article>`).join('') || simpleEmpty('No purchase bills in these dates')}</div></details>`;
-  if (tab === 'inventory') content = section('What stock do we have now?', 'Stock quantities and values are current, even when report dates are selected', data.inventory.map(product => `<article class="simple-record" data-report-card><div class="simple-record-head"><h3>${esc(product.name)}</h3><span class="pill ${product.low_stock ? 'warn' : ''}">${product.tracked ? product.low_stock ? 'Running low' : 'Counted' : 'Not counted yet'}</span></div><div class="simple-number">${product.tracked ? qty(product.quantity) : '—'} <small>${esc(product.unit)} left</small></div><p class="simple-meta">Stock value: ${product.tracked ? money2(product.stock_value) : 'Not counted yet'}</p><details class="simple-more"><summary>More details</summary><p class="simple-help">Average cost each: ${money2(product.average_cost)} before tax<br>Low-stock warning at: ${qty(product.reorder_level)} ${esc(product.unit)}</p></details></article>`), 'No products yet') + `<details class="simple-section"><summary>See stock changes in the chosen dates</summary><p class="simple-help">Latest 1,000 matching changes</p><button class="btn" data-movements>Download stock changes (CSV)</button><ul class="simple-history">${data.movements.map(movement => `<li><div class="simple-history-line"><h3>${esc(movement.product_name)}</h3><b>${movement.quantity > 0 ? '+' : '−'}${qty(Math.abs(movement.quantity))} ${esc(movement.unit)}</b></div><p>${esc(movement.created_at.slice(0, 10))} · ${esc(movement.kind)} · ${esc(movement.reference)}</p><p>Stock afterwards: ${qty(movement.balance)} ${esc(movement.unit)}</p></li>`).join('')}</ul>${!data.movements.length ? simpleEmpty('No stock changes in these dates') : ''}</details>`;
-  if (tax) {
-    const months = tax.months.filter(month => !ctx.query.month || month.key === ctx.query.month);
-    const total = key => months.reduce((sum, month) => sum + Number(month[key] || 0), 0);
-    content = `<section class="simple-section"><div class="simple-section-head"><h2>Tax by month</h2>${select('Choose a month', 'gst-month', option('', 'All months', ctx.query.month) + tax.months.map(month => option(month.key, month.label, ctx.query.month)).join(''))}</div><p class="simple-help">This report uses whole invoice months. Credit notes are shown against the original invoice month.</p><div class="kpi-grid">${kpi('Bill totals', money2(total('total')), 'Including tax')}${kpi('Tax on the bills', money2(total('cgst') + total('sgst') + total('igst')), 'Credit notes shown separately')}${kpi('Credit notes', money2(total('creditNotes')))}</div><div class="simple-card-grid">${months.map(month => `<article class="simple-record"><h3>${esc(month.label)}</h3><p class="simple-meta">${month.invoices} posted bill${month.invoices === 1 ? '' : 's'}</p><div class="simple-facts"><div><span>Bill total</span><b>${money2(month.total)}</b></div><div><span>Tax on bills</span><b>${money2(month.cgst + month.sgst + month.igst)}</b></div></div><details class="simple-more"><summary>See tax details</summary><div class="simple-facts">${[['Value before tax', month.taxable], ['CGST', month.cgst], ['SGST', month.sgst], ['IGST', month.igst], ['Cess', month.cess], ['Credit notes', month.creditNotes], ['Bill value after credit notes', month.net]].map(([label, amount]) => `<div><span>${label}</span><b>${money2(amount)}</b></div>`).join('')}</div><p class="simple-help">Registered customer bills: ${month.b2b} · Retail customer bills: ${month.b2c}</p></details></article>`).join('') || simpleEmpty('No posted bills in this month')}</div></section>`;
-  }
-  root.innerHTML = `<div class="simple-page">
-    ${simpleHeader('Reports', 'Choose what you want to see. We’ll put the numbers together.', '<button class="btn" data-refresh>Refresh numbers</button>')}
-    ${simpleSteps(['Choose a report', tab === 'gst' ? 'Choose a month' : 'Choose dates if needed', 'Read or download'])}
-    ${nav}
-    ${tab !== 'overview' ? '<a class="btn no-print" href="#/reports">Back to overview</a>' : ''}
-    ${!tax ? `<section class="simple-section no-print"><div class="simple-section-head"><h2>Which dates?</h2><div class="btn-row"><button class="btn" data-period="today">Today</button><button class="btn" data-period="month">This month</button><button class="btn" data-period="all">All dates</button></div></div><p class="simple-help">Showing: ${esc(period)}</p><details class="simple-more"><summary>Choose other dates</summary><form id="report-period" class="simple-filter-bar">${field('From', 'from', ctx.query.from, 'date')}${field('To', 'to', ctx.query.to, 'date')}<button class="btn btn-primary" type="submit">Show these dates</button></form></details></section>` : ''}
+
+  renderWorkspace(root, `<div class="simple-page ops-workspace reports-workspace" data-workspace="reports">
+    ${simpleHeader('Reports', 'Review sales, purchases, stock, and GST.',
+      `<button type="button" class="btn" data-refresh>Refresh numbers</button><button type="button" class="btn btn-primary" data-export${gst ? ' aria-describedby="report-export-note"' : ''}>Download CSV</button>`)}
+    ${workspaceToolbar(navigation, controls)}
+    ${gst ? '' : `${dateForm}<p class="report-note report-date-caption">Showing ${esc(dateLabel)}</p>`}
     ${content}
-    <details class="simple-section no-print"><summary>Download this report</summary><button class="btn" data-export>${tax ? 'Download full sales register (CSV)' : 'Download spreadsheet (CSV)'}</button><p class="simple-help">${tax ? 'The full register includes every sales record. The month choice above changes the on-screen summary.' : 'Stock and account balances show the current position. Sales, purchases, payments and credit notes use the chosen activity dates.'}</p></details>
-    </div>`;
-  function section(title, help, cards, empty) {
-    return `<section class="simple-section"><div class="simple-section-head"><div><h2>${title}</h2><p class="simple-help">${help}</p></div><label class="field"><span>Find a name</span><input class="input" type="search" id="report-search" placeholder="Type a name"></label></div><div class="simple-card-grid">${cards.join('') || simpleEmpty(empty)}</div></section>`;
-  }
+    <p id="report-export-note" class="report-note report-footer">${gst ? 'The full sales register export includes every sales record. The month filter applies to this summary.' : 'Stock and account balances are current. Sales, purchases, payments and credit notes use the chosen activity dates.'}</p>
+  </div>`);
+
   bindSearch(root, '#report-search', '[data-report-card]');
   root.querySelector('[data-refresh]').onclick = () => render(root, ctx).catch(error => toast(error.message, 'err'));
-  root.querySelector('[name=gst-month]')?.addEventListener('change', event => { location.hash = '#/reports?tab=gst' + (event.target.value ? '&month=' + encodeURIComponent(event.target.value) : ''); });
-  root.querySelector('#report-period')?.addEventListener('submit', event => {
-    event.preventDefault(); const values = Object.fromEntries(new FormData(event.target));
-    if (values.from && values.to && values.from > values.to) return toast('Choose an end date after the start date.', 'err');
-    location.hash = '#/reports?tab=' + tab + '&' + new URLSearchParams(values);
+  root.querySelector('[name=gst-month]')?.addEventListener('change', event => {
+    location.hash = reportUrl(tab, dates, event.target.value);
   });
-  root.querySelectorAll('[data-period]').forEach(button => button.onclick = () => {
-    const today = todayISO(), period = button.dataset.period;
-    location.hash = '#/reports?tab=' + tab + (period === 'all' ? '' : '&' + new URLSearchParams({ from: period === 'today' ? today : today.slice(0, 7) + '-01', to: today }));
+  const rangeForm = root.querySelector('#report-period');
+  const dateToggle = root.querySelector('[data-custom-dates]');
+  dateToggle?.addEventListener('click', () => {
+    rangeForm.hidden = !rangeForm.hidden;
+    dateToggle.setAttribute('aria-expanded', String(!rangeForm.hidden));
+    if (!rangeForm.hidden) rangeForm.elements.from.focus();
   });
-  root.querySelector('[data-export]').onclick = () => exported(() => downloadCsv(tax ? '/api/reports/export' : '/api/reports/operations/export?type=' + exportType + '&' + query, 'sithee-' + (tax ? 'sales-register' : exportType) + '.csv'));
-  root.querySelector('[data-movements]')?.addEventListener('click', () => exported(() => downloadCsv('/api/reports/operations/export?type=movements&' + query, 'sithee-stock-changes.csv')));
+  rangeForm?.addEventListener('submit', event => {
+    event.preventDefault();
+    const start = rangeForm.elements.from.value, end = rangeForm.elements.to.value;
+    if (start && end && start > end) return toast('Choose an end date after the start date.', 'err');
+    const target = reportUrl(tab, { ...(start && { from: start }), ...(end && { to: end }) }, month);
+    if (location.hash !== target) location.hash = target;
+    else dateToggle.click();
+  });
+  root.querySelector('[name=period]')?.addEventListener('change', event => {
+    const range = activityPeriod(today, event.target.value);
+    location.hash = reportUrl(tab, range.from ? { from: range.from, to: range.to } : {}, month);
+  });
+  const exportReport = type => '/api/reports/operations/export?' + new URLSearchParams({ type, ...dates });
+  root.querySelector('[data-export]').onclick = () => exported(() =>
+    downloadCsv(gst ? '/api/reports/export' : exportReport(exportType), 'sithee-' + exportType + '.csv'));
+  root.querySelector('[data-movements]')?.addEventListener('click', () => exported(() =>
+    downloadCsv(exportReport('movements'), 'sithee-stock-changes.csv')));
 }

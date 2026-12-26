@@ -1,7 +1,7 @@
 import { get, post, put, downloadCsv } from '../api.js';
-import { esc, icon, toast, money2, qty, field, select, option, tabs, canWrite, formModal, bindSearch, exported, paymentDialog, creditDialog, todayISO, simpleHeader, simpleSteps, simpleEmpty } from '../operations-ui.js';
+import { esc, icon, toast, money2, qty, field, select, option, tabs, canWrite, formModal, bindSearch, exported, paymentDialog, creditDialog, todayISO, simpleHeader, simpleSteps, simpleEmpty, activityPeriodSelect, workspaceToolbar, renderWorkspace } from '../operations-ui.js';
 import { billingTotals } from '../billing-totals.js';
-import { purchaseActivityPeriod, purchaseFilters, purchaseMatches, purchaseOverview, purchasePeriods } from '../purchase-overview.js';
+import { activityPeriod, purchaseFilters, purchaseMatches, purchaseOverview } from '../operations-overview.js';
 import { purchaseDashboard } from './purchase-dashboard.js';
 
 const statusLabel = { draft: 'Not received yet', received: 'Goods received', cancelled: 'Cancelled' };
@@ -27,21 +27,21 @@ function purchaseBillRow(purchase, writable) {
     action = `<button type="button" class="btn btn-primary" data-pay="${id}">Record payment</button>`;
   }
 
-  return `<article class="purchase-record" data-search-card>
-    <div class="purchase-record-info">
-      <div class="purchase-record-name">
+  return `<article class="ops-record" data-search-card>
+    <div class="ops-record-info">
+      <div class="ops-record-name">
         <h3>${esc(purchase.supplier_name)}</h3>
         <span class="pill ${received ? 'ok' : draft ? 'warn' : ''}">${statusLabel[purchase.status]}</span>
       </div>
       <p>${esc(purchase.invoice_no || 'No supplier bill number yet')} · ${esc(purchase.purchase_date)} · ${id}</p>
     </div>
-    <dl class="purchase-record-totals">
+    <dl class="ops-record-totals">
       <div><dt>Bill total</dt><dd>${money2(purchase.total)}</dd></div>
       <div><dt>Still to pay</dt><dd>${received ? money2(Math.max(0, purchase.outstanding)) : 'After goods arrive'}</dd></div>
     </dl>
-    <div class="purchase-record-actions">
+    <div class="ops-record-actions">
       <div class="btn-row">${action}<button type="button" class="btn" data-open="${id}">View purchase</button></div>
-      <details class="purchase-record-more">
+      <details class="ops-record-more">
         <summary>More options</summary>
         <p>Payment due: ${esc(purchase.due_date || 'Not set')}</p>
         ${purchase.outstanding < 0 ? `<p>Credit with supplier: ${money2(-purchase.outstanding)}</p>` : ''}
@@ -55,27 +55,27 @@ function purchaseBillRow(purchase, writable) {
 }
 
 function supplierRow(supplier, writable, states) {
-  return `<article class="purchase-record" data-search-card>
-    <div class="purchase-record-info">
-      <div class="purchase-record-name"><h3>${esc(supplier.name)}</h3></div>
+  return `<article class="ops-record" data-search-card>
+    <div class="ops-record-info">
+      <div class="ops-record-name"><h3>${esc(supplier.name)}</h3></div>
       <p>${esc(supplier.phone || 'No phone added')}${supplier.email ? ' · ' + esc(supplier.email) : ''}</p>
     </div>
-    <dl class="purchase-record-totals">
+    <dl class="ops-record-totals">
       <div>
         <dt>${supplier.outstanding < 0 ? 'Credit with this supplier' : 'We still owe'}</dt>
         <dd>${money2(Math.abs(supplier.outstanding))}</dd>
       </div>
     </dl>
-    <div class="purchase-record-actions">
+    <div class="ops-record-actions">
       <div class="btn-row">
         <a class="btn btn-primary" href="#/accounts?type=supplier&amp;id=${encodeURIComponent(supplier.id)}">Open account</a>
         ${writable ? `<button type="button" class="btn" data-edit-supplier="${esc(supplier.id)}">Edit supplier</button>` : ''}
       </div>
-      <details class="purchase-record-more">
+      <details class="ops-record-more">
         <summary>More details</summary>
         <p>${esc(supplier.address || 'No address added')}</p>
         <p>GSTIN: ${esc(supplier.gstin || 'Not registered')} · ${esc(states?.[supplier.state_code] || supplier.state_code)}</p>
-        <dl class="purchase-record-totals">
+        <dl class="ops-record-totals">
           <div><dt>Total bought</dt><dd>${money2(supplier.purchased)}</dd></div>
           <div><dt>Payments made</dt><dd>${money2(supplier.paid)}</dd></div>
           <div><dt>Supplier credits</dt><dd>${money2(supplier.credits)}</dd></div>
@@ -94,14 +94,11 @@ export async function render(root, ctx) {
   const view = supplierTab ? 'suppliers' : ctx.query.tab === 'bills' || ctx.query.status || ctx.query.id ? 'bills' : 'overview';
   const refresh = async () => { await ctx.refreshMeta(); await render(root, ctx); };
   const today = todayISO();
-  const { period, from, to } = purchaseActivityPeriod(today, ctx.query.period ?? (view === 'bills' ? 'all' : 'month'));
+  const { period, from, to } = activityPeriod(today, ctx.query.period ?? (view === 'bills' ? 'all' : 'month'));
   const reportParams = new URLSearchParams({ tab: 'purchases', ...(from && { from, to }) });
   const filter = purchaseFilters.some(([key]) => key === ctx.query.status) ? ctx.query.status : '';
   const shown = view === 'bills' ? purchases.filter(purchase =>
     purchaseMatches(purchase, filter, today) && (!from || (purchase.purchase_date >= from && purchase.purchase_date <= to))) : [];
-  const oldTabs = Array.from(root.querySelectorAll('.purchase-toolbar .ops-tabs a'));
-  const previousTab = oldTabs.findIndex(tab => tab.getAttribute('aria-current') === 'page');
-  const tabWasFocused = oldTabs.includes(document.activeElement);
   const navigation = tabs([
     { key: 'overview', label: 'Overview', href: purchasesUrl('overview', period) },
     { key: 'bills', label: 'What we bought', href: purchasesUrl('bills', period) },
@@ -111,21 +108,16 @@ export async function render(root, ctx) {
     <span>${supplierTab ? 'Find a supplier' : 'Find a supplier or bill'}</span>
     <input class="input" type="search" id="purchase-search" placeholder="${supplierTab ? 'Type a supplier name' : 'Type a name or bill number'}">
   </label>`;
-  root.innerHTML = `<div class="simple-page purchase-page">
+  renderWorkspace(root, `<div class="simple-page ops-workspace" data-workspace="purchases">
     ${simpleHeader('Purchases', 'Track incoming goods and supplier payments.', writable ? '<button class="btn btn-primary" data-new>Add purchase</button><button class="btn" data-supplier>Add supplier</button>' : '')}
-    <div class="purchase-toolbar no-print">
-      ${navigation}
-      <div class="purchase-toolbar-actions">
-        ${select('Activity period', 'period', purchasePeriods.map(([key, label]) => option(key, label, period)).join(''))}
-        <a class="btn btn-sm" href="#/reports?${esc(reportParams.toString())}">Purchase report ${icon('arrowRight')}</a>
-      </div>
-    </div>
+    ${workspaceToolbar(navigation, `${activityPeriodSelect(period)}
+      <a class="btn btn-sm" href="#/reports?${esc(reportParams.toString())}">Purchase report ${icon('arrowRight')}</a>`)}
     ${view === 'overview' ? purchaseDashboard(purchaseOverview(purchases, today, period), suppliers, writable) : `
     ${simpleSteps(['Record the supplier bill', 'Mark goods received', 'Record payment'])}
-    <section class="simple-section purchase-records">
+    <section class="simple-section ops-records">
       <div class="simple-section-head">
         <h2>${supplierTab ? 'Our suppliers' : 'Purchase bills'}</h2>
-        <div class="purchase-record-filters">
+        <div class="ops-record-filters">
           ${search}
           ${supplierTab ? '' : select('Show', 'status', purchaseFilters.map(([value, label]) => option(value, label, filter)).join(''))}
         </div>
@@ -137,16 +129,7 @@ export async function render(root, ctx) {
         : simpleEmpty('No purchases here yet', writable ? 'Choose Add purchase to enter a supplier bill.' : 'Purchase bills appear here when they are added.'))}
     </section>
     <details class="simple-tools"><summary>More options</summary><button class="btn" data-export>Download received purchases (CSV)</button><p class="simple-help">Saving a purchase keeps a draft. Stock and supplier balances update only after you confirm that the goods arrived. Received purchases stay locked.</p></details>`}
-    </div>`;
-  const newTabs = root.querySelectorAll('.purchase-toolbar .ops-tabs a');
-  const activeTab = root.querySelector('.purchase-toolbar .ops-tabs [aria-current="page"]');
-  if (newTabs[previousTab] && newTabs[previousTab] !== activeTab) {
-    const start = newTabs[previousTab].getBoundingClientRect();
-    const end = activeTab.getBoundingClientRect();
-    activeTab.style.setProperty('--purchase-tab-start', `translate(${start.x - end.x}px, ${start.y - end.y}px) scaleX(${start.width / end.width})`);
-    activeTab.classList.add('purchase-tab-slide');
-  }
-  if (tabWasFocused) activeTab.focus({ preventScroll: true });
+    </div>`);
   bindSearch(root, '#purchase-search', '[data-search-card]');
   root.querySelector('[name=status]')?.addEventListener('change', event => {
     location.hash = purchasesUrl('bills', period, event.target.value);

@@ -1,18 +1,48 @@
 import { esc, openModal, toast, icon, todayISO, money2 } from './ui.js';
 import { post } from './api.js';
+import { activityPeriods } from './operations-overview.js';
 
 export const qty = n => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
 export const canWrite = ctx => ['l1', 'admin'].includes(ctx.state.user.role);
 export const field = (label, name, value = '', type = 'text', attrs = '') => `<label class="field"><span>${esc(label)}</span><input class="input" name="${esc(name)}" type="${type}" value="${esc(value)}" ${attrs}></label>`;
 export const select = (label, name, options, attrs = '') => `<label class="field"><span>${esc(label)}</span><select class="select" name="${esc(name)}" ${attrs}>${options}</select></label>`;
 export const option = (value, label, chosen) => `<option value="${esc(value)}" ${String(value) === String(chosen) ? 'selected' : ''}>${esc(label)}</option>`;
-export const tabs = (items, active) => `<nav class="ops-tabs no-print" aria-label="Module sections">${items.map(i => `<a class="btn ${active === i.key ? 'btn-primary' : ''}" href="${i.href}" ${active === i.key ? 'aria-current="page"' : ''}>${esc(i.label)}</a>`).join('')}</nav>`;
+export const tabs = (items, active) => `<nav class="ops-tabs no-print" aria-label="Module sections">${items.map(i => `<a class="btn ${active === i.key ? 'btn-primary' : ''}" href="${esc(i.href)}" ${active === i.key ? 'aria-current="page"' : ''}>${esc(i.label)}</a>`).join('')}</nav>`;
 export const table = (headers, rows, empty = 'No records yet') => rows.length ? `<div class="table-wrap"><table class="table"><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : `<div class="empty">${esc(empty)}</div>`;
 export const kpi = (label, value, sub = '') => `<div class="kpi"><div class="kpi-label">${esc(label)}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${esc(sub)}</div></div>`;
 export const simpleHeader = (title, help, actions = '') => `<div class="page-head"><div><h1 class="page-title">${esc(title)}</h1><p class="page-sub">${esc(help)}</p></div><div class="btn-row no-print">${actions}</div></div>`;
 export const simpleSteps = labels => `<ol class="simple-steps no-print" aria-label="How this page works">${labels.map((label, index) => `<li><span>${index + 1}</span>${esc(label)}</li>`).join('')}</ol>`;
 export const simpleEmpty = (title, help = '') => `<div class="simple-empty"><h3>${esc(title)}</h3>${help ? `<p>${esc(help)}</p>` : ''}</div>`;
 export const signedMoney = n => (Number(n) < 0 ? '−' : '') + money2(Math.abs(Number(n) || 0));
+
+export function activityPeriodSelect(period, extraOptions = '') {
+  return select('Activity period', 'period', activityPeriods.map(([key, label]) => option(key, label, period)).join('') + extraOptions);
+}
+
+export function workspaceToolbar(navigation, controls) {
+  return `<div class="ops-toolbar no-print">
+    ${navigation}
+    <div class="ops-toolbar-actions">${controls}</div>
+  </div>`;
+}
+
+export function renderWorkspace(root, markup) {
+  const tabsSelector = '.ops-toolbar .ops-tabs a';
+  const oldTabs = Array.from(root.querySelectorAll(tabsSelector));
+  const previous = oldTabs.findIndex(tab => tab.getAttribute('aria-current') === 'page');
+  const tabWasFocused = oldTabs.includes(document.activeElement);
+  root.innerHTML = markup;
+  const newTabs = Array.from(root.querySelectorAll(tabsSelector));
+  const active = newTabs.find(tab => tab.getAttribute('aria-current') === 'page');
+  if (newTabs[previous] && newTabs[previous] !== active && active) {
+    const start = newTabs[previous].getBoundingClientRect();
+    const end = active.getBoundingClientRect();
+    active.style.setProperty('--ops-tab-start', `translate(${start.x - end.x}px, ${start.y - end.y}px) scaleX(${start.width / end.width})`);
+    active.classList.add('ops-tab-slide');
+  }
+  if (tabWasFocused) active?.focus({ preventScroll: true });
+}
+
 export function formModal({ title, body, submit = 'Save', onSubmit, size = '' }) {
   const previousFocus = document.activeElement;
   const id = 'ops-form-' + Math.random().toString(36).slice(2);

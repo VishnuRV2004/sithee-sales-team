@@ -36,9 +36,9 @@ export function purchaseDashboard(summary, suppliers, writable) {
     count(supplier.count, 'bill'), supplier.amount
   )).join('');
   const aging = summary.aging.map(group => detailRow(group.name, count(group.count, 'bill'), group.amount)).join('');
-  const section = (title, link, linkText, rows, empty) => `<section class="purchase-panel">
-    <header class="purchase-panel-head"><h2>${title}</h2><a class="purchase-panel-link" href="${link}">${linkText} ${icon('chevron')}</a></header>
-    ${rows ? `<ul class="purchase-list">${rows}</ul>` : `<p class="purchase-panel-empty">${empty}</p>`}
+  const section = (title, link, linkText, rows, empty) => `<section class="ops-panel">
+    <header class="ops-panel-head"><h2>${title}</h2><a class="ops-panel-link" href="${link}">${linkText} ${icon('chevron')}</a></header>
+    ${rows ? `<ul class="ops-panel-list">${rows}</ul>` : `<p class="ops-panel-empty">${empty}</p>`}
   </section>`;
   const attention = [
     ['missing-bill', 'Missing bill number', summary.missingBillCount, 'warn'],
@@ -47,18 +47,18 @@ export function purchaseDashboard(summary, suppliers, writable) {
     ['due-soon', 'Due in 7 days', summary.dueSoon.length, 'warn']
   ];
 
-  return `<div class="kpi-grid purchase-metrics">
+  return `<div class="kpi-grid ops-metrics">
     ${kpi('Purchase bills', money2(summary.purchaseTotal), count(summary.purchaseCount, 'received bill'))}
     ${kpi('Payments made', money2(summary.paymentTotal), count(summary.paymentCount, 'payment'))}
     ${kpi('Outstanding', money2(summary.outstanding), money2(summary.overdueAmount) + ' overdue · All dates')}
   </div>
-  <section class="purchase-attention" aria-labelledby="purchase-attention-title">
-    <h2 id="purchase-attention-title">Needs attention</h2>
-    <div class="purchase-attention-links">${attention.map(([filter, label, total, tone]) =>
-      `<a class="purchase-task" href="${billsUrl(filter)}"><span>${label}</span><b class="pill ${total ? tone : ''}">${total}</b></a>`
+  <section class="ops-attention" aria-labelledby="ops-attention-title">
+    <h2 id="ops-attention-title">Needs attention</h2>
+    <div class="ops-attention-links">${attention.map(([filter, label, total, tone]) =>
+      `<a class="ops-task" href="${billsUrl(filter)}"><span>${label}</span><b class="pill ${total ? tone : ''}">${total}</b></a>`
     ).join('')}</div>
   </section>
-  <div class="purchase-panels">
+  <div class="ops-panels">
     ${section('Incoming purchases', billsUrl('draft'), 'All incoming', incoming, 'No purchases waiting for goods')}
     ${section('Unpaid supplier bills', billsUrl('unpaid'), 'All unpaid', unpaid, 'No unpaid supplier bills')}
     ${section('Payable aging', '#/accounts?type=supplier', 'Supplier accounts', aging)}
