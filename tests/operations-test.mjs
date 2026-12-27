@@ -2,11 +2,49 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
+
+const overviewModule = await readFile(new URL('../public/js/purchase-overview.js', import.meta.url), 'utf8');
+const { purchaseMatches, purchaseOverview } = await import('data:text/javascript;base64,' + Buffer.from(overviewModule).toString('base64'));
+
+test('purchase overview separates current balances from dated activity', () => {
+  const today = '2026-11-11';
+  const fixture = [
+    { id: 'older', status: 'received', supplier_id: 1, supplier_name: 'One', purchase_date: '2026-10-01',
+      due_date: '2026-10-15', total: 145.35, outstanding: 125.35, payments: [{ payment_date: '2026-11-10', amount: 20 }] },
+    { id: 'today', status: 'received', supplier_id: 1, supplier_name: 'One', purchase_date: '2026-11-10',
+      due_date: today, total: 71.65, outstanding: 41.65, payments: [{ payment_date: today, amount: 30 }] },
+    { id: 'soon', status: 'received', supplier_id: 2, supplier_name: 'Two', purchase_date: today,
+      due_date: '2026-11-18', total: 12.50, outstanding: 12.50, payments: [] },
+    { id: 'no-date', status: 'received', supplier_id: 2, supplier_name: 'Two', purchase_date: '2026-10-01',
+      due_date: '', total: 1.50, outstanding: 1.50, payments: [] },
+    { id: 'paid', status: 'received', supplier_id: 2, supplier_name: 'Two', purchase_date: '2026-10-23',
+      due_date: '2026-10-30', total: 40, outstanding: 0, payments: [{ payment_date: '2026-10-30', amount: 40 }] },
+    { id: 'incoming', status: 'draft', purchase_date: today, invoice_no: 'B-100' },
+    { id: 'missing', status: 'draft', purchase_date: '2026-11-10', invoice_no: '' },
+    { id: 'closed', status: 'cancelled', purchase_date: today, invoice_no: 'B-200', total: 434 }
+  ];
+  const result = purchaseOverview(fixture, today, 'week');
+  assert.equal(result.from, '2026-11-09');
+  assert.equal(result.purchaseTotal, 84.15);
+  assert.equal(result.paymentTotal, 50);
+  assert.equal(result.outstanding, 181);
+  assert.equal(result.overdueAmount, 125.35);
+  assert.equal(result.missingBillCount, 1);
+  assert.deepEqual(result.aging.map(group => group.amount), [54.15, 125.35, 0, 0, 1.50]);
+  assert.deepEqual(result.unpaid.map(purchase => purchase.id), ['older', 'today', 'soon', 'no-date']);
+  assert.deepEqual(result.dueSoon.map(purchase => purchase.id), ['today', 'soon']);
+  assert.deepEqual(result.supplierBalances.map(supplier => supplier.amount), [167, 14]);
+  assert.deepEqual(fixture.filter(p => purchaseMatches(p, 'ready', today)).map(p => p.id), ['incoming']);
+  assert.deepEqual(fixture.filter(p => purchaseMatches(p, 'missing-bill', today)).map(p => p.id), ['missing']);
+  const shortPeriod = purchaseOverview(fixture, today, 'today');
+  assert.equal(shortPeriod.paymentTotal, 30);
+  assert.equal(shortPeriod.outstanding, result.outstanding);
+});
 
 test('operations: purchases, stock, sales, accounts, reports and persistence', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'sithee-operations-'));
