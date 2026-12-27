@@ -1,5 +1,6 @@
 import { esc, kpi, money2 } from '../operations-ui.js';
 import { icon } from '../ui.js';
+import { elapsedDays } from '../operations-overview.js';
 
 const billsUrl = filter => '#/purchases?tab=bills&period=all&status=' + filter;
 const viewLimit = 5;
@@ -7,28 +8,28 @@ const count = (number, label) => number + ' ' + label + (number === 1 ? '' : 's'
 const displayDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const date = value => displayDate.format(new Date(value));
 
-export function purchaseDashboard(summary, suppliers, writable) {
+export function purchaseDashboard(summary, suppliers) {
   const names = new Map(suppliers.map(supplier => [supplier.id, supplier.name]));
-  const action = (key, id, label) => `<button type="button" class="btn btn-sm purchase-row-action" data-${key}="${esc(id)}">${label}</button>`;
-  const displayRow = (purchase, status, amount, nextAction, overdue = false) => {
+  const displayRow = (purchase, status, amount, overdue = false) => {
     const name = esc(purchase.supplier_name), id = esc(purchase.id);
     const reference = purchase.invoice_no ? esc(purchase.invoice_no) : id + ' · Bill number missing';
     return `<li class="purchase-queue-row">
       <div class="purchase-row-info">
-        <h3><button type="button" class="link purchase-row-name" data-open="${id}" aria-label="View purchase ${id} for ${name}">${name}</button></h3>
+        <h3><a class="purchase-row-name" href="#/purchases?id=${encodeURIComponent(purchase.id)}" aria-label="View purchase ${id} for ${name}">${name}</a></h3>
         <p>${reference} <span aria-hidden="true">·</span> <span${overdue ? ' class="purchase-overdue"' : ''}>${status}</span></p>
       </div>
-      <div class="purchase-row-end"><strong>${money2(amount)}</strong>${writable ? nextAction : ''}</div>
+      <div class="purchase-row-end"><strong>${money2(amount)}</strong></div>
     </li>`;
   };
-  const incoming = summary.incoming.slice(0, viewLimit).map(purchase =>
-    displayRow(purchase, date(purchase.purchase_date), purchase.total, purchase.invoice_no
-      ? action('receive', purchase.id, 'Goods have arrived')
-      : action('edit', purchase.id, 'Enter bill number'))).join('');
+  const incoming = summary.incoming.slice(0, viewLimit).map(purchase => {
+    const days = elapsedDays(purchase.purchase_date, summary.to);
+    const timing = days > 0 ? 'Waiting ' + count(days, 'day') : 'Added ' + date(purchase.purchase_date);
+    return displayRow(purchase, timing, purchase.total, days >= 7);
+  }).join('');
   const unpaid = summary.unpaid.slice(0, viewLimit).map(purchase => {
     const overdue = purchase.due_date && purchase.due_date < summary.to;
     const status = purchase.due_date ? (overdue ? 'Overdue ' : 'Due ') + date(purchase.due_date) : 'No due date';
-    return displayRow(purchase, status, purchase.outstanding, action('pay', purchase.id, 'Record payment'), overdue);
+    return displayRow(purchase, status, purchase.outstanding, overdue);
   }).join('');
   const detailRow = (label, notes, amount) => `<li class="purchase-detail-row"><span>${label}</span><small>${notes}</small><strong>${money2(amount)}</strong></li>`;
   const balances = summary.supplierBalances.slice(0, viewLimit).map(supplier => detailRow(
@@ -43,6 +44,7 @@ export function purchaseDashboard(summary, suppliers, writable) {
   const attention = [
     ['missing-bill', 'Missing bill number', summary.missingBillCount, 'warn'],
     ['ready', 'Ready to receive', summary.incoming.length - summary.missingBillCount, 'accent'],
+    ['waiting-week', 'Waiting 7+ days', summary.waitingWeek, 'warn'],
     ['overdue', 'Overdue payments', summary.late.length, 'danger'],
     ['due-soon', 'Due in 7 days', summary.dueSoon.length, 'warn']
   ];

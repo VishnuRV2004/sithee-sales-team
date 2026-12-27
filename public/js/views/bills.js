@@ -1,6 +1,7 @@
 /* Sales register with status filters, search and CSV export. */
 
 import { get, downloadCsv } from "../api.js";
+import { renderWorkspace, tabs, workspaceToolbar } from "../operations-ui.js";
 import {
   esc, money, fmtDate, statusPill, docChip, icon, emptyState, toast
 } from "../ui.js";
@@ -14,52 +15,50 @@ const FILTERS = [
 ];
 
 export async function render(root, ctx) {
+  const requestedHash = location.hash;
   const status = ctx.query.status || "";
-  const data = await get("/api/bills" + (status ? "?status=" + status : ""));
-  let bills = data.bills;
+  const query = status ? "?" + new URLSearchParams({ status }) : "";
+  const { bills } = await get("/api/bills" + query);
+  if (location.hash !== requestedHash) return;
 
-  root.innerHTML = `
-    <div class="page-head">
-      <div>
-        <div class="page-title">Sales register</div>
-        <div class="page-sub">Every bill, its GST assessment and issued documents</div>
+  const navigation = tabs(FILTERS.map(filter => ({
+    ...filter, href: "#/bills" + (filter.key ? "?status=" + filter.key : "")
+  })), status);
+
+  renderWorkspace(root, `<div data-workspace="bills">
+      <div class="page-head">
+        <div>
+          <div class="page-title">Sales register</div>
+          <div class="page-sub">Every bill, its GST assessment and issued documents</div>
+        </div>
+        <div class="btn-row">
+          <button class="btn" id="export-btn">${icon("download")} Export CSV</button>
+          ${["l1", "l2", "admin"].includes(ctx.state.user.role) ? `<a class="btn btn-primary" href="#/new-bill">${icon("plus")} New bill</a>` : ""}
+        </div>
       </div>
-      <div class="btn-row">
-        <button class="btn" id="export-btn">${icon("download")} Export CSV</button>
-        ${["l1", "l2", "admin"].includes(ctx.state.user.role) ? `<a class="btn btn-primary" href="#/new-bill">${icon("plus")} New bill</a>` : ""}
+
+      ${workspaceToolbar(navigation, `
+        <div class="search">
+          ${icon("search")}
+          <input class="input" id="bill-search" aria-label="Search sales register" placeholder="Search bill, invoice, customer…">
+        </div>
+        <span class="muted" id="result-count">${bills.length} record${bills.length === 1 ? "" : "s"}</span>
+      `)}
+
+      <div class="card">
+        ${bills.length ? `<div class="table-wrap"><table class="table" id="bill-table">
+          <thead><tr>
+            <th>Bill / invoice</th><th>Customer</th><th>Date</th>
+            <th class="num">Taxable</th><th class="num">GST</th><th class="num">Total</th>
+            <th>IRN</th><th>E-way bill</th><th>Status</th><th></th>
+          </tr></thead>
+          <tbody>${bills.map(b => row(b)).join("")}</tbody>
+        </table></div>` : emptyState("No bills in this view", "Change the filter or create a new bill.", "register")}
       </div>
-    </div>
 
-    <div class="filters">
-      <div class="seg" id="status-filter">
-        ${FILTERS.map(f => `<button data-status="${f.key}" class="${status === f.key ? "on" : ""}">${f.label}</button>`).join("")}
-      </div>
-      <div class="search">
-        ${icon("search")}
-        <input class="input" id="bill-search" placeholder="Search bill, invoice, customer…" value="">
-      </div>
-      <span class="muted" id="result-count">${bills.length} record${bills.length === 1 ? "" : "s"}</span>
-    </div>
+      <p class="help-note mt-2">The ₹${(ctx.state.meta?.thresholds?.review || 100000).toLocaleString("en-IN")} mark is a review flag for unregistered buyers — it does not decide which GST documents apply. IRN and e-way bill eligibility are assessed independently for every bill.</p>
+    </div>`);
 
-    <div class="card">
-      ${bills.length ? `<div class="table-wrap"><table class="table" id="bill-table">
-        <thead><tr>
-          <th>Bill / invoice</th><th>Customer</th><th>Date</th>
-          <th class="num">Taxable</th><th class="num">GST</th><th class="num">Total</th>
-          <th>IRN</th><th>E-way bill</th><th>Status</th><th></th>
-        </tr></thead>
-        <tbody>${bills.map(b => row(b)).join("")}</tbody>
-      </table></div>` : emptyState("No bills in this view", "Change the filter or create a new bill.", "register")}
-    </div>
-
-    <p class="help-note mt-2">The ₹${(ctx.state.meta?.thresholds?.review || 100000).toLocaleString("en-IN")} mark is a review flag for unregistered buyers — it does not decide which GST documents apply. IRN and e-way bill eligibility are assessed independently for every bill.</p>`;
-
-  root.querySelectorAll("#status-filter button").forEach(btn => {
-    btn.onclick = () => {
-      const s = btn.dataset.status;
-      location.hash = "#/bills" + (s ? "?status=" + s : "");
-    };
-  });
   const search = root.querySelector("#bill-search");
   search.oninput = () => {
     const term = search.value.trim().toLowerCase();
@@ -77,7 +76,7 @@ export async function render(root, ctx) {
   });
   root.querySelector("#export-btn").onclick = async () => {
     try {
-      await downloadCsv("/api/reports/export" + (status ? "?status=" + status : ""), `sithee-register-${new Date().toISOString().slice(0, 10)}.csv`);
+      await downloadCsv("/api/reports/export" + query, `sithee-register-${new Date().toISOString().slice(0, 10)}.csv`);
       toast("Register exported as CSV");
     } catch (e) { toast(e.message, "err"); }
   };

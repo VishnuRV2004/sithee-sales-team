@@ -3,8 +3,7 @@
 import { get } from "../api.js";
 import { showRevisionDetails, historyForRole } from "../presentation.js";
 import {
-  esc, money, fmtDate, fmtDateTime, statusPill, docChip, icon, emptyState,
-  toast
+  esc, money, fmtDate, fmtDateTime, docChip, icon, emptyState
 } from "../ui.js";
 
 export async function render(root, ctx) {
@@ -33,7 +32,6 @@ export async function render(root, ctx) {
       </div>
       <div class="btn-row">
         <a class="btn" href="#/reports?tab=gst">${icon("reports")} GST report</a>
-        <a class="btn btn-primary" href="#/bills?status=awaiting">${icon("review")} Review queue ${q.length ? `<span class="pill warn" style="background:#fff3">${q.length}</span>` : ""}</a>
       </div>
     </div>
 
@@ -47,8 +45,8 @@ export async function render(root, ctx) {
       <div class="kpi ${s.irnCompliance >= 100 ? "accent" : "red"}"><div class="kpi-label">IRN compliance</div><div class="kpi-value">${s.irnCompliance}%</div><div class="kpi-sub">${s.irnIssued} of ${s.irnRequired} required</div></div>
     </div>
 
-    <div class="grid-2">
-      <div class="card">
+    <div class="grid-2 dashboard-panels">
+      <div class="card dashboard-review">
         <div class="card-head">
           <div><div class="card-title">Pending review queue</div><div class="card-sub">Approve, generate documents and post</div></div>
           <a class="link" href="#/bills?status=awaiting">View all</a>
@@ -67,32 +65,44 @@ export async function render(root, ctx) {
         </table></div>` : emptyState("Review queue is clear", "Nothing waiting from bill preparation.", "review")}
       </div>
 
-      <div class="stack">
-        <div class="card card-pad">
-          <div class="card-title">GST document compliance</div>
-          <div class="card-sub mb-2">Posted sales only</div>
-          <div class="progress-row">
-            <div class="progress-label"><span>e-Invoice (IRN)</span><b>${s.irnIssued} / ${s.irnRequired || 0}</b></div>
-            <div class="bar ${s.irnCompliance >= 100 ? "ok" : "warn"}"><span style="width:${s.irnCompliance}%"></span></div>
-          </div>
-          <div class="progress-row">
-            <div class="progress-label"><span>e-Way bill</span><b>${s.ewbIssued} / ${s.ewbRequired || 0}</b></div>
-            <div class="bar ${s.ewbCompliance >= 100 ? "ok" : "warn"}"><span style="width:${s.ewbCompliance}%"></span></div>
-          </div>
-          <div class="stat-line"><span>IRN documents issued</span><b>${d.irnIssued}</b></div>
-          <div class="stat-line"><span>E-way bills active</span><b>${d.ewbActive}</b></div>
-          <div class="stat-line"><span>Compliance score</span><b>${Math.round((s.irnCompliance + s.ewbCompliance) / 2)}%</b></div>
+      <nav class="card card-pad dashboard-quick-actions" aria-labelledby="quick-actions-title">
+        <h2 class="card-title" id="quick-actions-title">Quick actions</h2>
+        <div class="quick-actions-grid">
+          <a class="btn" href="#/new-bill"><span class="quick-action-icon" data-tone="green">${icon("plus")}</span> New sales bill</a>
+          <a class="btn" href="#/bills?status=awaiting"><span class="quick-action-icon" data-tone="amber">${icon("review")}</span> Review queue${q.length ? ` <span class="pill warn">${q.length}</span>` : ""}</a>
+          <a class="btn" href="#/bills"><span class="quick-action-icon" data-tone="blue">${icon("register")}</span> Sales register</a>
+          <a class="btn" href="#/purchases?tab=bills"><span class="quick-action-icon" data-tone="blue">${icon("invoice")}</span> Purchase bills</a>
+          <a class="btn" href="#/purchases?tab=bills&amp;status=ready"><span class="quick-action-icon">${icon("truck")}</span> Receive goods</a>
+          <a class="btn" href="#/inventory?tab=stock"><span class="quick-action-icon">${icon("building")}</span> Stock levels</a>
+          <a class="btn" href="#/accounts?type=customer&amp;tab=bills"><span class="quick-action-icon" data-tone="green">${icon("arrowDown")}</span> Customer receipts</a>
+          <a class="btn" href="#/accounts?type=supplier&amp;tab=bills"><span class="quick-action-icon" data-tone="amber">${icon("arrowUp")}</span> Supplier payments</a>
         </div>
+      </nav>
 
-        <div class="card">
-          <div class="card-head"><div class="card-title">Recent activity</div><a class="link" href="#/audit">Audit trail</a></div>
-          <div class="card-pad" style="padding-top:6px">
-            ${summary.activity.length ? summary.activity.map(a => `
-              <div class="activity-row">
-                <span class="activity-dot ${/cancel|return/i.test(a.action) ? "danger" : "ok"}"></span>
-                <div class="grow"><div>${esc(a.action)}</div><small>${esc(a.bill_id)} · ${fmtDateTime(a.created_at)} · ${esc(a.actor)}</small></div>
-              </div>`).join("") : `<p class="muted">No activity yet.</p>`}
-          </div>
+      <div class="card card-pad dashboard-compliance">
+        <div class="card-title">GST document compliance</div>
+        <div class="card-sub mb-2">Posted sales only</div>
+        <div class="progress-row">
+          <div class="progress-label"><span>e-Invoice (IRN)</span><b>${s.irnIssued} / ${s.irnRequired || 0}</b></div>
+          <div class="bar ${s.irnCompliance >= 100 ? "ok" : "warn"}"><span style="width:${s.irnCompliance}%"></span></div>
+        </div>
+        <div class="progress-row">
+          <div class="progress-label"><span>e-Way bill</span><b>${s.ewbIssued} / ${s.ewbRequired || 0}</b></div>
+          <div class="bar ${s.ewbCompliance >= 100 ? "ok" : "warn"}"><span style="width:${s.ewbCompliance}%"></span></div>
+        </div>
+        <div class="stat-line"><span>IRN documents issued</span><b>${d.irnIssued}</b></div>
+        <div class="stat-line"><span>E-way bills active</span><b>${d.ewbActive}</b></div>
+        <div class="stat-line"><span>Compliance score</span><b>${Math.round((s.irnCompliance + s.ewbCompliance) / 2)}%</b></div>
+      </div>
+
+      <div class="card dashboard-activity">
+        <div class="card-head"><div class="card-title">Recent activity</div><a class="link" href="#/audit">Audit trail</a></div>
+        <div class="card-pad dashboard-activity-list" style="padding-top:6px" role="region" aria-label="Recent activity entries" tabindex="0">
+          ${summary.activity.length ? summary.activity.map(a => `
+            <div class="activity-row">
+              <span class="activity-dot ${/cancel|return/i.test(a.action) ? "danger" : "ok"}"></span>
+              <div class="grow"><div>${esc(a.action)}</div><small>${esc(a.bill_id)} · ${fmtDateTime(a.created_at)} · ${esc(a.actor)}</small></div>
+            </div>`).join("") : `<p class="muted">No activity yet.</p>`}
         </div>
       </div>
     </div>

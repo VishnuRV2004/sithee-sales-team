@@ -5,7 +5,7 @@ export const activityPeriods = [
 
 export const purchaseFilters = [
   ['', 'All purchases'], ['draft', 'Waiting for goods'], ['missing-bill', 'Missing bill number'],
-  ['ready', 'Ready to receive'], ['received', 'Goods received'], ['unpaid', 'Unpaid bills'],
+  ['ready', 'Ready to receive'], ['waiting-week', 'Waiting 7+ days'], ['received', 'Goods received'], ['unpaid', 'Unpaid bills'],
   ['overdue', 'Overdue bills'], ['due-soon', 'Due in 7 days'], ['cancelled', 'Cancelled']
 ];
 
@@ -15,13 +15,24 @@ const sum = (rows, field) => rows.reduce((total, row) => total + Math.round(row[
 const isUnpaid = purchase => purchase.status === 'received' && purchase.outstanding > 0;
 const hasBill = purchase => Boolean(purchase.invoice_no?.trim());
 
+export const elapsedDays = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / dayMs);
+export const dueInWeek = (due, today) => Boolean(due) && due >= today && due <= addDays(today, 7);
+
+export function previousActivityRange(from, to) {
+  if (!from || !to) return null;
+  const gap = elapsedDays(from, to);
+  if (!Number.isFinite(gap) || gap < 0) return null;
+  return { from: addDays(from, -gap - 1), to: addDays(from, -1) };
+}
+
 export function purchaseMatches(purchase, filter, today) {
   switch (filter) {
     case 'missing-bill': return purchase.status === 'draft' && !hasBill(purchase);
     case 'ready': return purchase.status === 'draft' && hasBill(purchase);
+    case 'waiting-week': return purchase.status === 'draft' && elapsedDays(purchase.purchase_date, today) >= 7;
     case 'unpaid': return isUnpaid(purchase);
     case 'overdue': return isUnpaid(purchase) && Boolean(purchase.due_date) && purchase.due_date < today;
-    case 'due-soon': return isUnpaid(purchase) && purchase.due_date >= today && purchase.due_date <= addDays(today, 7);
+    case 'due-soon': return isUnpaid(purchase) && dueInWeek(purchase.due_date, today);
     default: return !filter || purchase.status === filter;
   }
 }
@@ -66,6 +77,7 @@ export function purchaseOverview(purchases, today, selectedPeriod) {
 
   return {
     period, from, to: today, incoming, unpaid, late, dueSoon, missingBillCount, supplierBalances,
+    waitingWeek: incoming.filter(purchase => purchaseMatches(purchase, 'waiting-week', today)).length,
     purchaseTotal: sum(periodBills, 'total'), purchaseCount: periodBills.length,
     paymentTotal: sum(periodPayments, 'amount'), paymentCount: periodPayments.length,
     outstanding: sum(unpaid, 'outstanding'), overdueAmount: sum(late, 'outstanding'),
