@@ -112,6 +112,8 @@ export async function render(root, ctx) {
             ${esc(c.bankName)} · A/c ${esc(c.accountNo)}<br>
             IFSC: <span class="mono">${esc(c.ifsc)}</span><br>
             ${b.paymentTerms ? "Payment terms: " + esc(b.paymentTerms) : ""}
+            ${b.paymentPlan ? `<br>Payment allocation: ${b.paymentPlan.parts.map(p => `${esc(p.method.toUpperCase())} ${money2(p.amount)}${p.reference ? " (" + esc(p.reference) + ")" : ""}`).join(" · ")}` : ""}
+            ${b.paymentPlan?.cashReceived !== undefined ? `<br>Cash received: ${money2(b.paymentPlan.cashReceived)} · Change: ${money2(b.paymentPlan.cashChange)}` : ""}
           </div>
           <div class="inv-qr">
             ${hasIrn ? `<img src="/api/bills/${b.id}/qr.svg" alt="GST e-invoice signed QR">

@@ -9,6 +9,7 @@ const { computeInvoice } = require("./gst/tax");
 const { getBill, appendAudit, serialize } = require("./bills");
 const { getCompany, getGst } = require("./settings");
 const { round2 } = require("./util");
+const { repricePaymentPlan } = require("./payment-plan");
 
 function analyze(id) {
   const row = getBill(id);
@@ -98,16 +99,17 @@ function apply(id, input, user) {
     discount: row.discount, supplierStateCode: company.stateCode, placeOfSupply: row.place_of_supply
   });
   run(`UPDATE bills SET items=?, taxable=?, cgst=?, sgst=?, igst=?, cess=?, round_off=?, total=?,
-       ai_revised=1, ai_reason=?, ai_reviewer=?, ai_analysis=?, updated_at=? WHERE id=?`,
+       ai_revised=1, ai_reason=?, ai_reviewer=?, ai_analysis=?, payment_plan=?, updated_at=? WHERE id=?`,
     JSON.stringify(computed.items), computed.taxable, computed.cgst, computed.sgst,
     computed.igst, computed.cess, computed.roundOff, computed.total,
     reason.slice(0, 300), reviewer.slice(0, 80), JSON.stringify({
       issues: analysis.issues, variance: analysis.variance,
       appliedBy: user.username, appliedAt: new Date().toISOString()
-    }), new Date().toISOString(), id);
+    }), row.payment_plan ? JSON.stringify(repricePaymentPlan(row.payment_plan, computed.total, row.customer_id)) : null, new Date().toISOString(), id);
   appendAudit(id, user.username, user.role,
     `AI-assist draft accepted — taxable ${computed.taxable.toLocaleString("en-IN")}; variance ${analysis.variance >= 0 ? "+" : "−"}${Math.abs(analysis.variance).toLocaleString("en-IN")} — ${reason.slice(0, 90)}`, null);
-  return serialize(getBill(id), { company, gst });
+    require("./bill-history").checkpoint(row, getBill(id), user, "AI correction applied");
+    return serialize(getBill(id), { company, gst });
 }
 
 module.exports = { analyze, apply };

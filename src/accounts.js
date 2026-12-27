@@ -21,9 +21,16 @@ function aged(amount, due) {
     bucket: amount <= 0 ? 'Settled / credit' : !due ? 'No due date' : !days ? 'Current' : days <= 30 ? '1–30 days' : days <= 60 ? '31–60 days' : days <= 90 ? '61–90 days' : '90+ days' };
 }
 function customerDocuments() {
-  return all("SELECT * FROM bills WHERE status='posted' ORDER BY invoice_date,id").map(b => {
+  return all("SELECT * FROM bills WHERE status='posted' AND deleted_at IS NULL ORDER BY invoice_date,id").map(b => {
     const credits = all('SELECT * FROM credit_notes WHERE bill_id=? ORDER BY created_at', b.id);
-    const receipts = all('SELECT * FROM customer_receipts WHERE bill_id=? ORDER BY receipt_date,id', b.id);
+    const plan = b.payment_plan ? JSON.parse(b.payment_plan) : null;
+    const billingReceipts = plan && !plan.needsReview ? plan.parts.filter(p => p.method !== 'credit').map((p, i) => ({
+      id: `billing:${b.id}:${i}`, bill_id: b.id, amount: p.amount,
+      receipt_date: b.posted_at ? isoDate(new Date(b.posted_at)) : b.invoice_date,
+      reference: `Billing ${p.method.toUpperCase()}${p.reference ? ' · ' + p.reference : ''}`,
+      source: 'billing', actor: b.reviewed_by || b.created_by
+    })) : [];
+    const receipts = [...billingReceipts, ...all('SELECT * FROM customer_receipts WHERE bill_id=? ORDER BY receipt_date,id', b.id)];
     const creditTotal = round2(credits.reduce((s, c) => s + c.amount, 0));
     const paid = round2(receipts.reduce((s, r) => s + r.amount, 0));
     const outstanding = round2(b.total - creditTotal - paid);
@@ -75,7 +82,7 @@ function statement(type, id, from, to) {
     for (const c of d.credits) entries.push({ date: type === 'customer' ? c.created_at.slice(0, 10) : c.credit_date,
       reference: c.cn_no || c.reference, documentId: d.id, description: 'Credit note', charge: 0, settlement: c.amount, sort: 1 });
     for (const p of d.receipts || d.payments || []) entries.push({ date: p.receipt_date || p.payment_date, reference: p.reference,
-      documentId: d.id, description: type === 'customer' ? 'Receipt' : 'Payment', charge: 0, settlement: p.amount, sort: 2 });
+      documentId: d.id, description: p.source === 'billing' ? 'Confirmed billing payment' : type === 'customer' ? 'Receipt' : 'Payment', charge: 0, settlement: p.amount, sort: 2 });
   }
   entries.sort((a, b) => a.date.localeCompare(b.date) || a.sort - b.sort || a.documentId.localeCompare(b.documentId));
   const opening = round2(entries.filter(e => from && e.date < from).reduce((s, e) => s + e.charge - e.settlement, 0));
@@ -90,7 +97,7 @@ function receipt(billId, input, user) {
   const reference = String(input.reference || '').trim();
   if (reference.length < 3 || reference.length > 100) throw new HttpError(400, 'Enter a receipt reference of 3–100 characters');
   return transaction(() => {
-    const bill = get("SELECT id,invoice_date FROM bills WHERE id=? AND status='posted'", billId);
+    const bill = get("SELECT id,invoice_date FROM bills WHERE id=? AND status='posted' AND deleted_at IS NULL", billId);
     if (!bill) throw new HttpError(400, 'Receipts apply only to posted sales');
     const d = customerDocuments().find(b => b.id === billId);
     if (amount > d.outstanding) throw new HttpError(400, 'Receipt exceeds the outstanding invoice amount');
@@ -102,7 +109,7 @@ function receipt(billId, input, user) {
   });
 }
 function setDueDate(billId, input, user) {
-  const bill = get("SELECT invoice_date FROM bills WHERE id=? AND status='posted'", billId);
+  const bill = get("SELECT invoice_date FROM bills WHERE id=? AND status='posted' AND deleted_at IS NULL", billId);
   if (!bill) throw new HttpError(404, 'Posted invoice not found');
   const due = purchases.date(input.dueDate, 'Due date');
   if (due < bill.invoice_date) throw new HttpError(400, 'Due date cannot precede invoice date');

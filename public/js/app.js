@@ -9,6 +9,7 @@ import * as bills from "./views/bills.js";
 import * as billDetail from "./views/bill-detail.js";
 import * as preparation from "./views/preparation.js";
 import * as newBill from "./views/new-bill.js";
+import * as billing from "./views/billing.js";
 import * as owner from "./views/owner.js";
 import * as reports from "./views/reports.js";
 import * as customers from "./views/customers.js";
@@ -96,9 +97,19 @@ function applyTheme() {
   try { localStorage.setItem("sithee-theme", state.theme); } catch (_) { /* Light styles also work without storage. */ }
 }
 applyTheme();
+document.addEventListener("keydown", event => {
+  if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || !document.body.classList.contains("billing-focus")) return;
+  if (event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
+  if (document.querySelector("dialog[open], .billing-overlay:not([hidden])") || $("modal-root").children.length) return;
+  const search = document.getElementById("billing-product-search");
+  if (!search || search.disabled || search.closest("fieldset:disabled")) return;
+  event.preventDefault(); search.focus({ preventScroll: true });
+});
+
 
 /* ---------------- auth ---------------- */
 async function showLogin(message = "") {
+  document.body.classList.remove("billing-focus", "nav-open");
   state.user = null;
   $("app").hidden = true;
   $("login").style.display = "grid";
@@ -280,6 +291,9 @@ async function route() {
   if (!state.user) return;
   const { path, query } = parseHash();
   const match = routes.find(r => r.pattern.test(path));
+  const l2Billing = state.user.role === "l2" && ["new-bill", "bill"].includes(match?.view);
+  document.body.classList.toggle("billing-focus", l2Billing);
+  document.body.classList.remove("nav-open");
   if (!match) {
     $("view").innerHTML = `<div class="card card-pad"><h2>Page not found</h2><p class="muted mt-1">The page you requested does not exist.</p><p class="mt-2"><a class="btn btn-primary" href="#/dashboard">Go to dashboard</a></p></div>`;
     return;
@@ -300,13 +314,13 @@ async function route() {
     viewRoot.innerHTML = `<div class="loading-state">${icon("refresh", 20)} Loading…</div>`;
   }
   try {
-    const view = viewModules[match.view];
+    const view = l2Billing ? billing : viewModules[match.view];
     const params = {};
     if (match.pattern.source.includes("([^/]+)")) {
       const m = path.match(match.pattern);
       params.id = m[1];
     }
-    await view.render(viewRoot, { params, query, state, refreshMeta });
+    await view.render(viewRoot, { params, query: l2Billing && params.id ? { ...query, id: params.id } : query, state, refreshMeta });
   } catch (err) {
     console.error(err);
     if (err.status === 401) return;

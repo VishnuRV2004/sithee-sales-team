@@ -8,6 +8,7 @@ const { validateGstin, isoDate, fiscalYear, isoNow, round2, pad, displayDateTime
 const { getCompany, getGst } = require("./settings");
 const irp = require("./gst/irp");
 const ewb = require("./gst/ewb");
+const { normalizePaymentPlan, repricePaymentPlan } = require("./payment-plan");
 
 const BILL_FIELDS = `id, invoice_no, invoice_date, customer_id, customer_name, customer_gstin, customer_state,
   customer_address, customer_pan, customer_pin, customer_city, customer_phone, customer_email, place_of_supply,
@@ -16,7 +17,7 @@ const BILL_FIELDS = `id, invoice_no, invoice_date, customer_id, customer_name, c
   return_reason, irn, ack_no, ack_dt, irn_status, signed_invoice, signed_qr, irn_payload, irn_response,
   ewb_no, ewb_dt, ewb_valid_till, ewb_payload, ewb_response, ewb_status, transporter, dispatch_from, ship_to,
   payment_terms, notes, original_file, fy, created_by, created_at, updated_at, posted_at,
-  created_role, original_snapshot, active_regeneration_id`;
+  created_role, original_snapshot, active_regeneration_id, payment_plan, edit_session, deleted_at, deleted_by, deletion_reason, deleted_stock_ref`;
 
 const REGENERATION_THRESHOLD = 114000;
 
@@ -26,15 +27,32 @@ const parseJson = (v, fallback = null) => {
   try { return JSON.parse(v); } catch (_) { return fallback; }
 };
 
-function getBill(id) {
+function getBill(id, { includeDeleted = false } = {}) {
   const row = get(`SELECT ${BILL_FIELDS} FROM bills WHERE id = ?`, id);
   if (!row) throw new HttpError(404, `Bill ${id} not found`);
+  if (row.deleted_at && !includeDeleted) throw new HttpError(410, "This bill is deleted. Restore it from History → Deleted before making changes");
   return row;
 }
 
-function listBills({ status, q, role } = {}) {
+function assertLogin2Bill(row) {
+  const origin = row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role;
+  const customer = get("SELECT gstin, is_registered FROM customers WHERE id=?", row.customer_id);
+  if (origin !== "l2" || row.customer_gstin || customer?.gstin || customer?.is_registered) {
+    throw new HttpError(403, "Login 2 can manage only its own unregistered-customer bills");
+  }
+}
+
+function requireReviewedPayment(row) {
+  const plan = parseJson(row.payment_plan);
+  if (!plan || plan.needsReview) throw new HttpError(400, "Confirm the current payment allocation before approval or posting");
+  normalizePaymentPlan(plan, row.total, row.customer_id);
+}
+
+function listBills({ status, q, role, deleted } = {}) {
   let sql = `SELECT ${BILL_FIELDS} FROM bills`;
   const where = [], params = [];
+  where.push(deleted === "1" ? "deleted_at IS NOT NULL" : deleted === "all" ? "1=1" : "deleted_at IS NULL");
+  if (role === "l2") where.push("COALESCE(created_role,(SELECT role FROM users WHERE username=bills.created_by))='l2' AND COALESCE(customer_gstin,'')=''");
   if (status === "pending") where.push("status IN ('preparing','awaiting','approved')");
   else if (status) where.push("status = ?", params.push(status));
   if (q) {
@@ -89,6 +107,10 @@ function serialize(row, ctx = {}) {
 
   return {
     id: row.id,
+    deletedAt: row.deleted_at,
+    deletedBy: row.deleted_by,
+    deletionReason: row.deletion_reason,
+    ...require("./bill-history").capabilities(row),
     invoiceNo: row.invoice_no,
     invoiceDate: row.invoice_date,
     fiscalYear: row.fy,
@@ -122,6 +144,7 @@ function serialize(row, ctx = {}) {
     regenerations,
     regenerationThreshold: REGENERATION_THRESHOLD,
     canRegenerate: createdRole === "l2" && row.status === "preparing" && row.total > REGENERATION_THRESHOLD &&
+      !row.customer_gstin && !get("SELECT gstin FROM customers WHERE id=?", row.customer_id)?.gstin &&
       !row.active_regeneration_id && !row.invoice_no && !row.irn && !row.ewb_no,
     aiRevised: !!row.ai_revised,
     aiReason: row.ai_reason,
@@ -150,6 +173,7 @@ function serialize(row, ctx = {}) {
     dispatchFrom: row.dispatch_from,
     shipTo: row.ship_to,
     paymentTerms: row.payment_terms,
+    paymentPlan: parseJson(row.payment_plan),
     notes: row.notes,
     originalFile: row.original_file,
     createdBy: row.created_by,
@@ -174,6 +198,10 @@ function serializeList(rows, ctx) {
     const s = serialize(r, ctx);
     return {
       id: s.id, invoiceNo: s.invoiceNo, invoiceDate: s.invoiceDate, customerName: s.customerName,
+      customerId: s.customerId, customerState: s.customerState, customerPhone: s.customerPhone, customerCity: s.customerCity,
+      createdAt: s.createdAt, createdBy: s.createdBy, paymentPlan: s.paymentPlan,
+      deletedAt: s.deletedAt, deletedBy: s.deletedBy, deletionReason: s.deletionReason,
+      canReopen: s.canReopen, canDelete: s.canDelete, editBlockedReason: s.editBlockedReason,
       customerGstin: s.customerGstin, registered: s.registered, placeOfSupply: s.placeOfSupply,
       items: s.items, discount: s.discount, taxable: s.taxable, cgst: s.cgst, sgst: s.sgst, igst: s.igst,
       taxTotal: s.taxTotal, roundOff: s.roundOff, total: s.total, sourceValue: s.sourceValue,
@@ -191,7 +219,8 @@ function serializeList(rows, ctx) {
 function assertDraftEditable(row, role) {
   if (!["l1", "l2"].includes(role)) throw new HttpError(403, "Only main records or bill preparation can edit a draft");
   if (row.status !== "preparing") throw new HttpError(400, "Only a bill in preparation can be edited");
-  if (row.active_regeneration_id) throw new HttpError(400, "Discard the regenerated draft in Login 2 before editing the bill");
+  const lock = require("./bill-history").documentLock(row);
+  if (lock) throw new HttpError(400, lock);
 }
 
 function validateItems(inputItems) {
@@ -268,6 +297,7 @@ function createBill(input, user) {
   const company = getCompany();
   const gst = getGst();
   const customer = resolveCustomer(input);
+  if (user.role === "l2" && customer.gstin) throw new HttpError(400, "Login 2 bills are limited to unregistered customers");
   const items = validateItems(input.items);
   const invoiceDate = input.invoiceDate ? isoDate(input.invoiceDate) : isoDate();
   const today = isoDate();
@@ -278,6 +308,7 @@ function createBill(input, user) {
     discount, supplierStateCode: company.stateCode, placeOfSupply: customer.stateCode
   });
   if (discount >= computed.subtotal) throw new HttpError(400, "Discount cannot equal or exceed the bill value");
+  const paymentPlan = normalizePaymentPlan(input.paymentPlan, computed.total, customer.id);
   const id = "TXN-" + nextCounter("txn");
   const now = isoNow();
   const originalFile = saveUpload(input.originalFile, id);
@@ -297,7 +328,8 @@ function createBill(input, user) {
     transporter: null, dispatch_from: company.address1, ship_to: customer.shipping,
     payment_terms: String(input.paymentTerms || "30 days").slice(0, 60),
     notes: String(input.notes || "").slice(0, 300), original_file: originalFile,
-    fy, created_by: user.username, created_role: user.role, created_at: now, updated_at: now, posted_at: null
+    fy, created_by: user.username, created_role: user.role, created_at: now, updated_at: now, posted_at: null,
+    payment_plan: paymentPlan ? JSON.stringify(paymentPlan) : null
   };
   row.original_snapshot = JSON.stringify(row);
   const keys = Object.keys(row);
@@ -311,6 +343,8 @@ function createBill(input, user) {
 
 function updateBill(id, input, user) {
   const row = getBill(id);
+  if (input.expectedUpdatedAt && input.expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before saving");
+  if (user.role === "l2") assertLogin2Bill(row);
   assertDraftEditable(row, user.role);
   const company = getCompany();
   const gst = getGst();
@@ -320,6 +354,7 @@ function updateBill(id, input, user) {
     pin: row.customer_pin, phone: row.customer_phone, email: row.customer_email,
     city: row.customer_city, shipping: row.ship_to
   };
+  if (user.role === "l2" && customer.gstin) throw new HttpError(400, "Login 2 bills are limited to unregistered customers");
   const items = validateItems(input.items || parseJson(row.items));
   const discount = input.discount !== undefined ? Math.max(0, Number(input.discount) || 0) : row.discount;
   const computed = computeInvoice(items, {
@@ -330,19 +365,21 @@ function updateBill(id, input, user) {
   if (invoiceDate > isoDate()) throw new HttpError(400, "Invoice date cannot be in the future");
   const fy = fiscalYear(new Date(invoiceDate + "T00:00:00+05:30"));
   const newFile = input.originalFile ? saveUpload(input.originalFile, id) : row.original_file;
+  const paymentPlan = input.paymentPlan ? normalizePaymentPlan(input.paymentPlan, computed.total, customer.id) : repricePaymentPlan(row.payment_plan, computed.total, customer.id);
   transaction(() => {
     run(`UPDATE bills SET invoice_date=?, fy=?, customer_id=?, customer_name=?, customer_gstin=?, customer_state=?,
       customer_address=?, customer_pan=?, customer_pin=?, customer_city=?, customer_phone=?, customer_email=?,
       place_of_supply=?, items=?, discount=?, subtotal=?, taxable=?, cgst=?, sgst=?, igst=?, cess=?,
       round_off=?, total=?, ship_to=?, payment_terms=?, notes=?, original_file=?,
-      ai_revised=0, ai_reason=NULL, ai_reviewer=NULL, ai_analysis=NULL, updated_at=? WHERE id=?`,
+      ai_revised=0, ai_reason=NULL, ai_reviewer=NULL, ai_analysis=NULL, active_regeneration_id=NULL, payment_plan=?, updated_at=? WHERE id=?`,
       invoiceDate, fy, customer.id, customer.name, customer.gstin, customer.stateCode,
       customer.address, customer.pan, customer.pin, customer.city, customer.phone, customer.email,
       customer.stateCode, JSON.stringify(computed.items), computed.discount, computed.subtotal,
       computed.taxable, computed.cgst, computed.sgst, computed.igst, computed.cess, computed.roundOff,
       computed.total, customer.shipping, String(input.paymentTerms || row.payment_terms).slice(0, 60),
-      String(input.notes || row.notes || "").slice(0, 300), newFile, isoNow(), id);
+      String(input.notes || row.notes || "").slice(0, 300), newFile, paymentPlan ? JSON.stringify(paymentPlan) : null, isoNow(), id);
     appendAudit(id, user.username, user.role, "Draft updated (items and GST recomputed)", null);
+    require("./bill-history").checkpoint(row, getBill(id), user, "Bill details saved");
   });
   return serialize(getBill(id), { company, gst });
 }
@@ -358,13 +395,14 @@ function saveUpload(dataUrl, billId) {
   const path = require("node:path");
   const dir = path.join(__dirname, "..", "uploads");
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
-  const name = `${billId}.${ext}`;
+  const name = `${billId}-${require("node:crypto").randomUUID()}.${ext}`;
   fs.writeFileSync(path.join(dir, name), buf, { mode: 0o640 });
   return name;
 }
 
 function submitBill(id, user) {
   const row = getBill(id);
+  if (user.role === "l2") throw new HttpError(400, "Approve this bill in Login 2; submission to Login 1 is not required");
   if (!["l1", "l2"].includes(user.role)) throw new HttpError(403, "Only main records or bill preparation can submit a draft");
   if (row.status !== "preparing") throw new HttpError(400, "Only a bill in preparation can be submitted");
   if (row.customer_gstin) {
@@ -378,8 +416,14 @@ function submitBill(id, user) {
 
 function approveBill(id, note, user) {
   const row = getBill(id);
-  if (user.role !== "l1") throw new HttpError(403, "Only main records (Login 1) can approve a bill");
-  if (row.status !== "awaiting") throw new HttpError(400, "Only a bill awaiting review can be approved");
+  if (user.role === "l2") {
+    assertLogin2Bill(row);
+    requireReviewedPayment(row);
+    if (!["preparing", "awaiting"].includes(row.status)) throw new HttpError(400, "Only a draft or awaiting bill can be approved");
+  } else {
+    if (user.role !== "l1") throw new HttpError(403, "Your role cannot approve this bill");
+    if (row.status !== "awaiting") throw new HttpError(400, "Only a bill awaiting review can be approved");
+  }
   if (row.customer_gstin) {
     const v = validateGstin(row.customer_gstin);
     if (!v.ok) throw new HttpError(400, "Customer GSTIN: " + v.error);
@@ -416,8 +460,9 @@ function returnBill(id, reason, user) {
 
 async function generateIrnFor(id, user) {
   const row = getBill(id);
-  if (user.role !== "l1") throw new HttpError(403, "Only main records (Login 1) can generate an IRN");
+  if (user.role !== "l1" && !(user.role === "l2" && (row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role) === "l2")) throw new HttpError(403, "You cannot generate documents for this bill");
   if (!row.approved) throw new HttpError(400, "Approve the draft before generating an e-invoice");
+  if (user.role === "l2" && row.status !== "approved") throw new HttpError(400, "Login 2 can generate documents only for an approved, unposted bill");
   if (row.irn && row.irn_status === "ACT") throw new HttpError(400, "An active IRN already exists for this invoice");
   const company = getCompany();
   const gst = getGst();
@@ -436,14 +481,17 @@ async function generateIrnFor(id, user) {
 
 async function generateEwbFor(id, input, user) {
   const row = getBill(id);
-  if (user.role !== "l1") throw new HttpError(403, "Only main records (Login 1) can generate an e-way bill");
+  if (user.role === "l2") assertLogin2Bill(row);
+  if (user.role !== "l1" && !(user.role === "l2" && (row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role) === "l2")) throw new HttpError(403, "You cannot generate documents for this bill");
   if (!row.approved) throw new HttpError(400, "Approve the draft before generating an e-way bill");
+  if (user.role === "l2" && row.status !== "approved") throw new HttpError(400, "Login 2 can generate documents only for an approved, unposted bill");
   if (row.ewb_no && row.ewb_status === "ACT" && new Date(row.ewb_valid_till) > new Date()) {
     throw new HttpError(400, "An active e-way bill already exists for this invoice");
   }
   const transporter = validateTransporter(input || {});
   const company = getCompany();
   const gst = getGst();
+  if (user.role === "l2" && !assess(row, company, gst).ewbRequired) throw new HttpError(400, "An e-way bill is not required for this consignment value");
   const result = await ewb.generateEwb({ bill: row, company, gst, transporter });
   if (!result.ok) throw new HttpError(502, result.error);
   run(`UPDATE bills SET ewb_no=?, ewb_dt=?, ewb_valid_till=?, ewb_payload=?, ewb_response=?,
@@ -502,9 +550,11 @@ async function cancelIrnFor(id, reason, user) {
 
 async function cancelEwbFor(id, reason, user) {
   const row = getBill(id);
-  if (user.role !== "l1") throw new HttpError(403, "Only main records (Login 1) can cancel an e-way bill");
+  if (user.role === "l2") assertLogin2Bill(row);
+  else if (user.role !== "l1") throw new HttpError(403, "Your role cannot cancel an e-way bill");
   if (!row.ewb_no || row.ewb_status !== "ACT") throw new HttpError(400, "No active e-way bill to cancel");
   if (new Date(row.ewb_valid_till) < new Date()) throw new HttpError(400, "An expired e-way bill cannot be cancelled");
+  if (Date.now() - new Date(row.ewb_dt).getTime() > 24 * 3600 * 1000) throw new HttpError(400, "This e-way bill is outside the 24-hour cancellation window; use the official correction process");
   if (!String(reason || "").trim() || String(reason).trim().length < 5) throw new HttpError(400, "A cancellation reason of at least 5 characters is required");
   const result = await ewb.cancelEwb({ bill: row, company: getCompany(), gst: getGst(), reason });
   if (!result.ok) throw new HttpError(502, result.error);
@@ -547,7 +597,8 @@ async function updateTransporterFor(id, input, user) {
 
 function postBill(id, user) {
   const row = getBill(id);
-  if (user.role !== "l1") throw new HttpError(403, "Only main records (Login 1) can post a sale");
+  if (user.role === "l2") { assertLogin2Bill(row); requireReviewedPayment(row); }
+  else if (user.role !== "l1") throw new HttpError(403, "Your role cannot post this sale");
   if (row.status !== "approved" || !row.approved) throw new HttpError(400, "Only an approved bill can be posted");
   const company = getCompany();
   const gst = getGst();
@@ -627,7 +678,7 @@ async function generateCreditNoteIrn(billId, cnId, user) {
 module.exports = {
   REGENERATION_THRESHOLD,
   getBill, listBills, serialize, serializeList, appendAudit, nextInvoiceNo,
-  createBill, updateBill, submitBill, approveBill, returnBill,
+  createBill, updateBill, submitBill, approveBill, returnBill, assertLogin2Bill,
   generateIrnFor, generateEwbFor, cancelIrnFor, cancelEwbFor, extendEwbFor, updateTransporterFor,
   postBill, addCreditNote, generateCreditNoteIrn, creditNotes, history,
   validateTransporter

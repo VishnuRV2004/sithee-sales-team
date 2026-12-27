@@ -2,17 +2,19 @@
 /* User-directed discount proposals. All totals are computed by the existing tax engine. */
 const { get, run, transaction } = require("./db");
 const { HttpError } = require("./http");
-const { getBill, serialize, appendAudit, submitBill, REGENERATION_THRESHOLD } = require("./bills");
+const { getBill, serialize, appendAudit, REGENERATION_THRESHOLD } = require("./bills");
 const { computeInvoice } = require("./gst/tax");
 const { getCompany } = require("./settings");
 const { isoNow, round2 } = require("./util");
+const { repricePaymentPlan } = require("./payment-plan");
 
-const valueFields = ["items", "discount", "subtotal", "taxable", "cgst", "sgst", "igst", "cess", "round_off", "total", "ai_revised", "ai_reason", "ai_reviewer", "ai_analysis"];
+const valueFields = ["items", "discount", "subtotal", "taxable", "cgst", "sgst", "igst", "cess", "round_off", "total", "ai_revised", "ai_reason", "ai_reviewer", "ai_analysis", "payment_plan"];
 
 function eligible(row, user) {
   if (user.role !== "l2") throw new HttpError(403, "Only Login 2 can regenerate bills");
   const origin = row.created_role || get("SELECT role FROM users WHERE username = ?", row.created_by)?.role;
   if (origin !== "l2") throw new HttpError(400, "Regeneration is available only for bills created in Login 2");
+  if (row.customer_gstin || get("SELECT gstin FROM customers WHERE id=?", row.customer_id)?.gstin) throw new HttpError(400, "AI regeneration is not available for GST-registered customers");
   if (row.status !== "preparing") throw new HttpError(400, "Only a bill in preparation can be regenerated");
   if (row.invoice_no || row.irn || row.ewb_no) throw new HttpError(400, "An already numbered or documented invoice cannot be regenerated");
   if (row.active_regeneration_id) throw new HttpError(400, "Discard the current regenerated draft before making another proposal");
@@ -63,6 +65,7 @@ function accept(id, input, user) {
     const now = isoNow();
     const after = {
       ...row, items: JSON.stringify(proposed.items), discount: proposed.discount,
+      payment_plan: row.payment_plan ? JSON.stringify(repricePaymentPlan(row.payment_plan, proposed.total, row.customer_id)) : null,
       subtotal: proposed.subtotal, taxable: proposed.taxable, cgst: proposed.cgst, sgst: proposed.sgst,
       igst: proposed.igst, cess: proposed.cess, round_off: proposed.roundOff, total: proposed.total,
       ai_revised: 1, ai_reason: reason, ai_reviewer: reviewer,
@@ -73,7 +76,7 @@ function accept(id, input, user) {
     run(`UPDATE bills SET ${valueFields.map(f => `${f}=?`).join(",")}, original_snapshot=COALESCE(original_snapshot,?), active_regeneration_id=?, updated_at=? WHERE id=?`,
       ...valueFields.map(f => after[f]), JSON.stringify(row), Number(inserted.lastInsertRowid), now, id);
     appendAudit(id, user.username, user.role, `Regenerated draft accepted — ₹${row.total} → ₹${proposed.total}`, JSON.stringify({ reason, reviewer, discount: proposed.discount, reduction: row.total - proposed.total }));
-    if (input.submit === true) return submitBill(id, user);
+    require("./bill-history").checkpoint(row, getBill(id), user, "Regenerated bill applied");
     return serialize(getBill(id));
   });
 }
@@ -90,6 +93,7 @@ function discard(id, user) {
     run(`UPDATE bills SET ${valueFields.map(f => `${f}=?`).join(",")}, active_regeneration_id=NULL, updated_at=? WHERE id=?`, ...valueFields.map(f => before[f]), now, id);
     run("UPDATE bill_regenerations SET discarded_at=? WHERE id=?", now, revision.id);
     appendAudit(id, user.username, user.role, "Regenerated draft discarded — original working bill restored", JSON.stringify({ regenerationId: revision.id }));
+    require("./bill-history").checkpoint(row, getBill(id), user, "Regeneration discarded");
     return serialize(getBill(id));
   });
 }

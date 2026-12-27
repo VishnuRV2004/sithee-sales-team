@@ -32,7 +32,7 @@ PORT=8080 SITHEE_DB=./data/custom.db node server.js
 | Username | Password | Workspace |
 |---|---|---|
 | `main` | `main123` | Login 1 · Main records — review, approve, IRN / e-way bill, post |
-| `prep` | `prep123` | Login 2 · Bill preparation — original bills, AI assist, submit |
+| `prep` | `prep123` | Login 2 · Billing — drafts, payment, regeneration, approval, e-way, sales |
 | `owner` | `owner123` | Login 3 · Owner — reconciliation and GST reports |
 
 Change these before going live (Settings → Users). Passwords are hashed with scrypt.
@@ -89,43 +89,74 @@ npm run test:api:isolated
 
 The operations suite exercises purchase receipt, average costing, duplicate documents, supplier payments/credits, stock-safe sales posting, customer receipts, statements, report exports, role permissions and restart persistence.
 
-### Login 2 bill regeneration
+### Login 2 single-page billing desk
 
-This server implements the original/revised/submitted/discard workflow from the sibling
-`sithee-sales-app` prototype, using SQLite and authenticated APIs instead of browser localStorage.
-The existing frontend design is retained.
+Open **New bill** in Login 2 to use the billing desk. It runs at the same address and port as the rest of this application.
+Login 2 uses the full-page sage billing desk. Only unregistered customers appear in its customer selector.
 
-- A preparing bill created in Login 2 qualifies when its current final invoice total is **above ₹1,14,000 including GST**.
-  This applies to registered and unregistered buyers; the threshold is separate from document eligibility.
-- Open **Bill preparation → AI regenerate**, or **AI regenerate bill** on the bill record.
-- Enter a desired lower final total in whole rupees, a reason/supporting reference and a reviewer.
-  **Preview regenerated bill** calculates an additional invoice discount and recomputes every line's tax.
-  It preserves quantities, unit prices, HSN and GST rates. No fixed target or reduction reason is prefilled.
-- **Accept & keep draft** retains an editable-stage revision. **Accept & submit for review** submits it to Login 1 atomically.
-  Other edits are blocked while a regeneration is active; **Discard regenerated draft** restores the preceding values.
-- Login 1 reviews, approves, generates required documents and posts the accepted amount under the same transaction ID.
-  The existing owner reconciliation counts the original taxable source value in the pipeline, then the posted revised taxable value once.
-- Original snapshots, before/after revisions, target, reason, reviewer, timestamps and discard events persist in the database.
-  Existing bills receive a baseline snapshot on their first regeneration; earlier unsaved/historical item versions cannot be reconstructed.
-- Login 1 screens present the working bill as a normal invoice: preparation badges, source comparisons, regeneration notes
-  and preparation-specific history entries are omitted. Login 2 and owner screens retain those details.
-  This is a presentation rule; the complete database/API audit records are retained.
+1. Choose a saved customer or add one. Search for products below the item list by name or HSN.
+   `/` focuses product search. Choose a result with the arrow keys and Enter, enter the quantity, then press Enter to search for the next product.
+   Products, descriptions, HSN, units, quantities, rates, GST and discounts are editable on the same page.
+2. **Payment**, at the bottom of the bill summary, opens Cash, Card, UPI, Split and Credit.
+   Credit requires a saved customer. Pay any amount now by Cash, Card, UPI or Split; the remainder stays on credit.
+   Paying zero now keeps the full total on credit. Completion records the confirmed paid-now amounts in customer balances;
+   later receipts settle only the remaining credit. Money is received outside this application; it does not process a transfer.
+3. **Save draft** stores the bill in SQLite. Reopen it from **History / drafts → Drafts → Edit**.
+   Drafts persist after browser refresh and server restart. The preparation list also contains drafts.
+4. For eligible Login 2 bills above ₹1,14,000 including GST, **AI regenerate** accepts a chosen target total or reduction amount,
+   a reason and reviewer. Preview and apply the computed discount in Login 2. Original quantities, unit prices, HSN and GST rates
+   remain in the saved original; the regeneration itself uses the existing deterministic discount engine, without an external AI call.
+   Any changed total requires payment confirmation again.
+5. **Approve bill** records approval in Login 2. **Generate e-way** opens the transport dialog and generates the document through Settings' integration.
+   It can also approve the current reviewed draft before generation. Login 2 shows no e-invoice action for its B2C bills.
+   Sandbox documents are explicitly simulated. Ordinary Tamil Nadu intra-state bills use the configurable ₹1,00,000 threshold;
+   interstate bills use the configurable ₹50,000 threshold, calculated on consignment value including GST before invoice round-off.
+6. **Complete sale** posts the approved bill after required documents exist. No submission or approval by Login 1 is needed for this Login 2 workflow.
 
-Endpoints (Login 2 only): `POST /api/bills/:id/regeneration/preview`, `/regeneration/accept`, `/regeneration/discard`.
-Run `npm run test:regeneration` for isolated regression tests; these create temporary databases rather than altering your sales records.
+### Bill history, edits and deleted records
+
+**History / drafts** opens a searchable table with **Drafts**, **All bills** and **Deleted** tabs, counts and matching totals.
+Search supports bill/invoice numbers, customers, phone, city, product descriptions, HSN and e-way references.
+Filters include customer, status, payment method (including split parts), invoice/created/updated/deleted date range,
+minimum/maximum total, place of supply, tax mode, e-way state, discount, original/regenerated state, preparer and sorting.
+
+- **Edit** reopens a saved draft in the full billing desk. Customer, product addition/removal, quantities, rates, GST, discount and payment can be changed.
+- Approved/completed Login 2 bills can be **reopened for editing** when no active official document, linked credit note or later account receipt blocks the correction.
+  The earlier complete record is retained; reopening moves the bill back to preparation, excludes it from posted totals until completion,
+  and requires payment review, approval and posting again. The same transaction is counted once.
+- Reopening or deleting a posted bill restores its recorded stock quantities using traceable reverse movements.
+  Reposting deducts the edited quantities once. Restoring a deleted sale reapplies only the stock movements originally reversed;
+  insufficient stock rolls back the restoration and leaves the bill recoverable in Deleted. Legacy untracked sales do not gain invented stock history.
+- Issued IRNs cannot be overwritten. An e-way bill must be cancelled through its API before the bill can be reopened or deleted.
+  **Cancel e-way** requires an explicit reason and respects the cancellation window. Expired/out-of-window documents need the official correction process.
+  Cancelled document details remain recorded. No automatic document cancellation occurs when Edit or Delete is selected.
+- **Undo / Redo** on the item toolbar restores saved edits, payment allocations and regeneration changes while the bill is in preparation.
+  Undo also supports the current unsaved edit set. A new edit after undo creates a retained branch and clears the redo path.
+- **Delete** requires a reason. It soft-deletes the bill, removes it from active lists/reports/totals, and retains every line and saved version.
+  **Deleted → Record** shows who deleted it, when and why; **Restore** returns it to its previous status.
+- **Record** shows the original saved bill, regeneration reasons, readable before/after versions and activity events.
+  Versions are recorded from this update onward; earlier unrecorded edits cannot be reconstructed.
+
+SQLite migrations add deletion metadata, editing sessions and the `bill_versions` snapshot table automatically.
+Original attachments are saved under unique names so replacing one does not overwrite the old file.
+Login 2 history mutations are restricted to its own unregistered-customer bills. Login 1's original-bill workflow remains separate.
+Login 1 screens present normal invoice details; full preparation records remain available to Login 2 and the owner.
+
+Endpoints (Login 2): `GET /api/bills?deleted=all`, `GET /api/bills/:id/versions`, and `POST /api/bills/:id/{reopen,undo,redo,delete,restore}`.
+Regeneration endpoints remain `/regeneration/preview`, `/regeneration/accept`, `/regeneration/discard`.
+Payment allocations persist in `bills.payment_plan` and are validated by `PUT /api/bills/:id/payment`.
+Run `npm run test:regeneration` for isolated databases covering billing, payment, locality, thresholds, history and lifecycle rules.
 
 ### Roles and workflow
 
-- **Login 2 (bill preparation)** creates original bills from the customer and product master, with live GST
-  computation, optional original-bill attachment, AI-assisted correction and submission for review.
-- **Login 1 (main records)** reviews the queue, approves or returns drafts, generates the e-invoice (IRN) and
-  e-way bill, posts the sale to the immutable register, links credit notes and manages document lifecycle.
-  Login 1 can also create and edit original bills and submit drafts using New bill or Bill preparation.
-  These bills follow the same submission, approval, document and posting stages as Login 2 bills.
-- **Login 3 (owner)** sees the represented sales value, posted vs pipeline reconciliation, GST liability,
-  top customers, compliance and the monthly report.
-- **Immutable posted records** — a posted invoice cannot be edited. Later changes are separate, traceable credit notes.
-- One transaction ID (`TXN-…`) links source → draft → approval → documents → credit notes.
+- **Login 2** creates unregistered-customer bills, saves/edits drafts, regenerates eligible bills, confirms payment, approves, generates e-way bills and completes sales locally.
+- **Login 1** creates original bills, reviews its queue, approves/returns drafts, generates IRNs/e-way bills, posts sales and manages credit notes.
+- **Login 3** sees owner reconciliation, posted versus pipeline values, GST reports and original/revised records.
+- One stable transaction ID links each bill's originals, edits, approval, documents, posting and deletion/restoration history.
+
+The state selector uses the [NIC state-code master](https://docs.ewaybillgst.gov.in/apidocs/state-code.html).
+An incorrect legacy mapping of codes 28–32 and the simulator's IST timestamp offset were corrected in this update.
+Existing customer GSTINs and saved document payloads are not silently rewritten; verify legacy master records against customer registration details.
 
 ### GST computation
 
@@ -175,7 +206,7 @@ with AES-256-GCM using a local master key in `data/.master-key`, and are never r
 | `#/dashboard` | Login 1 dashboard: pending review, compliance, recent sales |
 | `#/bills` | Sales register with filters, search and CSV export |
 | `#/bills/:id` | Bill record: overview, items & tax, documents, history; approve/return/IRN/EWB/post/credit note |
-| `#/preparation` | Login 2 workspace: drafts, AI-assisted bills, submit |
+| `#/preparation` | Login 2 workspace: drafts, edits, regeneration and local approval |
 | `#/new-bill` | Create or edit an original bill with live GST totals |
 | `#/owner` | Owner reconciliation, GST liability, monthly chart, pending documents |
 | `#/reports` | Sales, purchase, inventory and GST reports with CSV exports |
@@ -294,6 +325,9 @@ settings masking.
 | `src/settings.js` | Company/GST settings, secret encryption |
 | `src/bills.js` | Bill lifecycle, totals, IRN/EWB orchestration |
 | `src/ai.js` | Deterministic GST assistant |
+| `src/payment-plan.js` | Validates payment allocations and resizes them when totals change |
+| `public/js/views/billing.js` | Login 2 single-page billing workspace |
+| `public/js/billing-calculations.js` | Live billing calculations, checked against the server tax engine |
 | `src/gst/tax.js` | GST computation and document assessment |
 | `src/gst/payload.js` | NIC IRN and e-way bill payload builders/validators |
 | `src/gst/irp.js` | IRP client (sandbox / GSP / NIC), signed QR |

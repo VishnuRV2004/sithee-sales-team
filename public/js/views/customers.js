@@ -15,7 +15,7 @@ export async function render(root, ctx) {
     <div class="page-head">
       <div>
         <div class="page-title">Customers</div>
-        <div class="page-sub">Buyer master — GSTIN, place of supply and billing details</div>
+        <div class="page-sub">${role === "l2" ? "Unregistered customers — state and billing details" : "Buyer master — GSTIN, place of supply and billing details"}</div>
       </div>
       <div class="btn-row">
         ${canEdit ? `<button class="btn btn-primary" id="add-customer">${icon("plus")} Add customer</button>` : ""}
@@ -38,7 +38,7 @@ export async function render(root, ctx) {
       </table></div>` : emptyState("No customers", "Add a buyer to start preparing bills.", "customers")}
     </div>
 
-    <p class="help-note mt-2">GSTIN is validated against the official checksum. Place of supply is taken from the buyer state and drives CGST/SGST versus IGST on the invoice.</p>`;
+    <p class="help-note mt-2">${role === "l2" ? "Login 2 bills unregistered customers. The customer state determines the place of supply." : "GSTIN is validated against the official checksum. Place of supply is taken from the buyer state and drives CGST/SGST versus IGST on the invoice."}</p>`;
 
   root.querySelectorAll("[data-edit]").forEach(btn => {
     btn.onclick = e => { e.stopPropagation(); openForm(data.customers.find(c => c.id === Number(btn.dataset.edit))); };
@@ -57,12 +57,12 @@ export async function render(root, ctx) {
     const c = existing || { name: "", legal_name: "", gstin: "", pan: "", billing_address: "", shipping_address: "", state_code: "33", pin: "", phone: "", email: "" };
     const { root: m, close } = openModal({
       title: readOnly ? "Customer record" : existing ? "Edit customer" : "Add customer",
-      subtitle: readOnly ? "Read-only view" : "GSTIN is validated and the PAN is derived automatically.",
+      subtitle: readOnly ? "Read-only view" : role === "l2" ? "Unregistered customer details" : "GSTIN is validated and the PAN is derived automatically.",
       size: "modal-lg",
       body: `<div class="form-grid">
         <label class="field span-2"><span>Customer name <span class="required">*</span></span><input class="input" name="name" value="${esc(c.name)}" ${readOnly ? "disabled" : ""}></label>
         <label class="field span-2"><span>Legal name</span><input class="input" name="legal_name" value="${esc(c.legal_name)}" ${readOnly ? "disabled" : ""}></label>
-        <label class="field"><span>GSTIN</span><input class="input mono" name="gstin" maxlength="15" value="${esc(c.gstin)}" placeholder="33AAECS1234F1ZV" ${readOnly ? "disabled" : ""}><div class="inplace-error" id="gstin-error"></div></label>
+        <label class="field" ${role === "l2" ? "hidden" : ""}><span>GSTIN</span><input class="input mono" name="gstin" maxlength="15" value="${esc(c.gstin)}" placeholder="33AAECS1234F1ZV" ${readOnly ? "disabled" : ""}><div class="inplace-error" id="gstin-error"></div></label>
         <label class="field"><span>PAN</span><input class="input mono" name="pan" maxlength="10" value="${esc(c.pan)}" ${readOnly ? "disabled" : ""}></label>
         <label class="field span-2"><span>Billing address</span><textarea class="textarea" name="billing_address" ${readOnly ? "disabled" : ""}>${esc(c.billing_address)}</textarea></label>
         <label class="field span-2"><span>Shipping address (if different)</span><textarea class="textarea" name="shipping_address" ${readOnly ? "disabled" : ""}>${esc(c.shipping_address)}</textarea></label>

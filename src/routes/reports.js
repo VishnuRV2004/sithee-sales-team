@@ -20,8 +20,8 @@ function registerRoutes(router) {
   register(router, "GET", "/api/owner/summary", ["l1", "l3"], (req, res, ctx) => {
     const company = getCompany();
     const gst = getGst();
-    const postedRows = all("SELECT * FROM bills WHERE status = 'posted'");
-    const pipeline = all("SELECT * FROM bills WHERE status IN ('preparing','awaiting','approved')");
+    const postedRows = all("SELECT * FROM bills WHERE deleted_at IS NULL AND status = 'posted'");
+    const pipeline = all("SELECT * FROM bills WHERE deleted_at IS NULL AND status IN ('preparing','awaiting','approved')");
 
     const invoiceTotal = postedRows.reduce((a, r) => a + Number(r.total), 0);
     const taxable = postedRows.reduce((a, r) => a + Number(r.taxable), 0);
@@ -64,7 +64,7 @@ function registerRoutes(router) {
       .sort((a, b) => b.value - a.value).slice(0, 5);
 
     const pendingDocs = all(`SELECT id, invoice_no, customer_name, total, irn, irn_status, ewb_no, ewb_status, status
-      FROM bills WHERE status IN ('approved','posted') AND (irn_status IS NULL OR irn_status != 'ACT' OR ewb_status IS NULL OR ewb_status != 'ACT')
+      FROM bills WHERE deleted_at IS NULL AND status IN ('approved','posted') AND (irn_status IS NULL OR irn_status != 'ACT' OR ewb_status IS NULL OR ewb_status != 'ACT')
       ORDER BY updated_at DESC`).filter(r => {
       const a = assess(r, company, gst);
       return (a.einvRequired && !(r.irn && r.irn_status === "ACT")) || (a.ewbRequired && !(r.ewb_no && r.ewb_status === "ACT"));
@@ -101,7 +101,7 @@ function registerRoutes(router) {
 
   register(router, "GET", "/api/reports/gst", ["l1", "l3"], (req, res, ctx) => {
     const company = getCompany(), gst = getGst();
-    const rows = all("SELECT * FROM bills WHERE status = 'posted' ORDER BY invoice_date");
+    const rows = all("SELECT * FROM bills WHERE deleted_at IS NULL AND status = 'posted' ORDER BY invoice_date");
     const months = {};
     rows.forEach(r => {
       const k = monthKey(r.invoice_date);
@@ -133,7 +133,7 @@ function registerRoutes(router) {
   });
 
   register(router, "GET", "/api/reports/export", ["l1", "l3"], (req, res, ctx) => {
-    const rows = all(`SELECT * FROM bills WHERE (? IS NULL OR status = ?) ORDER BY invoice_date, id`,
+    const rows = all(`SELECT * FROM bills WHERE deleted_at IS NULL AND (? IS NULL OR status = ?) ORDER BY invoice_date, id`,
       ctx.query.status || null, ctx.query.status || null);
     const company = getCompany(), gst = getGst();
     const cnMap = {};
@@ -177,7 +177,7 @@ function registerRoutes(router) {
   register(router, "GET", "/api/reports/outstanding", ["l1", "l3"], (req, res, ctx) => {
     const accountMap = new Map(require('../accounts').overview('customer').documents.map(d => [d.id, d]));
     const rows = all(`SELECT id, invoice_no, customer_name, customer_gstin, total, payment_terms, posted_at
-      FROM bills WHERE status = 'posted' ORDER BY posted_at DESC`);
+      FROM bills WHERE deleted_at IS NULL AND status = 'posted' ORDER BY posted_at DESC`);
     const cnMap = {};
     all("SELECT bill_id, SUM(amount) AS amt FROM credit_notes GROUP BY bill_id").forEach(r => { cnMap[r.bill_id] = r.amt; });
     return {

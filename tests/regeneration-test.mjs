@@ -46,9 +46,31 @@ test("regeneration: preview, source retention, discard, permissions, persistence
   const preview = (bill, targetTotal) => request(`/api/bills/${bill.id}/regeneration/preview`, "POST", { targetTotal });
   const acceptBody = p => ({ targetTotal: p.targetTotal, expectedUpdatedAt: p.expectedUpdatedAt, reason: "Volume discount agreed with buyer, PO-42", reviewer: "Preparation Supervisor" });
   try {
-    await start(); await login("prep");
-    customerId = (await request("/api/meta")).customers.find(c => c.gstin).id;
+    await start(); await login("main");
+    const customers = (await request("/api/meta")).customers;
+    await login("prep");
+    assert.ok((await request("/api/meta")).customers.every(c => !c.gstin && !c.is_registered));
+    assert.ok((await request("/api/customers")).customers.every(c => !c.gstin && !c.is_registered));
+    customerId = customers.find(c => !c.gstin).id;
     let bill;
+    await t.test("GST-registered customers cannot preview or accept regeneration", async () => {
+      await request("/api/bills", "POST", { customerId: customers.find(c => c.gstin).id, items: [line()] }, 400);
+      await login("main");
+      const registered = (await request("/api/bills", "POST", { customerId: customers.find(c => c.gstin).id, items: [line()] })).bill;
+      await login("prep");
+      assert.equal(registered.canRegenerate, false);
+      await request(`/api/bills/${registered.id}/approve`, "POST", {}, 403);
+      await request(`/api/bills/${registered.id}/post`, "POST", {}, 403);
+      const denied = await request(`/api/bills/${registered.id}/regeneration/preview`, "POST", { targetTotal: 100000 }, 400);
+      assert.match(denied.error, /created in Login 2|GST-registered/);
+      await request(`/api/bills/${registered.id}/regeneration/accept`, "POST", { targetTotal: 100000, expectedUpdatedAt: registered.updatedAt, reason: "Test reason", reviewer: "Test reviewer" }, 400);
+      const converted = await create([line()]);
+      const { preview: p } = await preview(converted, 100000);
+      await login("main");
+      await request(`/api/bills/${converted.id}`, "PUT", { customerId: customers.find(c => c.gstin).id });
+      await login("prep");
+      await request(`/api/bills/${converted.id}/regeneration/accept`, "POST", acceptBody(p), 400);
+    });
     await t.test("only Login 2 originals above 114000 qualify", async () => {
       const boundary = await create([line(0, 114)]);
       assert.equal(boundary.total, 114000); assert.equal(boundary.canRegenerate, false);
@@ -79,6 +101,26 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       await request(`/api/bills/${bill.id}`, "PUT", { notes: "Changed after preview" });
       await request(`/api/bills/${bill.id}/regeneration/accept`, "POST", acceptBody(p), 409);
     });
+    await t.test("payment options persist, split totals are checked and credit stays linked to the customer", async () => {
+      for (const method of ["cash", "card", "upi", "credit"]) {
+        const result = await request(`/api/bills/${bill.id}/payment`, "PUT", { method, reference: "Test reference", ...(method === "cash" ? { cashReceived: bill.total + 500 } : {}) });
+        assert.equal(result.bill.paymentPlan.method, method);
+        assert.equal(result.bill.paymentPlan.total, bill.total);
+        if (method === "cash") {
+          assert.equal(result.bill.paymentPlan.cashChange, 500);
+          assert.equal((await request(`/api/bills/${bill.id}`)).bill.paymentPlan.cashReceived, bill.total + 500);
+        }
+      }
+      await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "cash", cashReceived: bill.total - 1 }, 400);
+      const partialCredit = await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "credit", parts: [{ method: "upi", amount: 50000, reference: "UPI partial" }, { method: "credit", amount: bill.total - 50000 }] });
+      assert.equal(partialCredit.bill.paymentPlan.creditAmount, bill.total - 50000);
+      const storedCredit = (await request(`/api/bills/${bill.id}`)).bill.paymentPlan;
+      assert.equal(storedCredit.method, "credit"); assert.equal(storedCredit.parts[0].reference, "UPI partial");
+      await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "split", parts: [{ method: "cash", amount: 5 }] }, 400);
+      const saved = await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "split", parts: [{ method: "cash", amount: 80000 }, { method: "credit", amount: 88000 }] });
+      assert.equal(saved.bill.paymentPlan.creditAmount, 88000);
+      await login("owner"); await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "cash" }, 403); await login("prep");
+    });
     await t.test("accept persists snapshots and survives restart", async () => {
       const { preview: p } = await preview(bill, 100000);
       const result = await request(`/api/bills/${bill.id}/regeneration/accept`, "POST", acceptBody(p));
@@ -87,9 +129,14 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       assert.equal(result.bill.sourceValue, bill.sourceValue);
       assert.equal(result.bill.regenerations.length, 1);
       assert.equal(result.bill.regenerations[0].before.total, bill.total);
-      assert.equal(result.bill.assessment.einvRequired, true);
+      assert.equal(result.bill.assessment.einvRequired, false);
       assert.equal(result.bill.assessment.ewbRequired, true);
-      await request(`/api/bills/${bill.id}`, "PUT", { discount: 100 }, 400);
+      assert.equal(result.bill.paymentPlan.total, 100000);
+      assert.equal(result.bill.paymentPlan.needsReview, true);
+      const manualEdit = (await request(`/api/bills/${bill.id}`, "PUT", { discount: 100 })).bill;
+      assert.equal(manualEdit.activeRegenerationId, null);
+      const undone = (await request(`/api/bills/${bill.id}/undo`, "POST", { expectedUpdatedAt: manualEdit.updatedAt })).bill;
+      assert.equal(undone.total, 100000); assert.equal(undone.activeRegenerationId, result.bill.activeRegenerationId);
       await request(`/api/bills/${bill.id}/ai-apply`, "POST", { reason: "Overwrite", reviewer: "Tester" }, 400);
       await request(`/api/bills/${bill.id}/regeneration/accept`, "POST", acceptBody(p), 400);
       await stop(); await start();
@@ -118,29 +165,59 @@ test("regeneration: preview, source retention, discard, permissions, persistence
         assert.equal(p.proposed.discount, Number(p.proposed.discount.toFixed(2)));
       }
     });
-    await t.test("accept and submit goes through Login 1 review and counts one posted sale", async () => {
+    await t.test("regeneration is approved and posted in Login 2 while retaining originals and counting one sale", async () => {
       const { preview: p } = await preview(bill, 105000);
       const submitted = (await request(`/api/bills/${bill.id}/regeneration/accept`, "POST", { ...acceptBody(p), submit: true })).bill;
-      assert.equal(submitted.status, "awaiting");
-      await request(`/api/bills/${bill.id}/regeneration/discard`, "POST", {}, 400);
-      await request(`/api/bills/${bill.id}/approve`, "POST", {}, 403);
+      assert.equal(submitted.status, "preparing");
+      await request(`/api/bills/${bill.id}/submit`, "POST", {}, 400);
+      await request(`/api/bills/${bill.id}/approve`, "POST", {}, 400);
+      await request(`/api/bills/${bill.id}/irn`, "POST", {}, 400);
       await login("main");
       const summaryBefore = (await request("/api/owner/summary")).summary;
-      await request(`/api/bills/${bill.id}/approve`, "POST", { note: "Discount evidence checked" });
-      await request(`/api/bills/${bill.id}/irn`, "POST", {});
+      await login("prep");
+      await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "upi", reference: "Reviewed revised payment" });
+      const approved = (await request(`/api/bills/${bill.id}/approve`, "POST", { note: "Discount evidence checked in Login 2" })).bill;
+      assert.equal(approved.reviewedBy, "prep");
+      await request(`/api/bills/${bill.id}/regeneration/discard`, "POST", {}, 400);
+      await request(`/api/bills/${bill.id}/post`, "POST", {}, 400);
+      await request(`/api/bills/${bill.id}/irn`, "POST", {}, 400);
       await request(`/api/bills/${bill.id}/ewb`, "POST", { transporter: { name: "Test transport", vehicle: "TN01AB1234", mode: "1", distance: 100 } });
       const posted = (await request(`/api/bills/${bill.id}/post`, "POST", {})).bill;
       assert.equal(posted.total, 105000); assert.equal(posted.status, "posted");
+      assert.equal(posted.originalBill.total, bill.total);
+      await login("main");
       const summaryAfter = (await request("/api/owner/summary")).summary;
       assert.equal(summaryAfter.postedCount, summaryBefore.postedCount + 1);
       assert.equal(summaryAfter.invoiceTotal, summaryBefore.invoiceTotal + 105000);
       assert.equal(summaryAfter.pipelineValue, summaryBefore.pipelineValue - bill.sourceValue);
       await request(`/api/bills/${bill.id}`, "PUT", { discount: 5 }, 400);
+      await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "cash" }, 400);
       await login("prep");
       await request(`/api/bills/${bill.id}/regeneration/preview`, "POST", { targetTotal: 90000 }, 400);
       const audit = await request(`/api/bills/${bill.id}/audit`);
       assert.ok(audit.history.some(h => h.action.includes("Regenerated draft discarded")));
       assert.ok(audit.history.some(h => h.action.includes("Regenerated draft accepted")));
+    });
+    await t.test("Login 2 completes B2C sales at exact local and interstate thresholds", async () => {
+      const local = customers.find(c => !c.gstin && c.state_code === "33");
+      const interstate = (await request("/api/customers", "POST", { name: "Interstate B2C boundary buyer", state_code: "32", city: "Kochi", pin: 682001, billing_address: "Test Road, Kochi" })).customer;
+      for (const [customer, value, required] of [[local, 100000, false], [local, 100001, true], [interstate, 50000, false], [interstate, 50001, true]]) {
+        const original = (await request("/api/bills", "POST", { customerId: customer.id, items: [{ ...line(0, value), qty: 1 }] })).bill;
+        assert.equal(original.assessment.ewbRequired, required);
+        assert.equal(original.assessment.einvRequired, false);
+        await request(`/api/bills/${original.id}/approve`, "POST", {}, 400);
+        await request(`/api/bills/${original.id}/payment`, "PUT", { method: "credit" });
+        const approved = (await request(`/api/bills/${original.id}/approve`, "POST", {})).bill;
+        assert.equal(approved.status, "approved"); assert.equal(approved.reviewedBy, "prep");
+        if (required) {
+          await request(`/api/bills/${original.id}/post`, "POST", {}, 400);
+          await request(`/api/bills/${original.id}/ewb`, "POST", { transporter: { name: "Test transport", vehicle: "TN01AB1234", mode: "1", distance: 100 } });
+        }
+        const posted = (await request(`/api/bills/${original.id}/post`, "POST", {})).bill;
+        assert.equal(posted.status, "posted");
+        assert.equal(posted.paymentPlan.creditAmount, value);
+        await request(`/api/bills/${original.id}/payment`, "PUT", { method: "upi" }, 400);
+      }
     });
   } finally { await stop(); await rm(dir, { recursive: true, force: true }); }
 });
