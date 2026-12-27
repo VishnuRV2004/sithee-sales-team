@@ -296,7 +296,7 @@ async function route() {
   document.title = `${title} · Sithee Noodles`;
   markNav();
   const viewRoot = $("view");
-  if (match.view !== 'purchases' || !viewRoot.querySelector('.purchase-page')) {
+  if (viewRoot.firstElementChild?.dataset.workspace !== match.view) {
     viewRoot.innerHTML = `<div class="loading-state">${icon("refresh", 20)} Loading…</div>`;
   }
   try {

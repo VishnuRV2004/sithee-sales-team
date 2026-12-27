@@ -108,13 +108,26 @@ function saleMovements(bill, user) {
   }
   for (const [id, qty] of quantities) movement(id, -qty, 0, 'sale', bill.id, `Sale ${bill.invoice_no}`, user);
 }
-function ledger(query = {}) {
+// Stored timestamps are UTC. Inventory filters use the local business day in India.
+const movementDay = "date(m.created_at, '+330 minutes')";
+function movementFilters(query) {
   const where = [], params = [];
   if (query.productId) { where.push('m.product_id=?'); params.push(query.productId); }
-  if (query.from) { where.push('substr(m.created_at,1,10)>=?'); params.push(query.from); }
-  if (query.to) { where.push('substr(m.created_at,1,10)<=?'); params.push(query.to); }
-  return all(`SELECT m.*, p.name AS product_name,p.unit FROM stock_movements m JOIN products p ON p.id=m.product_id
-    ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY m.id DESC LIMIT 1000`, ...params);
+  if (query.from) { where.push(`${movementDay}>=?`); params.push(query.from); }
+  if (query.to) { where.push(`${movementDay}<=?`); params.push(query.to); }
+  return { clause: where.length ? 'WHERE ' + where.join(' AND ') : '', params };
+}
+function ledger(query = {}, limit = 1000) {
+  const { clause, params } = movementFilters(query);
+  return all(`SELECT m.*, ${movementDay} AS movement_date, p.name AS product_name,p.unit FROM stock_movements m JOIN products p ON p.id=m.product_id
+    ${clause} ORDER BY m.id DESC LIMIT ?`, ...params, limit);
+}
+function activity(query) {
+  const { clause, params } = movementFilters(query);
+  return all(`SELECT ${movementDay} AS day,
+    SUM(CASE WHEN m.quantity > 0 THEN 1 ELSE 0 END) AS inbound,
+    SUM(CASE WHEN m.quantity < 0 THEN 1 ELSE 0 END) AS outbound
+    FROM stock_movements m ${clause} GROUP BY day ORDER BY day`, ...params);
 }
 
-module.exports = { number, quantity, audit, product, list, movement, adjust, updateSettings, validateProduct, createProduct, saleMovements, ledger };
+module.exports = { number, quantity, audit, product, list, movement, adjust, updateSettings, validateProduct, createProduct, saleMovements, ledger, activity };

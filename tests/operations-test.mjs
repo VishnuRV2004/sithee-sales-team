@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 
-const overviewModule = await readFile(new URL('../public/js/purchase-overview.js', import.meta.url), 'utf8');
+const overviewModule = await readFile(new URL('../public/js/operations-overview.js', import.meta.url), 'utf8');
 const { purchaseMatches, purchaseOverview } = await import('data:text/javascript;base64,' + Buffer.from(overviewModule).toString('base64'));
 
 test('purchase overview separates current balances from dated activity', () => {
@@ -78,8 +78,10 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
     await start();
     await t.test('permissions protect every financial mutation', async () => {
       await request('/api/inventory', 'GET', undefined, 401);
+      await request('/api/inventory/activity', 'GET', undefined, 401);
       await login('prep');
       await request('/api/inventory');
+      await request('/api/inventory/activity');
       for (const path of ['/api/purchases', '/api/accounts', '/api/reports/operations']) await request(path, 'GET', undefined, 403);
       for (const path of ['/api/inventory/products', '/api/suppliers', '/api/accounts/receipts/TXN-1']) await request(path, 'POST', {}, 403);
       await login('owner'); await request('/api/accounts'); await request('/api/purchases');
@@ -166,14 +168,15 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
       assert.equal(r.invoice.outstanding, 124);
       await request(`/api/accounts/receipts/${sale.id}`, 'POST', { amount: 100, receiptDate: today, reference: 'CUSTOMER-BANK-1' }, 409);
       await request(`/api/accounts/receipts/${sale.id}`, 'POST', { amount: 125, receiptDate: today, reference: 'OVER-RECEIPT' }, 400);
-      await request(`/api/bills/${sale.id}/credit-note`, 'POST', { amount: 24, reason: 'Customer agreed credit' }, 201);
+      const { creditNote } = await request(`/api/bills/${sale.id}/credit-note`, 'POST', { amount: 24, reason: 'Customer agreed credit' }, 201);
       await request(`/api/accounts/due-date/${sale.id}`, 'PUT', { dueDate: today });
-      const statement = await request(`/api/accounts/statement?type=customer&id=${customer.id}&from=${today}&to=${today}`);
+      const [from, to] = [today, creditNote.createdAt.slice(0, 10)].sort();
+      const statement = await request(`/api/accounts/statement?type=customer&id=${customer.id}&from=${from}&to=${to}`);
       assert.equal(statement.opening, 0); assert.equal(statement.closing, 100); assert.equal(statement.entries.length, 3);
       assert.equal(statement.documents[0].outstanding, 100); assert.equal(statement.documents[0].dueDate, today);
       assert.equal((await request('/api/reports/outstanding')).invoices.find(b => b.id === sale.id).outstanding, 100);
       assert.equal((await stock(product.id)).quantity, 11);
-      const next = new Date(today); next.setUTCDate(next.getUTCDate() + 1);
+      const next = new Date(to); next.setUTCDate(next.getUTCDate() + 1);
       const filtered = await request(`/api/accounts/statement?type=customer&id=${customer.id}&from=${next.toISOString().slice(0, 10)}`);
       assert.equal(filtered.opening, 100); assert.equal(filtered.closing, 100); assert.equal(filtered.entries.length, 0);
     });
@@ -184,6 +187,16 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
       assert.ok(report.salesProducts.some(p => p.name === product.name && p.quantity === 4));
       const filteredStock = await request('/api/reports/operations?productId=' + product.id);
       assert.ok(filteredStock.movements.every(m => m.product_id === product.id));
+      const stockActivity = await request(`/api/inventory/activity?from=${today}&to=${today}`);
+      assert.deepEqual(stockActivity.counts, [{
+        day: today,
+        inbound: report.movements.filter(move => move.quantity > 0).length,
+        outbound: report.movements.filter(move => move.quantity < 0).length
+      }]);
+      assert.deepEqual(stockActivity.recent, report.movements.slice(0, 5));
+      const noActivity = await request('/api/inventory/activity?from=2000-01-01&to=2000-01-01');
+      assert.deepEqual(noActivity.counts, []);
+      assert.deepEqual(noActivity.recent, []);
       await request('/api/reports/operations?from=2026-12-31&to=2026-01-01', 'GET', undefined, 400);
       for (const type of ['summary', 'inventory', 'movements', 'purchases', 'sales']) assert.match(await request('/api/reports/operations/export?type=' + type), /,/);
       assert.match(await request(`/api/accounts/export?type=customer&id=${customer.id}`), /CUSTOMER-BANK-1/);

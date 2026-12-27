@@ -1,4 +1,4 @@
-export const purchasePeriods = [
+export const activityPeriods = [
   ['today', 'Today'], ['week', 'This week'], ['month', 'This month'],
   ['year', 'This year'], ['all', 'All dates']
 ];
@@ -26,15 +26,15 @@ export function purchaseMatches(purchase, filter, today) {
   }
 }
 
-export function purchaseActivityPeriod(today, selectedPeriod) {
-  const period = purchasePeriods.some(([key]) => key === selectedPeriod) ? selectedPeriod : 'month';
+export function activityPeriod(today, selectedPeriod) {
+  const period = activityPeriods.some(([key]) => key === selectedPeriod) ? selectedPeriod : 'month';
   const weekDay = new Date(today).getUTCDay() || 7;
   const from = { today, week: addDays(today, 1 - weekDay), month: today.slice(0, 7) + '-01', year: today.slice(0, 4) + '-01' }[period] || '';
   return { period, from, to: today };
 }
 
 export function purchaseOverview(purchases, today, selectedPeriod) {
-  const { period, from, to } = purchaseActivityPeriod(today, selectedPeriod);
+  const { period, from, to } = activityPeriod(today, selectedPeriod);
   const withinPeriod = date => date && date >= from && date <= to;
 
   const received = purchases.filter(purchase => purchase.status === 'received');
