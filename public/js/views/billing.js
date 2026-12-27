@@ -47,7 +47,7 @@ export async function render(root, ctx) {
       <div class="billing-summary-footer"><button class="btn btn-primary" id="billing-payment-open" data-work>Payment</button></div>
     </aside>
     <footer class="billing-action-bar" aria-label="Billing actions"><div class="billing-tool-actions"><button class="btn" id="billing-print" data-work>${icon("print")} Print</button><button class="btn billing-regenerate" id="billing-regenerate" data-work>AI regenerate</button><button class="btn btn-outline-danger" id="billing-discard" data-work hidden>Undo revision</button></div>
-      <div class="billing-primary-actions"><button class="btn" id="billing-eway" data-work>${icon("truck")} Generate e-way</button><button class="btn" id="billing-save" data-work>Save draft</button><button class="btn btn-primary" id="billing-submit" data-work>Approve bill</button></div>
+      <div class="billing-primary-actions"><button class="btn" id="billing-eway" data-work>${icon("truck")} Generate e-way</button><button class="btn" id="billing-save" data-work>Save draft</button><button class="btn btn-primary" id="billing-submit" data-work>Approve &amp; add to sales</button></div>
     </footer></div>
     <section id="billing-extras" class="billing-overlay" aria-label="Notes and attachment" hidden><div class="billing-section-head"><b>Notes / file</b><button type="button" class="btn" data-close-extras>Close</button></div><label class="field"><span>Notes</span><textarea class="textarea" id="billing-notes" rows="2" maxlength="300"></textarea></label><label class="field"><span>Attachment</span><input class="input" id="billing-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp"><span class="tiny muted" id="billing-file-name">PDF / image · up to 4 MB</span></label></section>
     <section id="billing-customer-editor" class="billing-overlay" aria-label="Customer details" hidden></section>
@@ -94,9 +94,9 @@ export async function render(root, ctx) {
     $("#billing-clear-cart").disabled = busy || readOnly() || !items.length;
     $("#billing-undo").disabled = busy || readOnly() || (!dirty && !paymentDirty && !bill?.canUndo);
     $("#billing-redo").disabled = busy || readOnly() || dirty || paymentDirty || (!unsavedRedo && !bill?.canRedo);
-    $("#billing-submit").textContent = bill?.status === "posted" ? "Sale completed" : bill?.status === "approved" ? "Complete sale" : "Approve bill";
+    $("#billing-submit").textContent = bill?.status === "posted" ? "Added to sales" : bill?.status === "approved" ? "Add to sales" : "Approve & add to sales";
     $("#billing-submit").disabled = busy || !ownBill() || !!bill?.deletedAt || bill?.status === "posted" || (bill?.status === "approved" && !bill.canPost);
-    $("#billing-submit").title = bill?.status === "approved" && !bill.canPost ? "Generate the required e-way bill before completing the sale" : "Approval and posting are handled in Login 2";
+    $("#billing-submit").title = bill?.status === "approved" && !bill.canPost ? "Generate the required e-way bill before adding to sales" : "Included in Login 1 sales and totals without another review";
     $("#billing-eway").innerHTML = `${icon("truck")} ${bill?.ewbActive || bill?.status === "posted" && bill?.ewbNo ? "View e-way" : "Generate e-way"}`;
     $("#billing-eway").disabled = busy || (!bill?.ewbNo && (!ownBill() || !items.length || !selectedCustomer() || !ewayAssessment().required || bill?.status === "posted"));
     const registered = !!selectedCustomer()?.gstin || !!bill?.customerGstin;
@@ -466,11 +466,14 @@ export async function render(root, ctx) {
     }); });
     $("#br-target").focus({ preventScroll: true });
   }
-  async function approveCurrentBill() {
+  async function saveReviewedBill() {
     const plan = paymentInput(totals().total, true);
     if (!plan) throw new Error("Choose and confirm Payment before approving the bill");
     await save();
     if (paymentDirty || !bill.paymentPlan || bill.paymentPlan.needsReview) await savePayment(plan);
+  }
+  async function approveCurrentBill() {
+    await saveReviewedBill();
     if (["preparing", "awaiting"].includes(bill.status)) {
       const result = await post(`/api/bills/${bill.id}/approve`, { note: "Approved in Login 2" });
       await reloadRecord(result.bill);
@@ -479,7 +482,7 @@ export async function render(root, ctx) {
   function showEwayResult() {
     $("#billing-eway-form").hidden = true;
     const result = $("#billing-eway-result"); result.hidden = false;
-    result.innerHTML = `<dl class="billing-customer-details"><div><dt>E-way bill number</dt><dd>${esc(bill.ewbNo)}</dd></div><div><dt>Status</dt><dd>${esc(bill.ewbStatus)}</dd></div><div><dt>Generated</dt><dd>${fmtDateTime(bill.ewbDt)}</dd></div><div><dt>Valid till</dt><dd>${fmtDateTime(bill.ewbValidTill)}</dd></div><div><dt>Vehicle</dt><dd>${esc(bill.transporter?.vehicle || "—")}</dd></div></dl><p class="tiny muted mt-2">${meta.gstMode === "sandbox" ? "Simulated sandbox document" : "Generated through the configured e-way API"}${bill.status !== "posted" ? " · Close this window and complete the sale when ready" : ""}</p>`;
+    result.innerHTML = `<dl class="billing-customer-details"><div><dt>E-way bill number</dt><dd>${esc(bill.ewbNo)}</dd></div><div><dt>Status</dt><dd>${esc(bill.ewbStatus)}</dd></div><div><dt>Generated</dt><dd>${fmtDateTime(bill.ewbDt)}</dd></div><div><dt>Valid till</dt><dd>${fmtDateTime(bill.ewbValidTill)}</dd></div><div><dt>Vehicle</dt><dd>${esc(bill.transporter?.vehicle || "—")}</dd></div></dl><p class="tiny muted mt-2">${meta.gstMode === "sandbox" ? "Simulated sandbox document" : "Generated through the configured e-way API"}${bill.status !== "posted" ? " · Close this window and choose Add to sales" : ""}</p>`;
   }
   function openEway() {
     const assessment = ewayAssessment(), dialog = $("#billing-eway-dialog");
@@ -497,10 +500,14 @@ export async function render(root, ctx) {
   $("#billing-form").onsubmit = event => { event.preventDefault(); };
   $("#billing-save").onclick = () => work(async () => { await save(); message(`Draft saved · Bill number ${bill.invoiceNo || bill.id} · View in History → Drafts`); });
   $("#billing-submit").onclick = () => work(async () => {
-    if (bill?.status === "approved") {
-      const result = await post(`/api/bills/${bill.id}/post`);
-      await reloadRecord(result.bill); message("Sale completed in Login 2");
-    } else { await approveCurrentBill(); message("Approved in Login 2"); }
+    await saveReviewedBill();
+    try {
+      const result = await post(`/api/bills/${bill.id}/add-to-sales`, { expectedUpdatedAt: bill.updatedAt });
+      await reloadRecord(result.bill); message(result.message);
+    } catch (error) {
+      await reloadRecord(bill).catch(() => {});
+      throw error;
+    }
   });
   $("#billing-eway").onclick = openEway;
   $("#billing-eway-close").onclick = () => $("#billing-eway-dialog").close();

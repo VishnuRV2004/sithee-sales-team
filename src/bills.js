@@ -618,6 +618,17 @@ function postBill(id, user) {
   return serialize(getBill(id), { company, gst });
 }
 
+function addToSales(id, input, user) {
+  if (user.role !== "l2") throw new HttpError(403, "Only Login 2 can add its bills directly to shared sales");
+  const row = getBill(id);
+  assertLogin2Bill(row);
+  // A retried request returns the same sale without posting stock or payment twice.
+  if (row.status === "posted") return serialize(row);
+  if (input.expectedUpdatedAt && input.expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before adding it to sales");
+  if (["preparing", "awaiting"].includes(row.status)) approveBill(id, "Approved in Login 2 for shared sales", user);
+  return postBill(id, user);
+}
+
 function addCreditNote(id, input, user) {
   const row = getBill(id);
   if (user.role !== "l1") throw new HttpError(403, "Only main records (Login 1) can link a credit note");
@@ -680,6 +691,6 @@ module.exports = {
   getBill, listBills, serialize, serializeList, appendAudit, nextInvoiceNo,
   createBill, updateBill, submitBill, approveBill, returnBill, assertLogin2Bill,
   generateIrnFor, generateEwbFor, cancelIrnFor, cancelEwbFor, extendEwbFor, updateTransporterFor,
-  postBill, addCreditNote, generateCreditNoteIrn, creditNotes, history,
+  postBill, addToSales, addCreditNote, generateCreditNoteIrn, creditNotes, history,
   validateTransporter
 };
