@@ -291,8 +291,8 @@ async function route() {
   if (!state.user) return;
   const { path, query } = parseHash();
   const match = routes.find(r => r.pattern.test(path));
-  const l2Billing = state.user.role === "l2" && ["new-bill", "bill"].includes(match?.view);
-  document.body.classList.toggle("billing-focus", l2Billing);
+  const billingDesk = ["l1", "l2"].includes(state.user.role) && (match?.view === "new-bill" || state.user.role === "l2" && match?.view === "bill");
+  document.body.classList.toggle("billing-focus", billingDesk);
   document.body.classList.remove("nav-open");
   if (!match) {
     $("view").innerHTML = `<div class="card card-pad"><h2>Page not found</h2><p class="muted mt-1">The page you requested does not exist.</p><p class="mt-2"><a class="btn btn-primary" href="#/dashboard">Go to dashboard</a></p></div>`;
@@ -314,13 +314,13 @@ async function route() {
     viewRoot.innerHTML = `<div class="loading-state">${icon("refresh", 20)} Loading…</div>`;
   }
   try {
-    const view = l2Billing ? billing : viewModules[match.view];
+    const view = billingDesk ? billing : viewModules[match.view];
     const params = {};
     if (match.pattern.source.includes("([^/]+)")) {
       const m = path.match(match.pattern);
       params.id = m[1];
     }
-    await view.render(viewRoot, { params, query: l2Billing && params.id ? { ...query, id: params.id } : query, state, refreshMeta });
+    await view.render(viewRoot, { params, query: billingDesk && params.id ? { ...query, id: params.id } : query, state, refreshMeta });
   } catch (err) {
     console.error(err);
     if (err.status === 401) return;

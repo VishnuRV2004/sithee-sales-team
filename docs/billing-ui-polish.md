@@ -70,3 +70,12 @@ The PR integrates the localhost billing desk into the latest main without removi
 - Bills with later account receipts require the recorded adjustment workflow, preserving existing settlements.
 - Shared confirmation dialogs treat Escape and the close button as cancellation, allowing History editing to continue.
 - Local PR validation: operations 11 tests; Login 1 billing preview 2 tests; billing/history/regeneration 29 tests; full isolated API 60 assertions.
+
+
+## Login 1 billing preview
+
+The shared billing desk is role-aware. Login 1 shows all customers and replaces the AI action with an e-invoice action; Login 2 keeps its own customer restrictions and regeneration controls. Main-record History hides regeneration comparisons and filters and uses the existing role-aware activity presentation.
+
+Validation: 37 billing/history/regeneration/locality tests, 11 operations tests, 2 preview tests and 60 isolated API assertions passed. Browser checks verified B2B/B2C switching, IRN disabling for an unregistered buyer, zero AI controls in Login 1, both sandbox document dialogs, direct posting and the main History filter layout. At 1280×720 both columns and the payment/footer controls fit the viewport.
+
+The Login 1 API regression test uses a temporary SQLite database and runs as part of `npm run test:regeneration`. Browser verification used a separate sandbox database, preserving existing sales records. Local databases, attachments and credentials are excluded from the PR.
