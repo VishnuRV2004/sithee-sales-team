@@ -12,6 +12,10 @@ function registerRoutes(router) {
   const route = (method, path, roles, handler) => register(router, method, path, roles, (req, res, ctx) => ({ status: method === 'POST' ? 201 : 200, body: { ok: true, ...handler(ctx) } }));
   const read = ['l1', 'l3'], write = ['l1'];
   route('GET', '/api/inventory', ['l1', 'l2', 'l3'], () => ({ products: stock.list() }));
+  route('GET', '/api/inventory/activity', ['l1', 'l2', 'l3'], ctx => {
+    const range = reports.period(ctx.query);
+    return { counts: stock.activity(range), recent: stock.ledger(range, 5) };
+  });
   route('GET', '/api/inventory/movements', ['l1', 'l2', 'l3'], ctx => ({ movements: stock.ledger({ ...reports.period(ctx.query), productId: ctx.query.productId }) }));
   route('POST', '/api/inventory/products', write, ctx => ({ product: stock.createProduct(ctx.body, ctx.user) }));
   route('POST', '/api/inventory/:id/adjust', write, ctx => ({ product: stock.adjust(ctx.params.id, ctx.body, ctx.user) }));

@@ -2,12 +2,50 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 import gst from '../src/util.js';
+
+const overviewModule = await readFile(new URL('../public/js/operations-overview.js', import.meta.url), 'utf8');
+const { purchaseMatches, purchaseOverview } = await import('data:text/javascript;base64,' + Buffer.from(overviewModule).toString('base64'));
+
+test('purchase overview separates current balances from dated activity', () => {
+  const today = '2026-11-11';
+  const fixture = [
+    { id: 'older', status: 'received', supplier_id: 1, supplier_name: 'One', purchase_date: '2026-10-01',
+      due_date: '2026-10-15', total: 145.35, outstanding: 125.35, payments: [{ payment_date: '2026-11-10', amount: 20 }] },
+    { id: 'today', status: 'received', supplier_id: 1, supplier_name: 'One', purchase_date: '2026-11-10',
+      due_date: today, total: 71.65, outstanding: 41.65, payments: [{ payment_date: today, amount: 30 }] },
+    { id: 'soon', status: 'received', supplier_id: 2, supplier_name: 'Two', purchase_date: today,
+      due_date: '2026-11-18', total: 12.50, outstanding: 12.50, payments: [] },
+    { id: 'no-date', status: 'received', supplier_id: 2, supplier_name: 'Two', purchase_date: '2026-10-01',
+      due_date: '', total: 1.50, outstanding: 1.50, payments: [] },
+    { id: 'paid', status: 'received', supplier_id: 2, supplier_name: 'Two', purchase_date: '2026-10-23',
+      due_date: '2026-10-30', total: 40, outstanding: 0, payments: [{ payment_date: '2026-10-30', amount: 40 }] },
+    { id: 'incoming', status: 'draft', purchase_date: today, invoice_no: 'B-100' },
+    { id: 'missing', status: 'draft', purchase_date: '2026-11-10', invoice_no: '' },
+    { id: 'closed', status: 'cancelled', purchase_date: today, invoice_no: 'B-200', total: 434 }
+  ];
+  const result = purchaseOverview(fixture, today, 'week');
+  assert.equal(result.from, '2026-11-09');
+  assert.equal(result.purchaseTotal, 84.15);
+  assert.equal(result.paymentTotal, 50);
+  assert.equal(result.outstanding, 181);
+  assert.equal(result.overdueAmount, 125.35);
+  assert.equal(result.missingBillCount, 1);
+  assert.deepEqual(result.aging.map(group => group.amount), [54.15, 125.35, 0, 0, 1.50]);
+  assert.deepEqual(result.unpaid.map(purchase => purchase.id), ['older', 'today', 'soon', 'no-date']);
+  assert.deepEqual(result.dueSoon.map(purchase => purchase.id), ['today', 'soon']);
+  assert.deepEqual(result.supplierBalances.map(supplier => supplier.amount), [167, 14]);
+  assert.deepEqual(fixture.filter(p => purchaseMatches(p, 'ready', today)).map(p => p.id), ['incoming']);
+  assert.deepEqual(fixture.filter(p => purchaseMatches(p, 'missing-bill', today)).map(p => p.id), ['missing']);
+  const shortPeriod = purchaseOverview(fixture, today, 'today');
+  assert.equal(shortPeriod.paymentTotal, 30);
+  assert.equal(shortPeriod.outstanding, result.outstanding);
+});
 
 test('operations: purchases, stock, sales, accounts, reports and persistence', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'sithee-operations-'));
@@ -41,8 +79,10 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
     await start();
     await t.test('permissions protect every financial mutation', async () => {
       await request('/api/inventory', 'GET', undefined, 401);
+      await request('/api/inventory/activity', 'GET', undefined, 401);
       await login('prep');
       await request('/api/inventory');
+      await request('/api/inventory/activity');
       for (const path of ['/api/purchases', '/api/accounts', '/api/reports/operations']) await request(path, 'GET', undefined, 403);
       for (const path of ['/api/inventory/products', '/api/suppliers', '/api/accounts/receipts/TXN-1']) await request(path, 'POST', {}, 403);
       await login('owner'); await request('/api/accounts'); await request('/api/purchases');
@@ -134,14 +174,15 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
       assert.equal(r.invoice.outstanding, 124);
       await request(`/api/accounts/receipts/${sale.id}`, 'POST', { amount: 100, receiptDate: today, reference: 'CUSTOMER-BANK-1' }, 409);
       await request(`/api/accounts/receipts/${sale.id}`, 'POST', { amount: 125, receiptDate: today, reference: 'OVER-RECEIPT' }, 400);
-      await request(`/api/bills/${sale.id}/credit-note`, 'POST', { amount: 24, reason: 'Customer agreed credit' }, 201);
+      const { creditNote } = await request(`/api/bills/${sale.id}/credit-note`, 'POST', { amount: 24, reason: 'Customer agreed credit' }, 201);
       await request(`/api/accounts/due-date/${sale.id}`, 'PUT', { dueDate: today });
-      const statement = await request(`/api/accounts/statement?type=customer&id=${customer.id}&from=${today}&to=${today}`);
+      const [from, to] = [today, creditNote.createdAt.slice(0, 10)].sort();
+      const statement = await request(`/api/accounts/statement?type=customer&id=${customer.id}&from=${from}&to=${to}`);
       assert.equal(statement.opening, 0); assert.equal(statement.closing, 100); assert.equal(statement.entries.length, 3);
       assert.equal(statement.documents[0].outstanding, 100); assert.equal(statement.documents[0].dueDate, today);
       assert.equal((await request('/api/reports/outstanding')).invoices.find(b => b.id === sale.id).outstanding, 100);
       assert.equal((await stock(product.id)).quantity, 11);
-      const next = new Date(today); next.setUTCDate(next.getUTCDate() + 1);
+      const next = new Date(to); next.setUTCDate(next.getUTCDate() + 1);
       const filtered = await request(`/api/accounts/statement?type=customer&id=${customer.id}&from=${next.toISOString().slice(0, 10)}`);
       assert.equal(filtered.opening, 100); assert.equal(filtered.closing, 100); assert.equal(filtered.entries.length, 0);
     });
@@ -152,6 +193,16 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
       assert.ok(report.salesProducts.some(p => p.name === product.name && p.quantity === 4));
       const filteredStock = await request('/api/reports/operations?productId=' + product.id);
       assert.ok(filteredStock.movements.every(m => m.product_id === product.id));
+      const stockActivity = await request(`/api/inventory/activity?from=${today}&to=${today}`);
+      assert.deepEqual(stockActivity.counts, [{
+        day: today,
+        inbound: report.movements.filter(move => move.quantity > 0).length,
+        outbound: report.movements.filter(move => move.quantity < 0).length
+      }]);
+      assert.deepEqual(stockActivity.recent, report.movements.slice(0, 5));
+      const noActivity = await request('/api/inventory/activity?from=2000-01-01&to=2000-01-01');
+      assert.deepEqual(noActivity.counts, []);
+      assert.deepEqual(noActivity.recent, []);
       await request('/api/reports/operations?from=2026-12-31&to=2026-01-01', 'GET', undefined, 400);
       for (const type of ['summary', 'inventory', 'movements', 'purchases', 'sales']) assert.match(await request('/api/reports/operations/export?type=' + type), /,/);
       assert.match(await request(`/api/accounts/export?type=customer&id=${customer.id}`), /CUSTOMER-BANK-1/);

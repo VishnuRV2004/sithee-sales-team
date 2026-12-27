@@ -1,0 +1,74 @@
+export const activityPeriods = [
+  ['today', 'Today'], ['week', 'This week'], ['month', 'This month'],
+  ['year', 'This year'], ['all', 'All dates']
+];
+
+export const purchaseFilters = [
+  ['', 'All purchases'], ['draft', 'Waiting for goods'], ['missing-bill', 'Missing bill number'],
+  ['ready', 'Ready to receive'], ['received', 'Goods received'], ['unpaid', 'Unpaid bills'],
+  ['overdue', 'Overdue bills'], ['due-soon', 'Due in 7 days'], ['cancelled', 'Cancelled']
+];
+
+const dayMs = 86_400_000;
+const addDays = (date, days) => new Date(Date.parse(date) + days * dayMs).toISOString().slice(0, 10);
+const sum = (rows, field) => rows.reduce((total, row) => total + Math.round(row[field] * 100), 0) / 100;
+const isUnpaid = purchase => purchase.status === 'received' && purchase.outstanding > 0;
+const hasBill = purchase => Boolean(purchase.invoice_no?.trim());
+
+export function purchaseMatches(purchase, filter, today) {
+  switch (filter) {
+    case 'missing-bill': return purchase.status === 'draft' && !hasBill(purchase);
+    case 'ready': return purchase.status === 'draft' && hasBill(purchase);
+    case 'unpaid': return isUnpaid(purchase);
+    case 'overdue': return isUnpaid(purchase) && Boolean(purchase.due_date) && purchase.due_date < today;
+    case 'due-soon': return isUnpaid(purchase) && purchase.due_date >= today && purchase.due_date <= addDays(today, 7);
+    default: return !filter || purchase.status === filter;
+  }
+}
+
+export function activityPeriod(today, selectedPeriod) {
+  const period = activityPeriods.some(([key]) => key === selectedPeriod) ? selectedPeriod : 'month';
+  const weekDay = new Date(today).getUTCDay() || 7;
+  const from = { today, week: addDays(today, 1 - weekDay), month: today.slice(0, 7) + '-01', year: today.slice(0, 4) + '-01' }[period] || '';
+  return { period, from, to: today };
+}
+
+export function purchaseOverview(purchases, today, selectedPeriod) {
+  const { period, from, to } = activityPeriod(today, selectedPeriod);
+  const withinPeriod = date => date && date >= from && date <= to;
+
+  const received = purchases.filter(purchase => purchase.status === 'received');
+  const periodBills = received.filter(purchase => withinPeriod(purchase.purchase_date));
+  const periodPayments = received.flatMap(purchase => purchase.payments).filter(payment => withinPeriod(payment.payment_date));
+  const incoming = purchases.filter(purchase => purchase.status === 'draft')
+    .sort((a, b) => a.purchase_date.localeCompare(b.purchase_date) || a.id.localeCompare(b.id));
+  const unpaid = received.filter(isUnpaid).sort((a, b) =>
+    (a.due_date || '9999').localeCompare(b.due_date || '9999') || a.purchase_date.localeCompare(b.purchase_date));
+  const late = unpaid.filter(purchase => purchaseMatches(purchase, 'overdue', today));
+  const dueSoon = unpaid.filter(purchase => purchaseMatches(purchase, 'due-soon', today));
+  const missingBillCount = incoming.filter(purchase => !hasBill(purchase)).length;
+
+  const ageGroups = [
+    ['Due today or later', []], ['1–30 days overdue', []], ['31–60 days overdue', []],
+    ['61+ days overdue', []], ['No due date', []]
+  ];
+  const bySupplier = new Map();
+  for (const purchase of unpaid) {
+    const age = (Date.parse(today) - Date.parse(purchase.due_date)) / dayMs;
+    const bucket = !purchase.due_date ? 4 : age <= 0 ? 0 : age <= 30 ? 1 : age <= 60 ? 2 : 3;
+    ageGroups[bucket][1].push(purchase);
+    if (!bySupplier.has(purchase.supplier_id)) bySupplier.set(purchase.supplier_id, []);
+    bySupplier.get(purchase.supplier_id).push(purchase);
+  }
+  const supplierBalances = Array.from(bySupplier, ([id, bills]) => ({
+    id, name: bills[0].supplier_name, amount: sum(bills, 'outstanding'), count: bills.length
+  })).sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name));
+
+  return {
+    period, from, to: today, incoming, unpaid, late, dueSoon, missingBillCount, supplierBalances,
+    purchaseTotal: sum(periodBills, 'total'), purchaseCount: periodBills.length,
+    paymentTotal: sum(periodPayments, 'amount'), paymentCount: periodPayments.length,
+    outstanding: sum(unpaid, 'outstanding'), overdueAmount: sum(late, 'outstanding'),
+    aging: ageGroups.map(([name, bills]) => ({ name, count: bills.length, amount: sum(bills, 'outstanding') }))
+  };
+}
