@@ -178,6 +178,20 @@ CREATE TABLE IF NOT EXISTS bill_regenerations (
   discarded_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_regenerations_bill ON bill_regenerations(bill_id);
+
+CREATE TABLE IF NOT EXISTS bill_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bill_id TEXT NOT NULL,
+  session INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  before_snapshot TEXT NOT NULL,
+  after_snapshot TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  undone_at TEXT,
+  superseded_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_bill_versions ON bill_versions(bill_id, session, id);
 `);
 
 // Existing databases predate the explicit customer locality field.
@@ -185,7 +199,7 @@ if (!db.prepare("PRAGMA table_info(customers)").all().some(c => c.name === "city
   db.exec("ALTER TABLE customers ADD COLUMN city TEXT NOT NULL DEFAULT ''");
 }
 const billColumns = new Set(db.prepare("PRAGMA table_info(bills)").all().map(c => c.name));
-for (const [column, type] of Object.entries({ created_role: "TEXT", original_snapshot: "TEXT", active_regeneration_id: "INTEGER" })) {
+for (const [column, type] of Object.entries({ created_role: "TEXT", original_snapshot: "TEXT", active_regeneration_id: "INTEGER", payment_plan: "TEXT", edit_session: "INTEGER NOT NULL DEFAULT 0", deleted_at: "TEXT", deleted_by: "TEXT", deletion_reason: "TEXT", deleted_stock_ref: "TEXT" })) {
   if (!billColumns.has(column)) db.exec(`ALTER TABLE bills ADD COLUMN ${column} ${type}`);
 }
 db.exec(`UPDATE bills SET created_role = (SELECT role FROM users WHERE username = bills.created_by)

@@ -66,7 +66,7 @@ function registerRoutes(router) {
     return { status: 200, body: { ok: true, payload, transporter, validation: validateEwbPayload(payload) } };
   });
 
-  register(router, "POST", "/api/bills/:id/irn", ["l1"], async (req, res, ctx) => {
+  register(router, "POST", "/api/bills/:id/irn", ["l1", "l2"], async (req, res, ctx) => {
     const bill = await bills.generateIrnFor(ctx.params.id, ctx.user);
     return { status: 200, body: { ok: true, bill, message: `E-invoice generated — IRN ${bill.irn.slice(0, 20)}…` } };
   });
@@ -76,12 +76,12 @@ function registerRoutes(router) {
     return { status: 200, body: { ok: true, bill, message: "IRN cancelled" } };
   });
 
-  register(router, "POST", "/api/bills/:id/ewb", ["l1"], async (req, res, ctx) => {
+  register(router, "POST", "/api/bills/:id/ewb", ["l1", "l2"], async (req, res, ctx) => {
     const bill = await bills.generateEwbFor(ctx.params.id, ctx.body.transporter || ctx.body, ctx.user);
     return { status: 200, body: { ok: true, bill, message: `E-way bill ${bill.ewbNo} generated` } };
   });
 
-  register(router, "POST", "/api/bills/:id/ewb/cancel", ["l1"], async (req, res, ctx) => {
+  register(router, "POST", "/api/bills/:id/ewb/cancel", ["l1", "l2"], async (req, res, ctx) => {
     const bill = await bills.cancelEwbFor(ctx.params.id, ctx.body.reason, ctx.user);
     return { status: 200, body: { ok: true, bill, message: "E-way bill cancelled" } };
   });
@@ -99,7 +99,7 @@ function registerRoutes(router) {
   register(router, "GET", "/api/documents", readOnly, (req, res, ctx) => {
     const rows = all(`SELECT id, invoice_no, customer_name, customer_gstin, taxable, cgst, sgst, igst,
       total, status, irn, ack_no, ack_dt, irn_status, ewb_no, ewb_dt, ewb_valid_till, ewb_status
-      FROM bills WHERE irn IS NOT NULL OR ewb_no IS NOT NULL ORDER BY updated_at DESC`);
+      FROM bills WHERE deleted_at IS NULL AND (irn IS NOT NULL OR ewb_no IS NOT NULL) ORDER BY updated_at DESC`);
     const company = getCompany(), gst = getGst();
     return {
       status: 200,
@@ -136,7 +136,7 @@ function registerRoutes(router) {
   });
 
   register(router, "GET", "/api/documents/summary", ["l1", "l3"], (req, res, ctx) => {
-    const posted = all("SELECT * FROM bills WHERE status = 'posted'");
+    const posted = all("SELECT * FROM bills WHERE deleted_at IS NULL AND status = 'posted'");
     const company = getCompany(), gst = getGst();
     let irnReq = 0, irnDone = 0, ewbReq = 0, ewbDone = 0, ewbActive = 0;
     posted.forEach(r => {

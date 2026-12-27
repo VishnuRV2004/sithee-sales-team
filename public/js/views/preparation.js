@@ -8,18 +8,19 @@ import {
 
 export async function render(root, ctx) {
   const data = await get("/api/bills");
-  const all = data.bills;
+  const all = ctx.state.user.role === "l2" ? data.bills.filter(b => b.createdRole === "l2" && !b.registered) : data.bills;
   const preparing = all.filter(b => b.status === "preparing");
   const awaiting = all.filter(b => b.status === "awaiting");
   const posted = all.filter(b => b.status === "posted");
   const aiCount = all.filter(b => b.aiRevised).length;
   const showRevisions = showRevisionDetails(ctx.state.user.role);
+  const billHref = id => ctx.state.user.role === "l2" ? `#/new-bill?id=${encodeURIComponent(id)}` : `#/bills/${encodeURIComponent(id)}`;
 
   root.innerHTML = `
     <div class="page-head">
       <div>
         <div class="page-title">Bill preparation</div>
-        <div class="page-sub">${showRevisions ? "Login 2 bills above ₹1,14,000 including GST can be regenerated to your chosen amount, with a reason and reviewer." : "Prepare bills and submit them for review."}</div>
+        <div class="page-sub">${showRevisions ? "Unregistered customer bills above ₹1,14,000 including GST can be regenerated, with a reason and reviewer." : "Prepare bills and submit them for review."}</div>
       </div>
       <div class="btn-row">
         <a class="btn" href="#/customers">${icon("customers")} Customers</a>
@@ -29,8 +30,8 @@ export async function render(root, ctx) {
 
     <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
       <div class="kpi accent"><div class="kpi-label">In preparation</div><div class="kpi-value">${preparing.length}</div><div class="kpi-sub">editable drafts</div></div>
-      <div class="kpi"><div class="kpi-label">Awaiting review</div><div class="kpi-value">${awaiting.length}</div><div class="kpi-sub">with Login 1</div></div>
-      <div class="kpi gold"><div class="kpi-label">Posted</div><div class="kpi-value">${posted.length}</div><div class="kpi-sub">locked official sales</div></div>
+      <div class="kpi"><div class="kpi-label">Needs approval</div><div class="kpi-value">${awaiting.length}</div><div class="kpi-sub">${ctx.state.user.role === "l2" ? "approve in this workspace" : "with Login 1"}</div></div>
+      <div class="kpi gold"><div class="kpi-label">Posted</div><div class="kpi-value">${posted.length}</div><div class="kpi-sub">completed sales</div></div>
       ${showRevisions ? `<div class="kpi blue"><div class="kpi-label">AI-assisted</div><div class="kpi-value">${aiCount}</div><div class="kpi-sub">revised drafts</div></div>` : `<div class="kpi blue"><div class="kpi-label">Approved</div><div class="kpi-value">${all.filter(b => b.status === "approved").length}</div><div class="kpi-sub">ready for documents</div></div>`}
     </div>
 
@@ -56,28 +57,29 @@ export async function render(root, ctx) {
               ${b.status === "preparing" ? `
                 ${!b.activeRegenerationId ? `<a class="btn btn-sm" href="#/new-bill?id=${b.id}">Edit</a>` : ""}
                 ${ctx.state.user.role === "l2" && b.canRegenerate ? `<button class="btn btn-sm btn-primary" data-regenerate="${b.id}">AI regenerate</button>` : ""}
-                <button class="btn btn-sm" data-open="${b.id}">${b.activeRegenerationId || ctx.state.user.role !== "l2" ? "Open" : "AI assist"}</button>
-                <button class="btn btn-sm btn-primary" data-submit="${b.id}">Submit</button>` :
+                <button class="btn btn-sm" data-open="${b.id}">Open</button>
+                <button class="btn btn-sm btn-primary" data-submit="${b.id}">${ctx.state.user.role === "l2" ? "Approve" : "Submit"}</button>` :
                 `<button class="btn btn-sm" data-open="${b.id}">Open</button>`}
             </td>
           </tr>`).join("")}</tbody>
       </table></div>` : emptyState("No bills yet", "Create the first original bill to start the workflow.", "preparation")}
     </div>
 
-    <p class="help-note mt-2">${showRevisions ? "Once submitted, a draft appears in Login 1 for review. AI-assisted drafts must carry a reason and a reviewer name. The original source bill is never modified." : "Submitted bills appear in the review queue for approval, documents and posting."}</p>`;
+    <p class="help-note mt-2">${showRevisions ? "Preview and apply regeneration here, review payment, approve the bill, generate any required e-way bill, then complete the sale. Original snapshots and revision history are retained." : "Submitted bills appear in the review queue for approval, documents and posting."}</p>`;
 
   root.querySelectorAll("tr[data-id]").forEach(tr => {
-    tr.onclick = e => { if (!e.target.closest("button")) location.hash = "#/bills/" + tr.dataset.id; };
+    tr.onclick = e => { if (!e.target.closest("button, a")) location.hash = billHref(tr.dataset.id); };
   });
   root.querySelectorAll("[data-open]").forEach(btn => {
-    btn.onclick = e => { e.stopPropagation(); location.hash = "#/bills/" + btn.dataset.open; };
+    btn.onclick = e => { e.stopPropagation(); location.hash = billHref(btn.dataset.open); };
   });
   root.querySelectorAll("[data-regenerate]").forEach(btn => {
-    btn.onclick = event => { event.stopPropagation(); location.hash = `#/bills/${btn.dataset.regenerate}?regenerate=1`; };
+    btn.onclick = event => { event.stopPropagation(); location.hash = `${billHref(btn.dataset.regenerate)}${ctx.state.user.role === "l2" ? "&" : "?"}regenerate=1`; };
   });
   root.querySelectorAll("[data-submit]").forEach(btn => {
     btn.onclick = async e => {
       e.stopPropagation();
+      if (ctx.state.user.role === "l2") { location.hash = billHref(btn.dataset.submit); return; }
       const ok = await confirmDialog({
         title: "Submit for review?",
         message: "The bill will be locked for editing and sent to Login 1.",

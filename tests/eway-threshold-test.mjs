@@ -2,8 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 const { assess } = createRequire(import.meta.url)("../src/gst/tax.js");
+const { STATES, STATE_NAME_TO_CODE, nicDateTime } = createRequire(import.meta.url)("../src/util.js");
 const company = { stateCode: "33", turnoverOver5Cr: true };
 const gst = { ewbThreshold: 50000, tnIntraEwbThreshold: 100000 };
+
+test("state filters use canonical codes and document timestamps use IST", () => {
+  for (const [code, name] of [["29", "Karnataka"], ["30", "Goa"], ["31", "Lakshadweep"], ["32", "Kerala"], ["33", "Tamil Nadu"]]) {
+    assert.equal(STATES[code], name); assert.equal(STATE_NAME_TO_CODE[name.toUpperCase()], code);
+  }
+  assert.equal(nicDateTime(new Date("2026-12-27T16:00:00Z")), "2026-12-27 21:30:00");
+});
 
 test("Tamil Nadu ordinary intra-state threshold is separate from interstate threshold", () => {
   const localBill = { place_of_supply: "33", taxable: 71429.01, cgst: 4285.75, sgst: 4285.73, igst: 0 };

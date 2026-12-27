@@ -23,7 +23,7 @@ test("locality mapping supports existing addresses and explicit cities", () => {
     .errors.some(error => error.includes("Buyer city / locality is required")));
 });
 
-test("both preparation roles can create bills, preserve city and generate approved sandbox IRNs", async () => {
+test("Login 1 preserves customer locality and generates approved sandbox IRNs", async () => {
   const dir = await mkdtemp(join(tmpdir(), "sithee-locality-"));
   const { createServer } = await import("node:net");
   const socket = createServer();
@@ -56,11 +56,11 @@ test("both preparation roles can create bills, preserve city and generate approv
       try { await request("/api/health"); ready = true; break; } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
     }
     assert.ok(ready, output);
-    await request("/api/auth/login", "POST", { username: "prep", password: "prep123" });
+    await request("/api/auth/login", "POST", { username: "main", password: "main123" });
     const meta = await request("/api/meta");
     const gstin = meta.customers.find(c => c.gstin).gstin;
     for (const city of ["", "Erode"]) {
-      const operator = city ? "main" : "prep";
+      const operator = "main";
       await request("/api/auth/login", "POST", { username: operator, password: `${operator}123` });
       const created = await request("/api/customers", "POST", {
         name: city ? "Explicit locality buyer" : "Legacy address buyer", gstin,

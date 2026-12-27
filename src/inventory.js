@@ -106,7 +106,29 @@ function saleMovements(bill, user) {
     if (quantity(Number(line.qty)) !== Number(line.qty)) throw new HttpError(400, `Stock quantities support up to three decimal places for ${p.name}`);
     quantities.set(p.id, quantity((quantities.get(p.id) || 0) + Number(line.qty)));
   }
-  for (const [id, qty] of quantities) movement(id, -qty, 0, 'sale', bill.id, `Sale ${bill.invoice_no}`, user);
+  const previous = get('SELECT id FROM stock_movements WHERE reference=? OR reference GLOB ? LIMIT 1', bill.id, `${bill.id}:billing:*`);
+  const reference = previous ? `${bill.id}:billing:post:${randomUUID()}` : bill.id;
+  for (const [id, qty] of quantities) movement(id, -qty, 0, 'sale', reference, `Sale ${bill.invoice_no}`, user);
+}
+
+function reverseSaleMovements(bill, user) {
+  const reference = `${bill.id}:billing:reversal:${randomUUID()}`;
+  const rows = all(`SELECT product_id, SUM(quantity) AS quantity FROM stock_movements
+    WHERE (kind='sale' AND reference=?) OR reference GLOB ? GROUP BY product_id HAVING SUM(quantity)<0`, bill.id, `${bill.id}:billing:*`);
+  for (const row of rows) {
+    const debit = get(`SELECT unit_cost FROM stock_movements WHERE product_id=? AND quantity<0
+      AND (reference=? OR reference GLOB ?) ORDER BY id DESC LIMIT 1`, row.product_id, bill.id, `${bill.id}:billing:*`);
+    movement(row.product_id, -row.quantity, debit.unit_cost, 'adjustment', reference, `Sale reversed for bill history ${bill.invoice_no}`, user);
+  }
+  return reference;
+}
+
+function restoreSaleMovements(bill, user) {
+  if (!bill.deleted_stock_ref) return;
+  const reference = `${bill.id}:billing:restore:${randomUUID()}`;
+  for (const row of all('SELECT * FROM stock_movements WHERE reference=?', bill.deleted_stock_ref)) {
+    movement(row.product_id, -row.quantity, 0, 'sale', reference, `Deleted sale restored ${bill.invoice_no}`, user);
+  }
 }
 // Stored timestamps are UTC. Inventory filters use the local business day in India.
 const movementDay = "date(m.created_at, '+330 minutes')";
@@ -130,4 +152,4 @@ function activity(query) {
     FROM stock_movements m ${clause} GROUP BY day ORDER BY day`, ...params);
 }
 
-module.exports = { number, quantity, audit, product, list, movement, adjust, updateSettings, validateProduct, createProduct, saleMovements, ledger, activity };
+module.exports = { number, quantity, audit, product, list, movement, adjust, updateSettings, validateProduct, createProduct, saleMovements, reverseSaleMovements, restoreSaleMovements, ledger, activity };

@@ -156,14 +156,15 @@ export function openModal({ title, subtitle, body, footer = "", size = "", onMou
 
 export function confirmDialog({ title, message, confirmLabel = "Confirm", danger = false, detail = "" }) {
   return new Promise(resolve => {
+    let done = false;
     const { root, close } = openModal({
       title,
       subtitle: "",
       body: `<p style="font-size:13px;color:var(--ink-2);line-height:1.6">${message}</p>${detail ? `<div class="alert-strip ${danger ? "danger" : ""}" style="margin-top:12px">${icon("info")}<div>${detail}</div></div>` : ""}`,
       footer: `<button class="btn" data-cancel>Cancel</button><button class="btn ${danger ? "btn-danger" : "btn-primary"}" data-ok>${confirmLabel}</button>`,
-      size: "modal-sm"
+      size: "modal-sm",
+      onClose: () => { if (!done) resolve(false); }
     });
-    let done = false;
     root.querySelector("[data-cancel]").onclick = () => { done = true; close(); resolve(false); };
     root.querySelector("[data-ok]").onclick = () => { done = true; close(); resolve(true); };
     root.addEventListener("click", e => { if (e.target === root && !done) resolve(false); });

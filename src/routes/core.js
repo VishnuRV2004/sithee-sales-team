@@ -3,13 +3,14 @@
 
 const { sendJson, HttpError } = require("../http");
 const { hashPassword, verifyPassword, createSession, destroySession, clearCookie } = require("../auth");
-const { get, all, run } = require("../db");
+const { get, all, run, transaction } = require("../db");
 const { getCompany, getGst, publicSettings } = require("../settings");
 const { validateGstin, validatePan, isoNow } = require("../util");
 const STATES = require("../util").STATES;
 const bills = require("../bills");
 const ai = require("../ai");
 const regeneration = require("../regeneration");
+const { normalizePaymentPlan } = require("../payment-plan");
 
 const loginAttempts = new Map();
 function rateLimit(ip, username) {
@@ -115,15 +116,15 @@ function registerRoutes(router) {
         thresholds: { review: gst.reviewThreshold, ewb: gst.ewbThreshold, ewbTamilNadu: gst.tnIntraEwbThreshold, irnCancelHours: gst.irnCancelHours },
         fiscalYear: fy,
         products: all("SELECT * FROM products WHERE active = 1 ORDER BY id"),
-        customers: all("SELECT * FROM customers ORDER BY name"),
+        customers: all("SELECT * FROM customers ORDER BY name").filter(c => ctx.user.role !== "l2" || (!c.gstin && !c.is_registered)),
         states: STATES,
         transporter: settings.transporter,
         gstRates: [0, 0.1, 0.25, 1, 1.5, 3, 5, 7.5, 12, 18, 28],
         counts: {
-          pending: get("SELECT COUNT(*) c FROM bills WHERE status = 'awaiting'").c,
-          preparing: get("SELECT COUNT(*) c FROM bills WHERE status = 'preparing'").c,
-          approved: get("SELECT COUNT(*) c FROM bills WHERE status = 'approved'").c,
-          posted: get("SELECT COUNT(*) c FROM bills WHERE status = 'posted'").c
+          pending: get("SELECT COUNT(*) c FROM bills WHERE deleted_at IS NULL AND status = 'awaiting'").c,
+          preparing: get("SELECT COUNT(*) c FROM bills WHERE deleted_at IS NULL AND status = 'preparing'").c,
+          approved: get("SELECT COUNT(*) c FROM bills WHERE deleted_at IS NULL AND status = 'approved'").c,
+          posted: get("SELECT COUNT(*) c FROM bills WHERE deleted_at IS NULL AND status = 'posted'").c
         }
       }
     };
@@ -132,14 +133,14 @@ function registerRoutes(router) {
   /* ---------- bills ---------- */
   router.get("/api/bills", (req, res, ctx) => {
     if (!ctx.user) throw new HttpError(401, "Authentication required");
-    const rows = bills.listBills({ status: ctx.query.status, q: ctx.query.q });
+    const rows = bills.listBills({ status: ctx.query.status, q: ctx.query.q, deleted: ctx.query.deleted, role: ctx.user.role });
     const data = bills.serializeList(rows, { company: getCompany(), gst: getGst() });
     return { status: 200, body: { ok: true, bills: data, count: data.length } };
   });
 
   router.get("/api/bills/:id", (req, res, ctx) => {
     if (!ctx.user) throw new HttpError(401, "Authentication required");
-    const row = bills.getBill(ctx.params.id);
+    const row = bills.getBill(ctx.params.id, { includeDeleted: true });
     const bill = bills.serialize(row, { company: getCompany(), gst: getGst() });
     return { status: 200, body: { ok: true, bill, history: bills.history(ctx.params.id) } };
   });
@@ -154,12 +155,25 @@ function registerRoutes(router) {
     return { status: 200, body: { ok: true, bill, message: "Draft updated — GST recomputed" } };
   });
 
+  const billHistory = require("../bill-history");
+  for (const action of ["reopen", "undo", "redo", "delete", "restore"]) {
+    register(router, "POST", `/api/bills/:id/${action}`, ["l2"], (req, res, ctx) => {
+      const bill = ["undo", "redo"].includes(action)
+        ? billHistory.move(ctx.params.id, action, ctx.body, ctx.user)
+        : billHistory[action === "delete" ? "remove" : action](ctx.params.id, ctx.body, ctx.user);
+      return { status: 200, body: { ok: true, bill } };
+    });
+  }
+  register(router, "GET", "/api/bills/:id/versions", ["l2"], (req, res, ctx) => ({
+    status: 200, body: { ok: true, versions: billHistory.versions(ctx.params.id, ctx.user) }
+  }));
+
   register(router, "POST", "/api/bills/:id/submit", ["l1", "l2"], (req, res, ctx) => {
     const bill = bills.submitBill(ctx.params.id, ctx.user);
     return { status: 200, body: { ok: true, bill, message: "Draft submitted to main records for review" } };
   });
 
-  register(router, "POST", "/api/bills/:id/approve", ["l1"], (req, res, ctx) => {
+  register(router, "POST", "/api/bills/:id/approve", ["l1", "l2"], (req, res, ctx) => {
     const bill = bills.approveBill(ctx.params.id, ctx.body.note, ctx.user);
     return { status: 200, body: { ok: true, bill, message: `Approved — invoice number ${bill.invoiceNo} reserved` } };
   });
@@ -169,7 +183,7 @@ function registerRoutes(router) {
     return { status: 200, body: { ok: true, bill, message: "Bill returned to bill preparation" } };
   });
 
-  register(router, "POST", "/api/bills/:id/post", ["l1"], (req, res, ctx) => {
+  register(router, "POST", "/api/bills/:id/post", ["l1", "l2"], (req, res, ctx) => {
     const bill = bills.postBill(ctx.params.id, ctx.user);
     return { status: 200, body: { ok: true, bill, message: `${bill.invoiceNo} posted as an official sale` } };
   });
@@ -206,7 +220,7 @@ function registerRoutes(router) {
 
   router.get("/api/bills/:id/file", (req, res, ctx) => {
     if (!ctx.user) throw new HttpError(401, "Authentication required");
-    const row = bills.getBill(ctx.params.id);
+    const row = bills.getBill(ctx.params.id, { includeDeleted: true });
     if (!row.original_file) throw new HttpError(404, "No original file attached to this bill");
     const fs = require("node:fs");
     const path = require("node:path");
@@ -227,6 +241,21 @@ function registerRoutes(router) {
   });
 
   /* ---------- AI assist ---------- */
+  register(router, "PUT", "/api/bills/:id/payment", ["l1", "l2"], (req, res, ctx) => {
+    const row = bills.getBill(ctx.params.id);
+    if (row.status === "posted") throw new HttpError(400, "Posted invoice payment allocations are locked");
+    const origin = row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role;
+    if (ctx.user.role === "l2" && origin !== "l2") throw new HttpError(403, "You cannot change payment allocation for this bill");
+    if (ctx.user.role === "l2") bills.assertLogin2Bill(row);
+    const paymentPlan = normalizePaymentPlan(ctx.body, row.total, row.customer_id);
+    if (!paymentPlan) throw new HttpError(400, "Choose a payment option");
+    transaction(() => {
+      run("UPDATE bills SET payment_plan=?, updated_at=? WHERE id=?", JSON.stringify(paymentPlan), isoNow(), row.id);
+      billHistory.checkpoint(row, bills.getBill(row.id), ctx.user, "Payment allocation saved");
+      bills.appendAudit(row.id, ctx.user.username, ctx.user.role, "Payment allocation saved", JSON.stringify(paymentPlan));
+    });
+    return { status: 200, body: { ok: true, bill: bills.serialize(bills.getBill(row.id)) } };
+  });
   register(router, "POST", "/api/bills/:id/regeneration/preview", ["l2"], (req, res, ctx) => ({
     status: 200, body: { ok: true, preview: regeneration.preview(ctx.params.id, ctx.body, ctx.user) }
   }));
@@ -238,11 +267,13 @@ function registerRoutes(router) {
   }));
   register(router, "POST", "/api/bills/:id/ai-analyze", ["l2"], (req, res, ctx) => {
     const row = bills.getBill(ctx.params.id);
+    bills.assertLogin2Bill(row);
     if (row.status !== "preparing") throw new HttpError(400, "AI assist is available only on a bill in preparation");
     return { status: 200, body: { ok: true, analysis: ai.analyze(ctx.params.id) } };
   });
 
   register(router, "POST", "/api/bills/:id/ai-apply", ["l2"], (req, res, ctx) => {
+    bills.assertLogin2Bill(bills.getBill(ctx.params.id));
     const bill = ai.apply(ctx.params.id, ctx.body, ctx.user);
     return { status: 200, body: { ok: true, bill, message: "AI-assist draft accepted — submit it for review" } };
   });
@@ -250,10 +281,11 @@ function registerRoutes(router) {
   /* ---------- customers ---------- */
   router.get("/api/customers", (req, res, ctx) => {
     if (!ctx.user) throw new HttpError(401, "Authentication required");
-    let rows = all(`SELECT c.*, (SELECT COUNT(*) FROM bills b WHERE b.customer_id = c.id) AS bill_count,
-      (SELECT COALESCE(SUM(total),0) FROM bills b WHERE b.customer_id = c.id AND b.status = 'posted') AS posted_value
+    let rows = all(`SELECT c.*, (SELECT COUNT(*) FROM bills b WHERE b.deleted_at IS NULL AND b.customer_id = c.id) AS bill_count,
+      (SELECT COALESCE(SUM(total),0) FROM bills b WHERE b.deleted_at IS NULL AND b.customer_id = c.id AND b.status = 'posted') AS posted_value
       FROM customers c ORDER BY c.name`);
     if (ctx.query.registered === "1") rows = rows.filter(r => r.is_registered);
+    if (ctx.user.role === "l2") rows = rows.filter(r => !r.gstin && !r.is_registered);
     return { status: 200, body: { ok: true, customers: rows } };
   });
 
@@ -283,6 +315,7 @@ function registerRoutes(router) {
 
   register(router, "POST", "/api/customers", ["l1", "l2"], (req, res, ctx) => {
     const c = validateCustomerInput(ctx.body);
+    if (ctx.user.role === "l2" && c.gstin) throw new HttpError(400, "Login 2 customers must be unregistered");
     if (get("SELECT id FROM customers WHERE lower(name) = lower(?)", c.name)) throw new HttpError(400, "A customer with this name already exists");
     const inserted = run(`INSERT INTO customers(name,legal_name,gstin,pan,billing_address,shipping_address,state_code,pin,phone,email,city,is_registered,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -294,6 +327,7 @@ function registerRoutes(router) {
     const existing = get("SELECT * FROM customers WHERE id = ?", ctx.params.id);
     if (!existing) throw new HttpError(404, "Customer not found");
     const c = validateCustomerInput({ ...existing, ...ctx.body });
+    if (ctx.user.role === "l2" && (existing.gstin || existing.is_registered || c.gstin)) throw new HttpError(403, "Login 2 can edit only unregistered customers");
     run(`UPDATE customers SET name=?, legal_name=?, gstin=?, pan=?, billing_address=?, shipping_address=?,
       state_code=?, pin=?, phone=?, email=?, city=?, is_registered=? WHERE id=?`,
       c.name, c.legal_name, c.gstin, c.pan, c.billing_address, c.shipping_address,

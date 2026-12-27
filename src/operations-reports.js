@@ -16,7 +16,7 @@ function period(query) {
 function report(query = {}) {
   const { from, to } = period(query);
   const within = date => (!from || date.slice(0, 10) >= from) && (!to || date.slice(0, 10) <= to);
-  const sales = all("SELECT * FROM bills WHERE status='posted' ORDER BY invoice_date,id").filter(b => within(b.invoice_date));
+  const sales = all("SELECT * FROM bills WHERE status='posted' AND deleted_at IS NULL ORDER BY invoice_date,id").filter(b => within(b.invoice_date));
   const bought = purchases.list({ status: 'received', from, to });
   const products = new Map();
   for (const bill of sales) for (const line of JSON.parse(bill.items)) {
@@ -39,7 +39,7 @@ function report(query = {}) {
     purchaseCount: bought.length, purchaseTotal: sum(bought, 'total'), purchaseTaxable: sum(bought, 'taxable'),
     salesCredits: sum(all('SELECT amount,created_at FROM credit_notes').filter(c => within(c.created_at)), 'amount'),
     supplierCredits: sum(all('SELECT amount,credit_date FROM purchase_credits').filter(c => within(c.credit_date)), 'amount'),
-    receipts: sum(all('SELECT amount,receipt_date FROM customer_receipts').filter(c => within(c.receipt_date)), 'amount'),
+    receipts: sum(customerAccounts.documents.flatMap(d => d.receipts).filter(c => within(c.receipt_date)), 'amount'),
     payments: sum(all('SELECT amount,payment_date FROM purchase_payments').filter(c => within(c.payment_date)), 'amount'),
     stockValue: sum(inventory, 'stock_value'), trackedProducts: inventory.filter(p => p.tracked).length,
     lowStock: inventory.filter(p => p.low_stock).length,

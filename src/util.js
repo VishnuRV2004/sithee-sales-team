@@ -16,6 +16,7 @@ const STATES = {
   "36": "Telangana", "37": "Andhra Pradesh", "38": "Ladakh",
   "97": "Other Territory"
 };
+/* Canonical NIC/GST state codes; do not alias one state to another. */
 const STATE_NAME_TO_CODE = (() => {
   const map = {};
   for (const [code, name] of Object.entries(STATES)) {
@@ -121,7 +122,7 @@ function ddmmyyyy(d) {
 /** yyyy-MM-dd HH:mm:ss as returned in the IRP AckDt. */
 function nicDateTime(d = new Date()) {
   const x = d instanceof Date ? d : new Date(d);
-  const ist = new Date(x.getTime() + 1980 * 60 * 1000); // fixed +05:30, no DST
+  const ist = new Date(x.getTime() + 330 * 60 * 1000); // fixed +05:30, no DST
   return `${ist.getUTCFullYear()}-${pad(ist.getUTCMonth() + 1)}-${pad(ist.getUTCDate())} ${pad(ist.getUTCHours())}:${pad(ist.getUTCMinutes())}:${pad(ist.getUTCSeconds())}`;
 }
 
