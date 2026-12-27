@@ -107,11 +107,15 @@ Login 2 uses the full-page sage billing desk. Only unregistered customers appear
    a reason and reviewer. Preview and apply the computed discount in Login 2. Original quantities, unit prices, HSN and GST rates
    remain in the saved original; the regeneration itself uses the existing deterministic discount engine, without an external AI call.
    Any changed total requires payment confirmation again.
-5. **Approve bill** records approval in Login 2. **Generate e-way** opens the transport dialog and generates the document through Settings' integration.
+5. **Approve & add to sales** approves the bill in Login 2 and immediately includes it in Login 1's sales register, dashboard total and reports, without entering Login 1's review queue.
+   For bills already approved, use **Add to sales** in the billing desk or **History → All bills**.
+   Confirmed payment, available stock and required GST documents are checked before posting; retrying does not create a second sale.
+   **Generate e-way** opens the transport dialog and generates the document through Settings' integration.
    It can also approve the current reviewed draft before generation. Login 2 shows no e-invoice action for its B2C bills.
    Sandbox documents are explicitly simulated. Ordinary Tamil Nadu intra-state bills use the configurable ₹1,00,000 threshold;
    interstate bills use the configurable ₹50,000 threshold, calculated on consignment value including GST before invoice round-off.
-6. **Complete sale** posts the approved bill after required documents exist. No submission or approval by Login 1 is needed for this Login 2 workflow.
+6. If an e-way bill is required, generate it and then choose **Add to sales**. **Added to sales** confirms inclusion in the shared total.
+   No submission, review or approval by Login 1 is needed for this Login 2 workflow. The shared transaction is counted once.
 
 ### Bill history, edits and deleted records
 
@@ -143,6 +147,7 @@ Login 2 history mutations are restricted to its own unregistered-customer bills.
 Login 1 screens present normal invoice details; full preparation records remain available to Login 2 and the owner.
 
 Endpoints (Login 2): `GET /api/bills?deleted=all`, `GET /api/bills/:id/versions`, and `POST /api/bills/:id/{reopen,undo,redo,delete,restore}`.
+`POST /api/bills/:id/add-to-sales` approves and posts an eligible Login 2 bill directly, or returns the existing posted sale on retry.
 Regeneration endpoints remain `/regeneration/preview`, `/regeneration/accept`, `/regeneration/discard`.
 Payment allocations persist in `bills.payment_plan` and are validated by `PUT /api/bills/:id/payment`.
 Run `npm run test:regeneration` for isolated databases covering billing, payment, locality, thresholds, history and lifecycle rules.

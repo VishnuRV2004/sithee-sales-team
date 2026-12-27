@@ -188,6 +188,11 @@ function registerRoutes(router) {
     return { status: 200, body: { ok: true, bill, message: `${bill.invoiceNo} posted as an official sale` } };
   });
 
+  register(router, "POST", "/api/bills/:id/add-to-sales", ["l2"], (req, res, ctx) => {
+    const bill = bills.addToSales(ctx.params.id, ctx.body, ctx.user);
+    return { status: 200, body: { ok: true, bill, message: "Added to Login 1 sales register and totals — no further review required" } };
+  });
+
   register(router, "POST", "/api/bills/:id/credit-note", ["l1"], (req, res, ctx) => {
     const cn = bills.addCreditNote(ctx.params.id, ctx.body, ctx.user);
     return { status: 201, body: { ok: true, creditNote: cn, message: `Credit note ${cn.cnNo} linked` } };

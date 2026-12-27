@@ -140,6 +140,55 @@ test("saved drafts: full edits, undo/redo, reopen, soft deletion, restore and do
       await login("prep"); await change("delete", { reason: "Legacy duplicate recorded" }); await change("restore");
       assert.equal((await request("/api/inventory")).products.find(p => p.id === product.id).quantity, 100);
     });
+    await t.test("Login 2 adds approved and regenerated sales directly to Login 1 totals without review or duplicates", async () => {
+      await login("main");
+      const baseline = (await request("/api/owner/summary")).summary;
+      const awaiting = (await request("/api/bills?status=awaiting")).bills.map(b => b.id);
+      const mainBill = (await request("/api/bills", "POST", { customerId: customers[0].id, items: [item] }, 201)).bill;
+      await login("prep");
+      await request(`/api/bills/${mainBill.id}/add-to-sales`, "POST", {}, 403);
+      for (const existingApproval of [false, true]) {
+        bill = (await request("/api/bills", "POST", { customerId: customers[0].id, items: [item] }, 201)).bill;
+        await request(`/api/bills/${bill.id}/add-to-sales`, "POST", {}, 400);
+        bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "credit" })).bill;
+        if (existingApproval) await change("approve");
+        await change("add-to-sales");
+        assert.equal(bill.status, "posted"); assert.equal(bill.reviewedBy, "prep");
+        const firstPost = bill.postedAt;
+        await change("add-to-sales"); assert.equal(bill.postedAt, firstPost);
+        const audit = (await request(`/api/bills/${bill.id}`)).history;
+        assert.equal(audit.filter(h => h.action.startsWith("Sale posted")).length, 1);
+        assert.ok(!audit.some(h => h.action.includes("submitted for review")));
+      }
+      const addedTotal = 2 * bill.total;
+      await login("main");
+      const summary = (await request("/api/owner/summary")).summary;
+      assert.equal(summary.postedCount, baseline.postedCount + 2);
+      assert.equal(summary.invoiceTotal, baseline.invoiceTotal + addedTotal);
+      assert.equal((await request("/api/bills?status=posted")).bills.filter(b => b.id === bill.id).length, 1);
+      assert.deepEqual((await request("/api/bills?status=awaiting")).bills.map(b => b.id), awaiting);
+      await login("prep");
+      bill = (await request("/api/bills", "POST", { customerId: customers[0].id, items: [{ ...item, qty: 1000, rate: 150 }] }, 201)).bill;
+      bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "credit" })).bill;
+      const { preview } = await request(`/api/bills/${bill.id}/regeneration/preview`, "POST", { targetTotal: 90000 });
+      bill = (await request(`/api/bills/${bill.id}/regeneration/accept`, "POST", { targetTotal: 90000, expectedUpdatedAt: preview.expectedUpdatedAt, reason: "Agreed volume discount", reviewer: "Supervisor" })).bill;
+      await request(`/api/bills/${bill.id}/add-to-sales`, "POST", {}, 400);
+      bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "credit" })).bill;
+      await change("add-to-sales");
+      assert.equal(bill.originalBill.total, 168000); assert.equal(bill.total, 90000);
+      await login("main");
+      assert.equal((await request("/api/owner/summary")).summary.invoiceTotal, summary.invoiceTotal + 90000);
+      await login("prep");
+    });
+    await t.test("adding to shared sales still requires applicable e-way documents", async () => {
+      bill = (await request("/api/bills", "POST", { customerId: customers[0].id, items: [{ ...item, qty: 10000 }] }, 201)).bill;
+      bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "credit" })).bill;
+      await request(`/api/bills/${bill.id}/add-to-sales`, "POST", {}, 400);
+      bill = (await request(`/api/bills/${bill.id}`)).bill;
+      assert.equal(bill.status, "approved"); assert.equal(bill.postedAt, null);
+      await change("ewb", { transporter: { name: "Shared sales transport", vehicle: "TN01AB1234", distance: 15, mode: "1" } });
+      await change("add-to-sales"); assert.equal(bill.status, "posted");
+    });
     await t.test("active e-way details cannot be overwritten or deleted", async () => {
       bill = (await request("/api/bills", "POST", { customerId: customers[0].id, items: [{ ...item, qty: 10000 }] }, 201)).bill;
       bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "credit" })).bill;
