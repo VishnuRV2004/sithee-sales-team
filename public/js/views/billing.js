@@ -1,4 +1,4 @@
-/* Login 2's single-page billing desk. Existing authenticated billing APIs remain authoritative. */
+/* Role-aware single-page billing desk. Existing authenticated billing APIs remain authoritative. */
 import { get, post, put } from "../api.js";
 import { calculateBill } from "../billing-calculations.js";
 import { esc, icon, money, money2, todayISO, statusPill, fmtDateTime, stateOptions, toast, confirmDialog } from "../ui.js";
@@ -7,7 +7,10 @@ import { createBillHistory } from "./billing-history.js";
 
 export async function render(root, ctx) {
   const meta = await get("/api/meta");
-  let customers = meta.customers.filter(c => !c.gstin && !c.is_registered);
+  const isLogin2 = ctx.state.user.role === "l2";
+  const workspace = isLogin2 ? "Login 2" : "Login 1";
+  const allowedCustomers = rows => isLogin2 ? rows.filter(c => !c.gstin && !c.is_registered) : rows;
+  let customers = allowedCustomers(meta.customers);
   const products = meta.products;
   const company = meta.company;
   let bill = null, history = [], items = [], dirty = false, busy = false, fileData = null, readingFile = false;
@@ -21,7 +24,7 @@ export async function render(root, ctx) {
 
   root.innerHTML = `<section class="billing-desk">
     <header class="billing-heading"><div class="billing-title"><h1>Billing</h1><div id="billing-identity" class="tiny muted"></div></div>
-      <div class="billing-header-actions"><span class="billing-mode">${esc(meta.gstMode === "live" ? "Live" : "Sandbox")}</span><span class="billing-header-date">${esc(new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Calcutta", weekday: "short", day: "2-digit", month: "short", year: "numeric" }).format(new Date()))}</span><div class="btn-row"><button class="btn btn-sm" id="billing-recent">History</button><button class="btn btn-sm" id="billing-new">${icon("plus")} New bill</button><a class="btn btn-sm" href="#/preparation">Exit</a></div></div></header>
+      <div class="billing-header-actions"><span class="billing-mode">${esc(meta.gstMode === "sandbox" ? "Sandbox" : "Live")}</span><span class="billing-header-date">${esc(new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Calcutta", weekday: "short", day: "2-digit", month: "short", year: "numeric" }).format(new Date()))}</span><div class="btn-row"><button class="btn btn-sm" id="billing-recent">History</button><button class="btn btn-sm" id="billing-new">${icon("plus")} New bill</button><a class="btn btn-sm" href="#/preparation">Exit</a></div></div></header>
     <dialog id="billing-list" class="billing-history-dialog" aria-label="Bill history"></dialog>
     <div id="billing-message" class="billing-message" role="status" aria-live="polite"></div>
     <div class="billing-layout"><div class="billing-main">
@@ -46,7 +49,7 @@ export async function render(root, ctx) {
       </div>
       <div class="billing-summary-footer"><button class="btn btn-primary" id="billing-payment-open" data-work>Payment</button></div>
     </aside>
-    <footer class="billing-action-bar" aria-label="Billing actions"><div class="billing-tool-actions"><button class="btn" id="billing-print" data-work>${icon("print")} Print</button><button class="btn billing-regenerate" id="billing-regenerate" data-work>AI regenerate</button><button class="btn btn-outline-danger" id="billing-discard" data-work hidden>Undo revision</button></div>
+    <footer class="billing-action-bar" aria-label="Billing actions"><div class="billing-tool-actions"><button class="btn" id="billing-print" data-work>${icon("print")} Print</button>${isLogin2 ? `<button class="btn billing-regenerate" id="billing-regenerate" data-work>AI regenerate</button><button class="btn btn-outline-danger" id="billing-discard" data-work hidden>Undo revision</button>` : `<button class="btn" id="billing-irn" data-work>${icon("shield")} Generate e-invoice</button>`}</div>
       <div class="billing-primary-actions"><button class="btn" id="billing-eway" data-work>${icon("truck")} Generate e-way</button><button class="btn" id="billing-save" data-work>Save draft</button><button class="btn btn-primary" id="billing-submit" data-work>Approve &amp; add to sales</button></div>
     </footer></div>
     <section id="billing-extras" class="billing-overlay" aria-label="Notes and attachment" hidden><div class="billing-section-head"><b>Notes / file</b><button type="button" class="btn" data-close-extras>Close</button></div><label class="field"><span>Notes</span><textarea class="textarea" id="billing-notes" rows="2" maxlength="300"></textarea></label><label class="field"><span>Attachment</span><input class="input" id="billing-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp"><span class="tiny muted" id="billing-file-name">PDF / image · up to 4 MB</span></label></section>
@@ -55,15 +58,18 @@ export async function render(root, ctx) {
     <dialog id="billing-payment-dialog" class="billing-payment-dialog" aria-labelledby="billing-payment-title"><div class="billing-section-head"><h2 id="billing-payment-title">Payment</h2><button class="btn" id="billing-payment-close" aria-label="Close payment">${icon("x")}</button></div><div class="billing-payment-total"><span>Bill total</span><b id="billing-payment-total"></b></div>
       <div class="billing-payment-choices">${["cash", "card", "upi", "split", "credit"].map(method => `<button class="btn" type="button" data-payment-choice="${method}" aria-pressed="false">${method === "upi" ? "UPI" : method[0].toUpperCase() + method.slice(1)}</button>`).join("")}</div><div id="billing-payment-entry" hidden></div><div id="billing-payment-error" role="alert"></div><div class="billing-payment-footer"><span class="tiny muted">Payment allocation</span><button class="btn btn-primary" id="billing-payment-confirm" disabled>Confirm payment</button></div>
     </dialog>
+    ${!isLogin2 ? `<dialog id="billing-irn-dialog" class="billing-payment-dialog" aria-labelledby="billing-irn-title"><div class="billing-section-head"><h2 id="billing-irn-title">E-invoice</h2><button class="btn" type="button" id="billing-irn-close" aria-label="Close e-invoice">${icon("x")}</button></div><div id="billing-irn-details"></div><div id="billing-irn-result" hidden></div><p id="billing-irn-error" class="form-error" role="alert" hidden></p><div class="billing-payment-footer"><span class="tiny muted">${meta.gstMode === "sandbox" ? "Sandbox: simulated IRN" : "Uses the e-invoice API configured in Settings"}</span><button class="btn btn-primary" type="button" id="billing-irn-confirm">Generate e-invoice</button></div></dialog>` : ""}
     <dialog id="billing-eway-dialog" class="billing-payment-dialog" aria-labelledby="billing-eway-title"><div class="billing-section-head"><h2 id="billing-eway-title">E-way bill</h2><button class="btn" type="button" id="billing-eway-close" aria-label="Close e-way bill">${icon("x")}</button></div><div id="billing-eway-details"></div><form id="billing-eway-form"><div class="billing-eway-grid">
       ${field("Transporter name *", "bew-name", "text", "", 'required minlength="3" maxlength="60"')}${field("Transporter GSTIN", "bew-gstin", "text", "", 'maxlength="15"')}
       ${field("Vehicle number *", "bew-vehicle", "text", "", 'required minlength="5" maxlength="15"')}${field("Distance km *", "bew-distance", "number", "", 'required min="1" max="5000" step="1"')}
       <label class="field"><span>Transport mode</span><select class="select" id="bew-mode"><option value="1">Road</option><option value="2">Rail</option><option value="3">Air</option><option value="4">Ship</option></select></label>
       ${field("Transport document no.", "bew-document", "text", "", 'maxlength="20"')}${field("Transport document date", "bew-date", "date")}
-      </div><p class="tiny muted mt-2">${meta.gstMode === "sandbox" ? "Sandbox: generates a simulated e-way bill" : "Uses the e-way API configured in Settings"}</p><div id="billing-eway-error" class="form-error" role="alert" hidden></div><div class="billing-payment-footer"><span class="tiny muted">Bill approval is recorded in Login 2</span><button class="btn btn-primary" id="billing-eway-confirm" type="submit">Generate e-way bill</button></div></form><div id="billing-eway-result" hidden></div></dialog>
+      </div><p class="tiny muted mt-2">${meta.gstMode === "sandbox" ? "Sandbox: generates a simulated e-way bill" : "Uses the e-way API configured in Settings"}</p><div id="billing-eway-error" class="form-error" role="alert" hidden></div><div class="billing-payment-footer"><span class="tiny muted">Bill approval is recorded in ${workspace}</span><button class="btn btn-primary" id="billing-eway-confirm" type="submit">Generate e-way bill</button></div></form><div id="billing-eway-result" hidden></div></dialog>
   </section>`;
 
-  const ownBill = () => !bill || (bill.createdRole === "l2" && !bill.customerGstin);
+  const ownBill = () => !bill || bill.createdRole === ctx.state.user.role && (!isLogin2 || !bill.customerGstin);
+  const registeredBuyer = () => !!(readOnly() ? bill?.customerGstin : selectedCustomer()?.gstin);
+  const irnRequired = () => readOnly() ? bill.assessment.einvRequired : registeredBuyer() && company.turnoverOver5Cr !== false;
   const readOnly = () => !!bill && (!ownBill() || bill.status !== "preparing" || !!bill.deletedAt || !!bill.editBlockedReason);
   const selectedCustomer = () => customers.find(c => c.id === Number($("#billing-customer").value)) || (bill && Number($("#billing-customer").value) === bill.customerId ? { id: bill.customerId, name: bill.customerName, gstin: bill.customerGstin, state_code: bill.customerState, billing_address: bill.customerAddress } : null);
   const pos = () => readOnly() ? bill.placeOfSupply : selectedCustomer()?.gstin?.slice(0, 2) || selectedCustomer()?.state_code || company.stateCode;
@@ -96,13 +102,20 @@ export async function render(root, ctx) {
     $("#billing-redo").disabled = busy || readOnly() || dirty || paymentDirty || (!unsavedRedo && !bill?.canRedo);
     $("#billing-submit").textContent = bill?.status === "posted" ? "Added to sales" : bill?.status === "approved" ? "Add to sales" : "Approve & add to sales";
     $("#billing-submit").disabled = busy || !ownBill() || !!bill?.deletedAt || bill?.status === "posted" || (bill?.status === "approved" && !bill.canPost);
-    $("#billing-submit").title = bill?.status === "approved" && !bill.canPost ? "Generate the required e-way bill before adding to sales" : "Included in Login 1 sales and totals without another review";
+    $("#billing-submit").title = bill?.status === "approved" && !bill.canPost ? "Generate the required invoice documents before adding to sales" : "Included in Login 1 sales and totals without another review";
     $("#billing-eway").innerHTML = `${icon("truck")} ${bill?.ewbActive || bill?.status === "posted" && bill?.ewbNo ? "View e-way" : "Generate e-way"}`;
     $("#billing-eway").disabled = busy || (!bill?.ewbNo && (!ownBill() || !items.length || !selectedCustomer() || !ewayAssessment().required || bill?.status === "posted"));
-    const registered = !!selectedCustomer()?.gstin || !!bill?.customerGstin;
-    $("#billing-regenerate").disabled = busy || readOnly() || registered || totals().total <= 114000 || (bill && bill.createdRole !== "l2");
-    $("#billing-regenerate").title = registered ? "Unavailable for GST-registered customers" : "Unregistered customer bills above ₹1,14,000";
-    $("#billing-discard").hidden = !bill?.activeRegenerationId || bill.status !== "preparing";
+    if (isLogin2) {
+      const registered = registeredBuyer();
+      $("#billing-regenerate").disabled = busy || readOnly() || registered || totals().total <= 114000 || (bill && bill.createdRole !== "l2");
+      $("#billing-regenerate").title = registered ? "Unavailable for GST-registered customers" : "Unregistered customer bills above ₹1,14,000";
+      $("#billing-discard").hidden = !bill?.activeRegenerationId || bill.status !== "preparing";
+    } else {
+      $("#billing-irn").innerHTML = `${icon("shield")} ${bill?.irn ? "View e-invoice" : "Generate e-invoice"}`;
+      $("#billing-irn").disabled = busy || (!bill?.irn && (!ownBill() || !registeredBuyer() || !irnRequired() || !items.length || bill?.status === "posted"));
+      $("#billing-irn").title = !registeredBuyer() ? "Select a GST-registered customer for e-invoice generation" : !irnRequired() ? "E-invoice is not required under the configured supplier settings" : "Generate the IRN for this registered customer";
+      root.querySelectorAll("#billing-irn-dialog button").forEach(control => { control.disabled = busy; });
+    }
     $("#billing-new").disabled = busy;
     $("#billing-recent").disabled = busy;
     $("#billing-notes").disabled = busy || readOnly();
@@ -277,7 +290,7 @@ export async function render(root, ctx) {
     const entries = [["Subtotal", t.subtotal], ["Discount", -t.discount], ["Taxable value", t.taxable], ["GST total", t.cgst + t.sgst + t.igst], ["CGST", t.cgst], ["SGST", t.sgst], ["IGST", t.igst], ["Round-off", t.roundOff]];
     $("#billing-totals").innerHTML = `<div class="billing-grand"><span>Invoice total</span><b>${money2(t.total)}</b></div>` + entries.filter(([name, value]) => value || ["Subtotal", "Taxable value", "GST total"].includes(name)).map(([name, value]) => `<div class="line-total${["CGST", "SGST", "IGST"].includes(name) ? " billing-tax-component" : ""}"><span>${name}</span><b>${money2(value)}</b></div>`).join("");
     const eway = ewayAssessment();
-    $("#billing-assessment").innerHTML = `<div title="${esc(meta.states[pos()] || pos())}"><span>Tax mode</span><b>${t.intra ? "CGST + SGST" : "IGST"}</b></div><div title="Threshold ${money(eway.threshold)} including GST"><span>E-way bill</span><b>${eway.required ? "Required" : "Not required"}</b></div>`;
+    $("#billing-assessment").innerHTML = `<div title="${esc(meta.states[pos()] || pos())}"><span>Tax mode</span><b>${t.intra ? "CGST + SGST" : "IGST"}</b></div>${!isLogin2 ? `<div><span>E-invoice</span><b>${irnRequired() ? "Required" : "Not required"}</b></div>` : ""}<div title="Threshold ${money(eway.threshold)} including GST"><span>E-way bill</span><b>${eway.required ? "Required" : "Not required"}</b></div>`;
     const totalCells = [...root.querySelectorAll("[data-line-total]")];
     totalCells.forEach((el, index) => { el.textContent = money2(t.lines[index]?.amount || 0); });
     // Fit the total and its remove button; the product field absorbs the freed width.
@@ -347,7 +360,8 @@ export async function render(root, ctx) {
   function paintRecord() {
     $("#billing-identity").innerHTML = bill ? `<span>Bill number <b class="mono">${esc(bill.invoiceNo || bill.id)}</b></span> ${bill.deletedAt ? '<span>Deleted</span>' : statusPill(bill.status)}` : "";
     $("#billing-document-status").innerHTML = bill?.ewbNo ? `<span>E-way: ${esc(bill.ewbNo)}</span><span>Valid till ${fmtDateTime(bill.ewbValidTill)}</span>` : ewayAssessment().required ? "E-way bill needed before completing sale" : "E-way bill not required";
-    $("#billing-documents").hidden = !bill?.ewbNo;
+    if (!isLogin2 && bill?.irn) $("#billing-document-status").insertAdjacentHTML("afterbegin", `<span>IRN: ${esc(bill.irn.slice(0, 16))}…</span>`);
+    $("#billing-documents").hidden = !bill?.ewbNo && !(!isLogin2 && bill?.irn);
   }
   function hydrate(next, nextHistory = []) {
     unsavedRedo = null;
@@ -394,7 +408,7 @@ export async function render(root, ctx) {
     return (!dirty && !paymentDirty) || await confirmDialog({ title: "Leave unsaved bill changes?", message: "Save the current bill first to keep your changes, or discard the unsaved changes to continue.", confirmLabel: "Discard unsaved changes" });
   }
   const billHistory = createBillHistory($("#billing-list"), {
-    states: meta.states, supplierState: company.stateCode, mode: meta.gstMode, mayReplace,
+    states: meta.states, supplierState: company.stateCode, mode: meta.gstMode, role: ctx.state.user.role, mayReplace,
     onOpen: async next => { await reloadRecord(next); message(""); },
     onChange: async next => { if (bill?.id === next.id) { if (next.deletedAt) hydrate(null); else await reloadRecord(next); } await ctx.refreshMeta(); }
   });
@@ -417,7 +431,7 @@ export async function render(root, ctx) {
     customerEditorId = c?.id || null;
     const panel = $("#billing-customer-editor");
     panel.innerHTML = `<div class="billing-section-head"><b>${c ? "Edit customer" : "New customer"}</b><button type="button" class="btn btn-sm" data-close-customer>Close</button></div><div class="billing-customer-grid">
-      ${field("Customer name *", "bc-name", "text", c?.name)}${field("Legal name", "bc-legal", "text", c?.legal_name)}${field("PAN", "bc-pan", "text", c?.pan, 'maxlength="10"')}
+      ${field("Customer name *", "bc-name", "text", c?.name)}${field("Legal name", "bc-legal", "text", c?.legal_name)}${!isLogin2 ? field("GSTIN", "bc-gstin", "text", c?.gstin, 'maxlength="15"') : ""}${field("PAN", "bc-pan", "text", c?.pan, 'maxlength="10"')}
       ${field("Billing address", "bc-address", "text", c?.billing_address)}${field("Shipping address", "bc-shipping", "text", c?.shipping_address)}${field("City / locality", "bc-city", "text", c?.city)}
       <label class="field"><span>State *</span><select class="select" id="bc-state">${stateOptions(meta.states).map(([code, name]) => `<option value="${code}" ${code === (c?.state_code || "33") ? "selected" : ""}>${esc(name)} (${code})</option>`).join("")}</select></label>
       ${field("PIN", "bc-pin", "text", c?.pin, 'maxlength="6"')}${field("Phone", "bc-phone", "text", c?.phone)}${field("Email", "bc-email", "email", c?.email)}
@@ -426,15 +440,21 @@ export async function render(root, ctx) {
     panel.querySelector("[data-close-customer]").onclick = () => { panel.hidden = true; };
     panel.querySelector("[data-save-customer]").onclick = () => work(async () => {
       const value = id => $(id).value.trim();
-      const body = { name: value("#bc-name"), legal_name: value("#bc-legal"), gstin: "", pan: value("#bc-pan").toUpperCase(), billing_address: value("#bc-address"), shipping_address: value("#bc-shipping"), city: value("#bc-city"), state_code: value("#bc-state"), pin: value("#bc-pin"), phone: value("#bc-phone"), email: value("#bc-email") };
+      const body = { name: value("#bc-name"), legal_name: value("#bc-legal"), gstin: $("#bc-gstin")?.value.trim().toUpperCase() || "", pan: value("#bc-pan").toUpperCase(), billing_address: value("#bc-address"), shipping_address: value("#bc-shipping"), city: value("#bc-city"), state_code: value("#bc-state"), pin: value("#bc-pin"), phone: value("#bc-phone"), email: value("#bc-email") };
       const res = customerEditorId ? await put(`/api/customers/${customerEditorId}`, body) : await post("/api/customers", body);
-      customers = (await get("/api/customers")).customers;
+      customers = allowedCustomers((await get("/api/customers")).customers);
       customerOptions(res.customer.id); panel.hidden = true; changed();
       await ctx.refreshMeta(); message("Customer saved");
     });
+    if (!isLogin2) $("#bc-gstin").oninput = () => {
+      const gstin = $("#bc-gstin").value.trim().toUpperCase();
+      if (meta.states[gstin.slice(0, 2)]) $("#bc-state").value = gstin.slice(0, 2);
+      if (gstin.length === 15) $("#bc-pan").value = gstin.slice(2, 12);
+    };
     $("#bc-name").focus();
   }
   async function regenerationPanel() {
+    if (!isLogin2) throw new Error("Bill regeneration is available only in Login 2");
     if (selectedCustomer()?.gstin || bill?.customerGstin) throw new Error("AI regeneration is not available for GST-registered customers");
     if (!paymentInput(totals().total, true)) throw new Error("Choose a payment option before regeneration");
     await save();
@@ -475,7 +495,7 @@ export async function render(root, ctx) {
   async function approveCurrentBill() {
     await saveReviewedBill();
     if (["preparing", "awaiting"].includes(bill.status)) {
-      const result = await post(`/api/bills/${bill.id}/approve`, { note: "Approved in Login 2" });
+      const result = await post(`/api/bills/${bill.id}/approve`, { note: `Approved in ${workspace}` });
       await reloadRecord(result.bill);
     }
   }
@@ -483,6 +503,30 @@ export async function render(root, ctx) {
     $("#billing-eway-form").hidden = true;
     const result = $("#billing-eway-result"); result.hidden = false;
     result.innerHTML = `<dl class="billing-customer-details"><div><dt>E-way bill number</dt><dd>${esc(bill.ewbNo)}</dd></div><div><dt>Status</dt><dd>${esc(bill.ewbStatus)}</dd></div><div><dt>Generated</dt><dd>${fmtDateTime(bill.ewbDt)}</dd></div><div><dt>Valid till</dt><dd>${fmtDateTime(bill.ewbValidTill)}</dd></div><div><dt>Vehicle</dt><dd>${esc(bill.transporter?.vehicle || "—")}</dd></div></dl><p class="tiny muted mt-2">${meta.gstMode === "sandbox" ? "Simulated sandbox document" : "Generated through the configured e-way API"}${bill.status !== "posted" ? " · Close this window and choose Add to sales" : ""}</p>`;
+  }
+  function showIrnResult() {
+    const result = $("#billing-irn-result"); result.hidden = false;
+    result.innerHTML = `<dl class="billing-customer-details"><div><dt>IRN</dt><dd class="mono">${esc(bill.irn)}</dd></div><div><dt>Acknowledgement number</dt><dd>${esc(bill.ackNo)}</dd></div><div><dt>Generated</dt><dd>${fmtDateTime(bill.ackDt)}</dd></div><div><dt>Status</dt><dd>${esc(bill.irnStatus)}</dd></div></dl>`;
+    $("#billing-irn-confirm").hidden = true;
+  }
+  if (!isLogin2) {
+    $("#billing-irn").onclick = () => {
+      $("#billing-irn-details").innerHTML = `<p>${esc(selectedCustomer()?.name || bill?.customerName || "")} · ${esc(selectedCustomer()?.gstin || bill?.customerGstin || "")}</p><p class="tiny muted mt-1">Invoice total ${money2(totals().total)}</p>`;
+      $("#billing-irn-error").hidden = true;
+      $("#billing-irn-result").hidden = true;
+      $("#billing-irn-confirm").hidden = false;
+      if (bill?.irn) showIrnResult();
+      closeProductSearch(); $("#billing-irn-dialog").showModal();
+    };
+    $("#billing-irn-close").onclick = () => $("#billing-irn-dialog").close();
+    $("#billing-irn-confirm").onclick = () => work(async () => {
+      try {
+        if (!registeredBuyer()) throw new Error("E-invoice generation requires a GST-registered customer");
+        await approveCurrentBill();
+        const result = await post(`/api/bills/${bill.id}/irn`);
+        await reloadRecord(result.bill); showIrnResult(); message("E-invoice generated");
+      } catch (error) { $("#billing-irn-error").textContent = error.message; $("#billing-irn-error").hidden = false; throw error; }
+    });
   }
   function openEway() {
     const assessment = ewayAssessment(), dialog = $("#billing-eway-dialog");
@@ -542,8 +586,8 @@ export async function render(root, ctx) {
   $("#billing-payment-dialog").onkeydown = event => {
     if (event.key === "Enter" && event.target.matches("input")) { event.preventDefault(); $("#billing-payment-confirm").click(); }
   };
-  $("#billing-regenerate").onclick = () => work(regenerationPanel);
-  $("#billing-discard").onclick = () => work(async () => {
+  if (isLogin2) $("#billing-regenerate").onclick = () => work(regenerationPanel);
+  if (isLogin2) $("#billing-discard").onclick = () => work(async () => {
     if (!await confirmDialog({ title: "Discard regenerated draft?", message: "Restore the values before regeneration and retain the complete history.", confirmLabel: "Discard draft" })) return;
     const result = await post(`/api/bills/${bill.id}/regeneration/discard`); await reloadRecord(result.bill); message("Original working values restored.");
   });
@@ -622,6 +666,6 @@ export async function render(root, ctx) {
   if (ctx.query.id) {
     const data = await get(`/api/bills/${encodeURIComponent(ctx.query.id)}`); hydrate(data.bill, data.history);
   } else hydrate(null);
-  if (ctx.query.regenerate === "1" && !readOnly()) await work(regenerationPanel);
+  if (isLogin2 && ctx.query.regenerate === "1" && !readOnly()) await work(regenerationPanel);
   if (ctx.query.history) await work(() => billHistory.open(ctx.query.history === "deleted" ? "deleted" : "drafts"));
 }

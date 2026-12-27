@@ -775,7 +775,7 @@ p { margin: 0; }
 
 /* tables nested in cards share the card edge */
 
-/* Login 2: one compact, full-height billing workspace.
+/* Shared compact, full-height billing workspace.
    Polish guided by Unslop, Damir Sokolovsky (@heydamir), CC BY 4.0
    https://heydamir.design/unslop and the installed UI/UX Pro Max guidance. */
 body.billing-focus { --topbar-h: 44px; overflow: hidden; }

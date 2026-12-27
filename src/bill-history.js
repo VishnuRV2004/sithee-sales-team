@@ -14,8 +14,7 @@ function checkpoint(before, after, user, action) {
 }
 
 function scope(row, user) {
-  if (user.role !== "l2") throw new HttpError(403, "Bill history changes are available in Login 2");
-  bills().assertLogin2Bill(row);
+  bills().assertBillingOwner(row, user);
 }
 
 function checkVersion(row, input) {
@@ -32,7 +31,7 @@ function documentLock(row) {
 
 function capabilities(row) {
   const origin = row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role;
-  const eligible = origin === "l2" && !row.customer_gstin && !row.deleted_at;
+  const eligible = (origin === "l1" || origin === "l2" && !row.customer_gstin) && !row.deleted_at;
   const lock = documentLock(row);
   return {
     editBlockedReason: lock,

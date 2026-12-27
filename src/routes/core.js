@@ -157,14 +157,14 @@ function registerRoutes(router) {
 
   const billHistory = require("../bill-history");
   for (const action of ["reopen", "undo", "redo", "delete", "restore"]) {
-    register(router, "POST", `/api/bills/:id/${action}`, ["l2"], (req, res, ctx) => {
+    register(router, "POST", `/api/bills/:id/${action}`, ["l1", "l2"], (req, res, ctx) => {
       const bill = ["undo", "redo"].includes(action)
         ? billHistory.move(ctx.params.id, action, ctx.body, ctx.user)
         : billHistory[action === "delete" ? "remove" : action](ctx.params.id, ctx.body, ctx.user);
       return { status: 200, body: { ok: true, bill } };
     });
   }
-  register(router, "GET", "/api/bills/:id/versions", ["l2"], (req, res, ctx) => ({
+  register(router, "GET", "/api/bills/:id/versions", ["l1", "l2"], (req, res, ctx) => ({
     status: 200, body: { ok: true, versions: billHistory.versions(ctx.params.id, ctx.user) }
   }));
 
@@ -188,7 +188,7 @@ function registerRoutes(router) {
     return { status: 200, body: { ok: true, bill, message: `${bill.invoiceNo} posted as an official sale` } };
   });
 
-  register(router, "POST", "/api/bills/:id/add-to-sales", ["l2"], (req, res, ctx) => {
+  register(router, "POST", "/api/bills/:id/add-to-sales", ["l1", "l2"], (req, res, ctx) => {
     const bill = bills.addToSales(ctx.params.id, ctx.body, ctx.user);
     return { status: 200, body: { ok: true, bill, message: "Added to Login 1 sales register and totals — no further review required" } };
   });

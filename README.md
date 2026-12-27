@@ -72,7 +72,7 @@ Report date filters apply to invoice, payment and credit activity, with shortcut
 
 ### Billing print option
 
-The **New bill** page uses three steps: choose a customer, add products and quantities, then check the total and save. Catalog prices and GST fill in automatically. Extra details contain the bill date, payment terms, notes and optional attachment. After saving, a confirmation screen offers draft printing, continued editing and sending the bill to Main records for checking. The saved server total is shown on confirmation.
+The **New bill** page keeps customer selection, products, live totals, payment and document actions on one page. Catalog prices and GST fill in automatically. **Print** opens the current draft or invoice preview without leaving the billing desk. Login 1 includes registered and unregistered buyers and the e-invoice action; Login 2 retains its unregistered-buyer preparation workflow.
 
 Choose **Print invoice** on a posted bill, in the sales register or in Accounts. Draft bills have **Print draft** and retain their draft watermark. The invoice page provides **Print / Save PDF**, using A4 print styles that hide navigation and repeat item headers across pages. The printer or PDF destination is selected in the browser print dialog.
 
@@ -88,6 +88,17 @@ npm run test:api:isolated
 ```
 
 The operations suite exercises purchase receipt, average costing, duplicate documents, supplier payments/credits, stock-safe sales posting, customer receipts, statements, report exports, role permissions and restart persistence.
+
+### Login 1 single-page billing desk
+
+Login 1's **New bill** uses the same compact, full-width layout, product search and keyboard shortcuts, totals, Payment popup and History/draft editor as Login 2.
+Its customer selector includes registered and unregistered customers. **Generate e-invoice** replaces Login 2's regeneration action and is enabled for registered buyers when the configured supplier settings require an IRN.
+**Generate e-way** uses the existing value/state assessment. Both document processes stay in dialogs on the billing page and display their generated references.
+
+Login 1 has no AI regeneration controls, regeneration URL action or revision comparisons. Its backend regeneration routes remain denied.
+Its own drafts can be approved directly after payment confirmation, then added to shared sales once the applicable IRN/e-way documents exist.
+History allows editing, undo/redo and recoverable deletion of its own eligible bills; other workspace records are view-only there.
+Issued documents and settled account records retain their existing correction safeguards. The normal bill-record page remains available for credit notes and document lifecycle management.
 
 ### Login 2 single-page billing desk
 

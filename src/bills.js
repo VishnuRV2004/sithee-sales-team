@@ -42,6 +42,12 @@ function assertLogin2Bill(row) {
   }
 }
 
+function assertBillingOwner(row, user) {
+  const origin = row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role;
+  if (!["l1", "l2"].includes(user.role) || origin !== user.role) throw new HttpError(403, "Open this bill in the workspace that created it to make billing changes");
+  if (user.role === "l2") assertLogin2Bill(row);
+}
+
 function requireReviewedPayment(row) {
   const plan = parseJson(row.payment_plan);
   if (!plan || plan.needsReview) throw new HttpError(400, "Confirm the current payment allocation before approval or posting");
@@ -422,7 +428,8 @@ function approveBill(id, note, user) {
     if (!["preparing", "awaiting"].includes(row.status)) throw new HttpError(400, "Only a draft or awaiting bill can be approved");
   } else {
     if (user.role !== "l1") throw new HttpError(403, "Your role cannot approve this bill");
-    if (row.status !== "awaiting") throw new HttpError(400, "Only a bill awaiting review can be approved");
+    if (row.status === "preparing") { assertBillingOwner(row, user); requireReviewedPayment(row); }
+    else if (row.status !== "awaiting") throw new HttpError(400, "Only a draft or a bill awaiting review can be approved");
   }
   if (row.customer_gstin) {
     const v = validateGstin(row.customer_gstin);
@@ -619,13 +626,13 @@ function postBill(id, user) {
 }
 
 function addToSales(id, input, user) {
-  if (user.role !== "l2") throw new HttpError(403, "Only Login 2 can add its bills directly to shared sales");
   const row = getBill(id);
-  assertLogin2Bill(row);
+  assertBillingOwner(row, user);
   // A retried request returns the same sale without posting stock or payment twice.
   if (row.status === "posted") return serialize(row);
+  requireReviewedPayment(row);
   if (input.expectedUpdatedAt && input.expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before adding it to sales");
-  if (["preparing", "awaiting"].includes(row.status)) approveBill(id, "Approved in Login 2 for shared sales", user);
+  if (["preparing", "awaiting"].includes(row.status)) approveBill(id, `Approved in ${user.role === "l1" ? "Login 1" : "Login 2"} for shared sales`, user);
   return postBill(id, user);
 }
 
@@ -689,7 +696,7 @@ async function generateCreditNoteIrn(billId, cnId, user) {
 module.exports = {
   REGENERATION_THRESHOLD,
   getBill, listBills, serialize, serializeList, appendAudit, nextInvoiceNo,
-  createBill, updateBill, submitBill, approveBill, returnBill, assertLogin2Bill,
+  createBill, updateBill, submitBill, approveBill, returnBill, assertLogin2Bill, assertBillingOwner,
   generateIrnFor, generateEwbFor, cancelIrnFor, cancelEwbFor, extendEwbFor, updateTransporterFor,
   postBill, addToSales, addCreditNote, generateCreditNoteIrn, creditNotes, history,
   validateTransporter
