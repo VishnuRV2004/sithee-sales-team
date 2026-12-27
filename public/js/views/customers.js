@@ -2,32 +2,12 @@
 
 import { get, post, put } from "../api.js";
 import {
-  esc, money, icon, openModal, toast, setBusy, emptyState, stateOptions
+  esc, money, icon, openModal, toast, setBusy, emptyState, stateOptions, validateGstin
 } from "../ui.js";
-
-const BASE36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-const STATES = {}; // filled from meta
-
-function validateGstin(gstin) {
-  const g = String(gstin || "").trim().toUpperCase();
-  if (!g) return { ok: true, gstin: "" };
-  if (!/^\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z][A-Z0-9]$/.test(g)) return { ok: false, error: "GSTIN must be 15 characters in the format 22AAAAA0000A1Z5" };
-  const state = g.slice(0, 2);
-  let sum = 0;
-  for (let i = 0; i < 14; i++) {
-    const product = BASE36.indexOf(g[i]) * (i % 2 === 0 ? 1 : 2);
-    sum += Math.floor(product / 36) + (product % 36);
-  }
-  const expected = BASE36[(36 - (sum % 36)) % 36];
-  if (g[14] !== expected) return { ok: false, error: `GSTIN check digit is invalid (expected ${expected})` };
-  if (g[13] !== "Z") return { ok: false, error: "GSTIN character 14 must be Z" };
-  return { ok: true, gstin: g, state, pan: g.slice(2, 12) };
-}
 
 export async function render(root, ctx) {
   const data = await get("/api/customers");
   const states = ctx.state.meta?.states || {};
-  Object.assign(STATES, states);
   const role = ctx.state.user.role;
   const canEdit = ["l1", "l2", "admin"].includes(role);
 

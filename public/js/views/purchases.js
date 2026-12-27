@@ -1,4 +1,5 @@
 import { get, post, put, downloadCsv } from '../api.js';
+import { stateOptions, validateGstin } from '../ui.js';
 import { esc, icon, toast, money2, qty, field, select, option, tabs, canWrite, formModal, bindSearch, exported, paymentDialog, creditDialog, todayISO, simpleHeader, simpleSteps, simpleEmpty, activityPeriodSelect, workspaceToolbar, renderWorkspace } from '../operations-ui.js';
 import { billingTotals } from '../billing-totals.js';
 import { activityPeriod, purchaseFilters, purchaseMatches, purchaseOverview } from '../operations-overview.js';
@@ -157,8 +158,47 @@ export async function render(root, ctx) {
     if (selected) purchaseDetail(selected);
   }
   function supplierForm(s = {}) {
-    formModal({ title: s.id ? 'Edit supplier' : 'Add a supplier', submit: 'Save supplier', body: `<p class="simple-form-help">A supplier is the person or business you buy from.</p><div class="form-grid">${field('Supplier name', 'name', s.name, 'text', 'required minlength="3" maxlength="120"')}${select('State', 'state_code', Object.entries(ctx.state.meta?.states || {}).map(([code, name]) => option(code, name, s.state_code || ctx.state.company.stateCode)).join(''))}${field('Phone (optional)', 'phone', s.phone, 'tel', 'maxlength="25"')}</div><details class="simple-more" ${s.gstin ? 'open' : ''}><summary>Tax and contact details</summary><div class="form-grid">${field('GST number (GSTIN, if registered)', 'gstin', s.gstin, 'text', 'maxlength="15"')}${field('Email (optional)', 'email', s.email, 'email')}${field('Address (optional)', 'address', s.address, 'text', 'maxlength="400"')}</div></details>`,
-      onSubmit: async values => { if (s.id) await put(`/api/suppliers/${s.id}`, values); else await post('/api/suppliers', values); toast('Supplier saved'); await refresh(); } });
+    const states = ctx.state.meta?.states || {};
+    const selectedState = s.state_code || ctx.state.company.stateCode;
+    const stateChoices = stateOptions(states)
+      .sort(([, a], [, b]) => a.localeCompare(b, 'en-IN'))
+      .map(([code, name]) => option(code, name, selectedState)).join('');
+    const { form } = formModal({
+      title: s.id ? 'Edit supplier' : 'Add a supplier',
+      submit: 'Save supplier',
+      body: `<p class="simple-form-help">A supplier is the person or business you buy from.</p>
+        <div class="form-grid">
+          ${field('Supplier name', 'name', s.name, 'text', 'required minlength="3" maxlength="120"')}
+          ${select('State', 'state_code', stateChoices)}
+          ${field('Phone (optional)', 'phone', s.phone, 'tel', 'maxlength="25"')}
+        </div>
+        <details class="simple-more" ${s.gstin ? 'open' : ''}>
+          <summary>Tax and contact details</summary>
+          <div class="form-grid">
+            ${field('GST number (GSTIN, if registered)', 'gstin', s.gstin, 'text', 'maxlength="15" spellcheck="false" autocapitalize="characters" aria-describedby="supplier-gstin-hint"')}
+            ${field('Email (optional)', 'email', s.email, 'email')}
+            ${field('Address (optional)', 'address', s.address, 'text', 'maxlength="400"')}
+          </div>
+          <p id="supplier-gstin-hint" class="simple-help">A valid GSTIN selects the state automatically.</p>
+        </details>`,
+      onSubmit: async values => {
+        if (s.id) await put(`/api/suppliers/${s.id}`, values);
+        else await post('/api/suppliers', values);
+        toast('Supplier saved');
+        await refresh();
+      }
+    });
+    const { gstin, state_code: stateSelect } = form.elements;
+    let manualState = stateSelect.value;
+    const syncState = () => {
+      const result = validateGstin(gstin.value);
+      const inferredState = result.ok && Object.hasOwn(states, result.state) ? result.state : '';
+      stateSelect.value = inferredState || manualState;
+      stateSelect.disabled = Boolean(inferredState);
+    };
+    stateSelect.addEventListener('change', () => { manualState = stateSelect.value; });
+    gstin.addEventListener('input', syncState);
+    syncState();
   }
   function purchaseForm(p) {
     if (!suppliers.length) { toast('Add a supplier first', 'info'); supplierForm(); return; }

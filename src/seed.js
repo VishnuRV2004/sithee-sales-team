@@ -49,9 +49,9 @@ function seed() {
       phone: "9444987120", email: "ap@annamalaisupermarket.in", registered: 1
     },
     {
-      name: "Kerala Spices Wholesale", legal: "Kerala Spices Wholesale Company", gstin: makeGstin("31", "AAKCS7788Q"),
+      name: "Kerala Spices Wholesale", legal: "Kerala Spices Wholesale Company", gstin: makeGstin("32", "AAKCS7788Q"),
       pan: "AAKCS7788Q", billing: "41, Market Road, Kochi, Kerala 682001",
-      shipping: "41, Market Road, Kochi, Kerala 682001", state: "31", pin: 682001, city: "Kochi",
+      shipping: "41, Market Road, Kochi, Kerala 682001", state: "32", pin: 682001, city: "Kochi",
       phone: "9496012330", email: "buy@keralaspices.in", registered: 1
     }
   ];
