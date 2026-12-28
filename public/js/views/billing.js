@@ -5,6 +5,7 @@ import { esc, icon, money, money2, todayISO, statusPill, fmtDateTime, stateOptio
 import * as invoice from "./invoice.js";
 import * as ewayBill from "./eway-bill.js";
 import { savesSaleOnPrint, missingInvoiceDocuments, saveSaleForInvoicePrint } from "../invoice-completion.js";
+import { printDocument } from "../print-document.js";
 import { createBillHistory } from "./billing-history.js";
 
 export async function render(root, ctx) {
@@ -110,10 +111,11 @@ export async function render(root, ctx) {
     $("#billing-eway").disabled = busy || (!bill?.ewbNo && (!ownBill() || !items.length || !selectedCustomer() || !ewayAssessment().required || bill?.status === "posted"));
     $("#billing-preview-eway").hidden = !bill?.ewbNo || printKind === "eway";
     $("#billing-preview-invoice").hidden = printKind !== "eway";
+    $("#billing-preview-print").hidden = printKind === "eway";
     if (isLogin2) {
       const registered = registeredBuyer();
-      $("#billing-regenerate").disabled = busy || readOnly() || registered || totals().total <= 114000 || (bill && bill.createdRole !== "l2");
-      $("#billing-regenerate").title = registered ? "Unavailable for GST-registered customers" : "Unregistered customer bills above ₹1,14,000";
+      $("#billing-regenerate").disabled = busy || readOnly() || registered || totals().total < 100000 || (bill && bill.createdRole !== "l2");
+      $("#billing-regenerate").title = registered ? "Unavailable for GST-registered customers" : "Unregistered customer bills of ₹1,00,000 or more, including GST";
       $("#billing-discard").hidden = !bill?.activeRegenerationId || bill.status !== "preparing";
     } else {
       $("#billing-irn").hidden = !bill?.irn && !irnRequired();
@@ -463,7 +465,7 @@ export async function render(root, ctx) {
     if (selectedCustomer()?.gstin || bill?.customerGstin) throw new Error("AI regeneration is not available for GST-registered customers");
     if (!paymentInput(totals().total, true)) throw new Error("Choose a payment option before regeneration");
     await save();
-    if (!bill.canRegenerate) throw new Error("Regeneration requires an unregistered customer and a Login 2 draft above ₹1,14,000, without existing invoice documents");
+    if (!bill.canRegenerate) throw new Error("Regeneration requires an unregistered customer and a Login 2 draft of ₹1,00,000 or more including GST, without existing invoice documents");
     const panel = $("#billing-revision"); proposal = null;
     panel.innerHTML = `<div class="billing-section-head"><b>AI regeneration <span class="tiny muted">· Original ${money(bill.total)}</span></b><button class="btn btn-sm" data-close-revision>Close</button></div><div class="billing-revision-grid"><label class="field"><span>Amount type</span><select class="select" id="br-mode"><option value="target">Final total</option><option value="reduction">Reduce by</option></select></label>
       ${field("Amount ₹ (incl. GST)", "br-target", "number", "", `min="1" max="${bill.total - 1}" step="1"`)}
@@ -597,7 +599,7 @@ export async function render(root, ctx) {
   });
   async function renderPrintPreview() {
     const content = $("#billing-print-content");
-    await (printKind === "eway" ? ewayBill : invoice).render(content, { ...ctx, params: { id: bill.id } });
+    await (printKind === "eway" ? ewayBill : invoice).render(content, { ...ctx, params: { id: bill.id }, query: {} });
     if (!content.querySelector(".invoice-sheet")) throw new Error("The document preview could not load. Reload it before printing");
     content.querySelector(".print-toolbar")?.remove();
     content.querySelectorAll(".no-print").forEach(element => element.remove());
@@ -616,14 +618,27 @@ export async function render(root, ctx) {
   }
   async function openEwayPrintPreview() {
     if (!bill?.ewbNo) throw new Error("Generate an e-way bill before printing it");
+    const desk = $(".billing-desk");
     printKind = "eway";
-    await renderPrintPreview();
-    if (!$("#billing-print-area").open) $("#billing-print-area").showModal();
+    try {
+      await renderPrintPreview();
+      refreshButtons();
+      if (!$("#billing-print-area").open) $("#billing-print-area").showModal();
+      await printDocument($("#billing-print-content"));
+      if (!desk.isConnected) return;
+      if (bill?.status === "posted") freshBill();
+      else { printKind = "invoice"; await renderPrintPreview(); }
+    } catch (error) {
+      printKind = "invoice";
+      await renderPrintPreview().catch(() => {});
+      throw error;
+    }
   }
   $("#billing-print").onclick = () => work(openPrintPreview);
   $("#billing-preview-eway").onclick = () => work(openEwayPrintPreview);
   $("#billing-preview-invoice").onclick = () => work(async () => { printKind = "invoice"; await renderPrintPreview(); });
   $("#billing-preview-print").onclick = () => work(async () => {
+    const desk = $(".billing-desk");
     if (printKind === "invoice") {
       try {
         const next = await saveSaleForInvoicePrint(bill, ctx.state.user.role);
@@ -634,10 +649,22 @@ export async function render(root, ctx) {
       }
     }
     if (!$("#billing-print-content .invoice-sheet")) throw new Error("Reload the document preview before printing");
-    window.print();
+    await printDocument($("#billing-print-content"));
+    if (desk.isConnected && bill?.status === "posted") freshBill();
   });
-  $("#billing-preview-close").onclick = () => { $("#billing-print-area").close(); $("#billing-print").focus({ preventScroll: true }); };
-  $("#billing-print-area").oncancel = event => { if (busy) event.preventDefault(); };
+  function freshBill() {
+    root.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
+    hydrate(null); message("");
+  }
+  $("#billing-preview-close").onclick = () => {
+    if (busy) return;
+    if (bill?.status === "posted") freshBill();
+    else { $("#billing-print-area").close(); $("#billing-print").focus({ preventScroll: true }); }
+  };
+  $("#billing-print-area").oncancel = event => {
+    if (busy) event.preventDefault();
+    else if (bill?.status === "posted") { event.preventDefault(); freshBill(); }
+  };
   $("#billing-recent").textContent = "History / drafts";
   $("#billing-recent").onclick = () => work(() => billHistory.open());
   $("#billing-clear-cart").onclick = () => {
@@ -692,4 +719,5 @@ export async function render(root, ctx) {
   } else hydrate(null);
   if (isLogin2 && ctx.query.regenerate === "1" && !readOnly()) await work(regenerationPanel);
   if (ctx.query.history) await work(() => billHistory.open(ctx.query.history === "deleted" ? "deleted" : "drafts"));
+  if (ctx.query.preview === "1" && bill) await work(openPrintPreview);
 }

@@ -18,7 +18,7 @@ function eligible(row, user) {
   if (row.status !== "preparing") throw new HttpError(400, "Only a bill in preparation can be regenerated");
   if (row.invoice_no || row.irn || row.ewb_no) throw new HttpError(400, "An already numbered or documented invoice cannot be regenerated");
   if (row.active_regeneration_id) throw new HttpError(400, "Discard the current regenerated draft before making another proposal");
-  if (!(row.total > REGENERATION_THRESHOLD)) throw new HttpError(400, "Regeneration requires an invoice total above ₹1,14,000 (including GST)");
+  if (!(row.total >= REGENERATION_THRESHOLD)) throw new HttpError(400, "Regeneration requires an invoice total of ₹1,00,000 or more (including GST)");
 }
 
 function calculate(row, target) {

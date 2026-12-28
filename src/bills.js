@@ -19,7 +19,7 @@ const BILL_FIELDS = `id, invoice_no, invoice_date, customer_id, customer_name, c
   payment_terms, notes, original_file, fy, created_by, created_at, updated_at, posted_at,
   created_role, original_snapshot, active_regeneration_id, payment_plan, edit_session, deleted_at, deleted_by, deletion_reason, deleted_stock_ref`;
 
-const REGENERATION_THRESHOLD = 114000;
+const REGENERATION_THRESHOLD = 100000;
 
 const parseJson = (v, fallback = null) => {
   if (v == null) return fallback;
@@ -149,7 +149,7 @@ function serialize(row, ctx = {}) {
     activeRegenerationId: row.active_regeneration_id,
     regenerations,
     regenerationThreshold: REGENERATION_THRESHOLD,
-    canRegenerate: createdRole === "l2" && row.status === "preparing" && row.total > REGENERATION_THRESHOLD &&
+    canRegenerate: createdRole === "l2" && row.status === "preparing" && row.total >= REGENERATION_THRESHOLD &&
       !row.customer_gstin && !get("SELECT gstin FROM customers WHERE id=?", row.customer_id)?.gstin &&
       !row.active_regeneration_id && !row.invoice_no && !row.irn && !row.ewb_no,
     aiRevised: !!row.ai_revised,

@@ -47,7 +47,7 @@ export async function render(root, ctx) {
             <td>${d.irn ? `<div class="mono">${esc(d.irn.slice(0, 18))}…</div>${docChip("irn", { irn: d.irn, irnStatus: d.irnStatus })}` : '<span class="muted">Not required</span>'}</td>
             <td>${d.ewbNo ? `<div class="mono">${esc(d.ewbNo)}</div>${docChip("ewb", { ewbNo: d.ewbNo, ewbStatus: d.ewbStatus, ewbExpired: expired })}` : `<span class="muted">${d.ewbRequired ? "Pending" : "Not required"}</span>`}</td>
             <td>${d.ewbValidTill ? `<span class="tiny" style="color:${expired ? "var(--danger)" : "var(--ink-3)"}">${fmtDateTime(d.ewbValidTill)}</span>` : "—"}</td>
-            <td class="actions"><button class="btn btn-sm" data-open="${d.id}">Open</button>${d.ewbNo ? ` <a class="btn btn-sm" href="#/eway-bill/${encodeURIComponent(d.id)}">Print E-way Bill</a>` : ""}</td>
+            <td class="actions"><button class="btn btn-sm" data-open="${d.id}">Open</button>${d.ewbNo ? ` <a class="btn btn-sm" href="#/eway-bill/${encodeURIComponent(d.id)}?print=1">Print E-way Bill</a>` : ""}</td>
           </tr>`;
         }).join("")}</tbody>
       </table></div>` : emptyState("No documents generated yet", "Approve a bill and generate its IRN or e-way bill.", "documents")}

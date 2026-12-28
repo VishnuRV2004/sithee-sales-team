@@ -90,7 +90,7 @@ The billing page no longer shows Undo/Redo controls or native spinner arrows in 
 
 ## E-way bill printing
 
-Invoice printing includes e-way references and status regardless of whether an IRN exists. The optional e-way copy has its own preview and print route, uses recorded generation details, and includes an authenticated ERP details QR. QR content identifies itself as ERP data and stays separate from the signed e-invoice code. Updated transport, validity and cancellation status are reflected; sandbox copies are explicitly marked. No automatic printing is added.
+Invoice printing includes e-way references and status regardless of whether an IRN exists. The optional e-way copy has its own preview and print route, uses recorded generation details, and includes an authenticated ERP details QR. QR content identifies itself as ERP data and stays separate from the signed e-invoice code. Updated transport, validity and cancellation status are reflected; sandbox copies are explicitly marked. Printing starts only when the user selects a print action.
 
 Browser verification covered the combined B2B invoice, switching to and from the e-way preview, the result-popup Print E-way Bill action, an unregistered interstate bill with e-way but no IRN, and the standalone print page. The sample transport sheet was 803px tall at an 820px sheet width and its QR loaded. Validation passed: 5 billing/QR tests, 11 operations tests, 37 workflow tests and 60 isolated API assertions, plus frontend syntax and whitespace checks.
 
@@ -107,3 +107,17 @@ Both workspaces now open History on All bills and share the same compact product
 Confirmed invoice printing uses the existing idempotent sales endpoint, reloads the final issued invoice, then opens the browser print dialog. A missing or expired required document prevents final printing. Unconfirmed drafts, deleted records and another workspace's drafts do not auto-post, and reprints do not create another sale. The e-way-only transport print remains separate. The UI states that the sale is saved before the browser dialog, since physical printing and cancellation cannot be distinguished.
 
 Browser checks generated a registered buyer's IRN with one click and saved its sale once through printing. A preparation bill with UPI paid now and a credit remainder also appeared once in the shared sales register. Validation passed: 10 billing/QR/print-completion tests, 39 workflow tests, 11 operations tests and 60 isolated API assertions. All browser test transactions remained in the separate sandbox database.
+
+## Fresh billing after printing
+
+The final invoice remains visible until the browser emits `afterprint`, then both billing workspaces clear the completed editor and return to `#/new-bill`. Closing a completed bill's preview also clears the editor. Saved records remain available in History. Unconfirmed draft printing keeps the draft in place.
+
+Every **Print E-way Bill** action starts printing directly after the QR loads; there is no second print button. An unfinished sale returns to its invoice preview after e-way printing. An already posted sale returns to a fresh bill. This optional transport print does not post a pending sale. Decode or print invocation failures preserve the bill, and disconnected views cannot clear a replacement editor.
+
+The shared print helper waits for image decoding and the browser's [afterprint event](https://developer.mozilla.org/en-US/docs/Web/API/Window/afterprint_event). This event cannot prove that a physical page was printed. Browser checks verified completed-preview clearing and the direct e-way action without a second button in the isolated sandbox. Native printing blocks browser automation, so physical printer output was not verified. All 16 billing tests passed, including six print lifecycle and return-route tests.
+
+## Regeneration eligibility at one lakh
+
+Login 2 regeneration now becomes eligible at an invoice total of ₹1,00,000 or more including GST. The billing button, saved bill eligibility flag, preview and acceptance validation use the inclusive boundary. Customer restrictions, document locks, original snapshots and required revision reasons are retained. This application setting does not change e-way thresholds or tax rules.
+
+All 39 workflow tests passed, including rejection at ₹99,999 and preview/acceptance at exactly ₹1,00,000. Browser checks on port 3004 confirmed the button is disabled at ₹99,999 and enabled at ₹1,00,000 and ₹1,12,000. Browser samples were unsaved; existing customer bills were preserved.

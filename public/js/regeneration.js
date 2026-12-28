@@ -10,7 +10,7 @@ export function openRegeneration(bill, ctx, onChanged) {
     body: `<div class="diff-grid">
       <div class="diff-cell"><small>Original saved invoice</small><b>${money(bill.originalBill?.total ?? bill.total)}</b></div>
       <div class="diff-cell"><small>Current invoice total</small><b>${money(bill.total)}</b></div>
-      <div class="diff-cell"><small>Eligibility</small><b>Above ₹1,14,000</b></div>
+      <div class="diff-cell"><small>Eligibility</small><b>₹1,00,000 or more including GST</b></div>
     </div>
     <label class="field mt-2"><span>Desired final invoice total (₹, including GST) *</span><input class="input" type="number" name="targetTotal" min="1" max="${bill.total - 1}" step="1" placeholder="Enter the amount agreed with the buyer"><div class="hint">Use whole rupees, below ${money(bill.total)}. No target is chosen automatically.</div></label>
     <label class="field mt-2"><span>Reason / supporting reference *</span><textarea class="textarea" name="reason" minlength="5" maxlength="300" placeholder="Explain the agreed discount or supported correction and reference the evidence"></textarea></label>
