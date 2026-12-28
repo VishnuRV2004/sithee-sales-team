@@ -24,13 +24,13 @@ export function fmtDate(value) {
   if (Number.isNaN(d.getTime())) return esc(value);
   return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: IST_TZ });
 }
-export function fmtDateTime(value) {
+export function fmtDateTime(value, includeYear = false) {
   if (!value) return "—";
   let v = value;
   if (typeof v === "string" && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(v)) v = v.replace(" ", "T") + "+05:30";
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return esc(value);
-  return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: IST_TZ }) + ", " +
+  return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", ...(includeYear ? { year: "numeric" } : {}), timeZone: IST_TZ }) + ", " +
     d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: IST_TZ });
 }
 export function fmtShortDate(value) {

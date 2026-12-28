@@ -17,6 +17,7 @@ import * as documents from "./views/documents.js";
 import * as audit from "./views/audit.js";
 import * as settings from "./views/settings.js";
 import * as invoice from "./views/invoice.js";
+import * as ewayBill from "./views/eway-bill.js";
 import * as inventory from "./views/inventory.js";
 import * as purchases from "./views/purchases.js";
 import * as accounts from "./views/accounts.js";
@@ -45,7 +46,8 @@ const routes = [
   { pattern: /^\/customers$/, view: "customers", title: "Customers", roles: ["l1", "l2", "l3", "admin"] },
   { pattern: /^\/audit$/, view: "audit", title: "Audit trail", roles: ["l1", "l3", "admin"] },
   { pattern: /^\/settings$/, view: "settings", title: "Settings", roles: ["l1", "admin"] },
-  { pattern: /^\/invoice\/([^/]+)$/, view: "invoice", title: "Invoice", roles: ["l1", "l2", "l3", "admin"], bare: true }
+  { pattern: /^\/invoice\/([^/]+)$/, view: "invoice", title: "Invoice", roles: ["l1", "l2", "l3", "admin"], bare: true },
+  { pattern: /^\/eway-bill\/([^/]+)$/, view: "ewayBill", title: "E-way bill", roles: ["l1", "l2", "l3", "admin"], bare: true }
 ];
 
 const navFor = {
@@ -85,7 +87,7 @@ navFor.admin = navFor.l1;
 
 const viewModules = {
   dashboard, bills, bill: billDetail, preparation, "new-bill": newBill,
-  owner, reports, customers, documents, audit, settings, invoice, inventory, purchases, accounts
+  owner, reports, customers, documents, audit, settings, invoice, ewayBill, inventory, purchases, accounts
 };
 
 const $ = id => document.getElementById(id);

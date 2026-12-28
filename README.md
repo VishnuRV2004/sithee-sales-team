@@ -72,9 +72,15 @@ Report date filters apply to invoice, payment and credit activity, with shortcut
 
 ### Billing print option
 
-The **New bill** page keeps customer selection, products, live totals, payment and document actions on one page. Catalog prices and GST fill in automatically. **Print** opens the current draft or invoice preview without leaving the billing desk. Login 1 includes registered and unregistered buyers and the e-invoice action; Login 2 retains its unregistered-buyer preparation workflow.
+The **New bill** page keeps customer selection, products, live totals and payment on one page. Catalog prices and GST fill in automatically. Payment confirmation opens the print preview with the applicable document actions. **Print & save sale** checks the confirmed payment, documents and stock, saves the sale once, then opens the final invoice for printing. No separate approval/add-to-sales button is needed. **Print** also opens the preview directly; unpaid drafts can still be printed as drafts without becoming sales. Login 1 includes registered and unregistered buyers; Login 2 retains its unregistered-buyer preparation workflow.
+
+The browser cannot report physical printer success or distinguish printing from cancelling its dialog. The sale is therefore saved when **Print & save sale** is selected, before the dialog opens; cancelling printing leaves the sale recorded. Reprinting an existing sale does not post it again. Printing only the optional e-way transport copy does not complete a sale.
 
 Choose **Print invoice** on a posted bill, in the sales register or in Accounts. Draft bills have **Print draft** and retain their draft watermark. The invoice page provides **Print / Save PDF**, using A4 print styles that hide navigation and repeat item headers across pages. The printer or PDF destination is selected in the browser print dialog.
+
+Generated e-way bill number, generation date, validity and status appear on the same invoice, including B2C invoices with no IRN. **Print E-way Bill** opens an optional ERP transport copy from the billing preview, e-way result popup, invoice, bill record or Documents list. It uses the saved generation payload for supplier, buyer, goods and tax details, with the current transport record and validity. Printing is user-selected; no additional IRN-only paper is produced.
+
+The transport copy and e-way result popup include an **ERP details QR** containing the saved e-way number, dates, status, invoice, GSTINs and vehicle/transporter references. This is separate from the IRP-signed e-invoice QR and is not represented as a government-signed code. Sandbox copies are labelled as simulated; older records without a generation payload identify the missing details instead of reconstructing a portal document. Transport wording follows [CGST Rule 138A](https://www.gstcouncil.gov.in/sites/default/files/2024-04/01062021-cgst-rules-2017-part-a-rules.pdf).
 
 ### Local regression checks
 
@@ -93,11 +99,12 @@ The operations suite exercises purchase receipt, average costing, duplicate docu
 
 Login 1's **New bill** uses the same compact, full-width layout, product search and keyboard shortcuts, totals, Payment popup and History/draft editor as Login 2.
 Its customer selector includes registered and unregistered customers. **Generate e-invoice** replaces Login 2's regeneration action and is enabled for registered buyers when the configured supplier settings require an IRN.
-**Generate e-way** uses the existing value/state assessment. Both document processes stay in dialogs on the billing page and display their generated references.
+**Generate e-way** uses the existing value/state assessment. Applicable document buttons appear inside the print preview. Clicking **Generate e-invoice** starts generation immediately, with progress, an inline error/retry if needed, and the resulting QR; there is no second generation confirmation. E-way generation retains the transport details form. Both processes refresh the invoice with the generated references.
 
 Login 1 has no AI regeneration controls, regeneration URL action or revision comparisons. Its backend regeneration routes remain denied.
-Its own drafts can be approved directly after payment confirmation, then added to shared sales once the applicable IRN/e-way documents exist.
-History allows editing, undo/redo and recoverable deletion of its own eligible bills; other workspace records are view-only there.
+Its own confirmed bills are automatically approved and included in shared sales by **Print & save sale**, once the applicable IRN/e-way documents exist.
+History allows editing and recoverable deletion of its own eligible bills; saved versions remain recorded and other workspace records are view-only there.
+Both workspaces open **History / drafts** on **All bills**. Choose **Edit** for a draft, or **Edit → Reopen for editing** for an eligible completed bill; change the customer, products, quantity, rate, discount and payment, then confirm payment and print to save the sale again. The bill keeps its number and previous versions. View-only actions explain their document or workspace restriction in the button tooltip.
 Issued documents and settled account records retain their existing correction safeguards. The normal bill-record page remains available for credit notes and document lifecycle management.
 
 ### Login 2 single-page billing desk
@@ -107,25 +114,25 @@ Login 2 uses the full-page sage billing desk. Only unregistered customers appear
 
 1. Choose a saved customer or add one. Search for products below the item list by name or HSN.
    `/` focuses product search. Choose a result with the arrow keys and Enter, enter the quantity, then press Enter to search for the next product.
-   Products, descriptions, HSN, units, quantities, rates, GST and discounts are editable on the same page.
+   Descriptions, quantities, rates and discounts are editable on the same page. GST is displayed as a fixed product rate; HSN and units are retained in the saved data and printable invoice, without taking up billing columns.
 2. **Payment**, at the bottom of the bill summary, opens Cash, Card, UPI, Split and Credit.
    Credit requires a saved customer. Pay any amount now by Cash, Card, UPI or Split; the remainder stays on credit.
    Paying zero now keeps the full total on credit. Completion records the confirmed paid-now amounts in customer balances;
    later receipts settle only the remaining credit. Money is received outside this application; it does not process a transfer.
+   Confirming payment opens the print preview. Applicable e-way generation is available there; **Print & save sale** records the sale and prints the final invoice.
 3. **Save draft** stores the bill in SQLite. Reopen it from **History / drafts → Drafts → Edit**.
    Drafts persist after browser refresh and server restart. The preparation list also contains drafts.
 4. For eligible Login 2 bills above ₹1,14,000 including GST, **AI regenerate** accepts a chosen target total or reduction amount,
    a reason and reviewer. Preview and apply the computed discount in Login 2. Original quantities, unit prices, HSN and GST rates
    remain in the saved original; the regeneration itself uses the existing deterministic discount engine, without an external AI call.
    Any changed total requires payment confirmation again.
-5. **Approve & add to sales** approves the bill in Login 2 and immediately includes it in Login 1's sales register, dashboard total and reports, without entering Login 1's review queue.
-   For bills already approved, use **Add to sales** in the billing desk or **History → All bills**.
+5. **Print & save sale** automatically includes the confirmed bill in the shared sales register, dashboard total and reports, without another review or an approval/add-to-sales button.
    Confirmed payment, available stock and required GST documents are checked before posting; retrying does not create a second sale.
    **Generate e-way** opens the transport dialog and generates the document through Settings' integration.
    It can also approve the current reviewed draft before generation. Login 2 shows no e-invoice action for its B2C bills.
    Sandbox documents are explicitly simulated. Ordinary Tamil Nadu intra-state bills use the configurable ₹1,00,000 threshold;
    interstate bills use the configurable ₹50,000 threshold, calculated on consignment value including GST before invoice round-off.
-6. If an e-way bill is required, generate it and then choose **Add to sales**. **Added to sales** confirms inclusion in the shared total.
+6. If an e-way bill is required, generate it and then choose **Print & save sale**. **Sale saved** confirms inclusion in the shared total.
    No submission, review or approval by Login 1 is needed for this Login 2 workflow. The shared transaction is counted once.
 
 ### Bill history, edits and deleted records
@@ -135,18 +142,17 @@ Search supports bill/invoice numbers, customers, phone, city, product descriptio
 Filters include customer, status, payment method (including split parts), invoice/created/updated/deleted date range,
 minimum/maximum total, place of supply, tax mode, e-way state, discount, original/regenerated state, preparer and sorting.
 
-- **Edit** reopens a saved draft in the full billing desk. Customer, product addition/removal, quantities, rates, GST, discount and payment can be changed.
-- Approved/completed Login 2 bills can be **reopened for editing** when no active official document, linked credit note or later account receipt blocks the correction.
+- **Edit** reopens a saved draft in the full billing desk. Customer, product addition/removal, quantities, rates, discount and payment can be changed; GST stays fixed to the product record.
+- Approved/completed bills in either workspace can be **reopened for editing** when no active official document, linked credit note or later account receipt blocks the correction.
   The earlier complete record is retained; reopening moves the bill back to preparation, excludes it from posted totals until completion,
-  and requires payment review, approval and posting again. The same transaction is counted once.
+  and requires payment review and **Print & save sale** again. The same transaction is counted once.
 - Reopening or deleting a posted bill restores its recorded stock quantities using traceable reverse movements.
   Reposting deducts the edited quantities once. Restoring a deleted sale reapplies only the stock movements originally reversed;
   insufficient stock rolls back the restoration and leaves the bill recoverable in Deleted. Legacy untracked sales do not gain invented stock history.
 - Issued IRNs cannot be overwritten. An e-way bill must be cancelled through its API before the bill can be reopened or deleted.
   **Cancel e-way** requires an explicit reason and respects the cancellation window. Expired/out-of-window documents need the official correction process.
   Cancelled document details remain recorded. No automatic document cancellation occurs when Edit or Delete is selected.
-- **Undo / Redo** on the item toolbar restores saved edits, payment allocations and regeneration changes while the bill is in preparation.
-  Undo also supports the current unsaved edit set. A new edit after undo creates a retained branch and clears the redo path.
+- Saved versions and edit history remain recorded. The billing item toolbar does not show Undo/Redo controls.
 - **Delete** requires a reason. It soft-deletes the bill, removes it from active lists/reports/totals, and retains every line and saved version.
   **Deleted → Record** shows who deleted it, when and why; **Restore** returns it to its previous status.
 - **Record** shows the original saved bill, regeneration reasons, readable before/after versions and activity events.

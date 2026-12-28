@@ -190,7 +190,7 @@ function registerRoutes(router) {
 
   register(router, "POST", "/api/bills/:id/add-to-sales", ["l1", "l2"], (req, res, ctx) => {
     const bill = bills.addToSales(ctx.params.id, ctx.body, ctx.user);
-    return { status: 200, body: { ok: true, bill, message: "Added to Login 1 sales register and totals — no further review required" } };
+    return { status: 200, body: { ok: true, bill, message: "Sale added successfully" } };
   });
 
   register(router, "POST", "/api/bills/:id/credit-note", ["l1"], (req, res, ctx) => {
@@ -209,6 +209,13 @@ function registerRoutes(router) {
   });
 
   /* ---------- QR and original file ---------- */
+  router.get("/api/bills/:id/eway-qr.svg", (req, res, ctx) => {
+    if (!ctx.user) throw new HttpError(401, "Authentication required");
+    const svg = require("../eway-print").ewayQrSvg(bills.getBill(ctx.params.id));
+    res.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
+    res.end(svg);
+  });
+
   router.get("/api/bills/:id/qr.svg", (req, res, ctx) => {
     if (!ctx.user) throw new HttpError(401, "Authentication required");
     const row = bills.getBill(ctx.params.id);
