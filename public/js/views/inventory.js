@@ -1,7 +1,7 @@
 import { get, post, put, downloadCsv } from '../api.js';
 import { esc, icon, toast, money2, qty, field, select, option, tabs, todayISO, canWrite, formModal, bindSearch, exported, simpleHeader, simpleEmpty, activityPeriodSelect, workspaceToolbar, renderWorkspace } from '../operations-ui.js';
 import { activityPeriod } from '../operations-overview.js';
-import { inventoryDashboard, inventoryUrl, movementLabels, stockStatus } from './inventory-dashboard.js';
+import { draftQuantities, inventoryDashboard, inventoryUrl, movementLabels, reorderShortage, stockStatus } from './inventory-dashboard.js';
 
 const stockFilters = [
   ['', 'All products'], ['tracked', 'Stock counted'], ['low', 'Low stock'],
@@ -18,7 +18,7 @@ function stockMatches(product, filter) {
   }
 }
 
-function stockRecord(product, writable, period) {
+function stockRecord(product, writable, period, purchaseLink = '') {
   const id = esc(product.id);
   const [status, tone] = stockStatus(product);
   return `<article class="ops-record" data-search-card>
@@ -31,7 +31,7 @@ function stockRecord(product, writable, period) {
       <div><dt>Selling price before GST</dt><dd>${money2(product.rate)}</dd></div>
     </dl>
     <div class="ops-record-actions">
-      ${writable ? `<button type="button" class="btn btn-primary" data-adjust="${id}">${product.tracked ? 'Add or remove stock' : 'Set starting stock'}</button>` : ''}
+      <div class="btn-row">${writable ? `<button type="button" class="btn btn-primary" data-adjust="${id}">${product.tracked ? 'Add or remove stock' : 'Set starting stock'}</button>` : ''}${purchaseLink}</div>
       <details class="ops-record-more">
         <summary>More details</summary>
         <dl class="ops-record-totals">
@@ -75,16 +75,28 @@ export async function render(root, ctx) {
   const view = history ? 'movements' : ctx.query.tab === 'stock' ? 'stock' : 'overview';
   const { period, from, to } = activityPeriod(todayISO(), ctx.query.period ?? (history ? 'all' : 'month'));
   const range = from ? { from, to } : {};
-  const productId = history ? ctx.query.productId || '' : '';
+  const productId = view === 'overview' ? '' : ctx.query.productId || '';
   const status = view === 'stock' && stockFilters.some(([value]) => value === ctx.query.status) ? ctx.query.status : '';
   const movementQuery = new URLSearchParams({ ...range, ...(productId && { productId }) });
-  const [catalog, data] = await Promise.all([
+  const [catalog, data, incoming] = await Promise.all([
     get('/api/inventory'),
     history ? get('/api/inventory/movements?' + movementQuery) :
-      view === 'overview' ? get('/api/inventory/activity?' + new URLSearchParams(range)) : null
+      view === 'overview' ? get('/api/inventory/activity?' + new URLSearchParams(range)) : null,
+    (view === 'overview' || (view === 'stock' && productId)) && ctx.state.user.role !== 'l2' ? get('/api/purchases?status=draft').catch(() => null) : null
   ]);
   if (location.hash !== requestedHash) return;
   const { products } = catalog;
+  const focusProduct = view === 'stock' && products.find(product => String(product.id) === productId);
+  const countedDrafts = incoming ? draftQuantities(incoming.purchases) : null;
+  let purchaseLink = '';
+  if (writable && focusProduct?.low_stock && countedDrafts) {
+    const drafts = countedDrafts.get(focusProduct.id) || 0;
+    const shortage = reorderShortage(focusProduct, drafts);
+    if (shortage > 0 || !drafts) {
+      const request = new URLSearchParams({ tab: 'bills', buyProduct: focusProduct.id, buyQuantity: Math.min(1000000, shortage > 0 ? shortage : 1) });
+      purchaseLink = `<a class="btn" href="#/purchases?${esc(request.toString())}">Prepare reorder</a>`;
+    }
+  }
   const refresh = async () => { await ctx.refreshMeta(); await render(root, ctx); };
   const navigation = tabs([
     { key: 'overview', label: 'Overview', href: inventoryUrl('overview', { period }) },
@@ -95,10 +107,10 @@ export async function render(root, ctx) {
   const reportAllowed = ctx.state.user.role !== 'l2';
 
   renderWorkspace(root, `<div class="simple-page ops-workspace" data-workspace="inventory">
-    ${simpleHeader('Inventory', 'Track stock levels and see what came in or went out.', writable ? '<button type="button" class="btn btn-primary" data-add>Add product</button>' : '')}
+    ${simpleHeader('Inventory', 'Track stock levels and see what came in or went out.', writable && view === 'stock' ? '<button type="button" class="btn btn-primary" data-add>Add product</button>' : '')}
     ${workspaceToolbar(navigation, activityPeriodSelect(period) + (reportAllowed
       ? `<a class="btn btn-sm" href="#/reports?${esc(report.toString())}">Stock report ${icon('arrowRight')}</a>` : ''))}
-    ${view === 'overview' ? inventoryDashboard(products, data, period, writable) : `<section class="simple-section ops-records">
+    ${view === 'overview' ? inventoryDashboard(products, data, period, incoming?.purchases) : `<section class="simple-section ops-records">
       <div class="simple-section-head">
         <h2>${history ? 'Stock movements' : 'Current stock'}</h2>
         <div class="ops-record-filters">
@@ -108,18 +120,19 @@ export async function render(root, ctx) {
             : select('Show', 'status', stockFilters.map(([key, label]) => option(key, label, status)).join(''))}
         </div>
       </div>
+      ${focusProduct ? `<div class="ops-filter-summary"><span>Product: <strong>${esc(focusProduct.name)}</strong></span><a href="${esc(inventoryUrl('stock', { period }))}">Show all products</a></div>` : ''}
       ${history
         ? data.movements.map(movementRecord).join('') || simpleEmpty('No stock changes in this period', 'Choose another period or product.')
-        : products.filter(product => stockMatches(product, status)).map(product => stockRecord(product, writable, period)).join('')
+        : products.filter(product => (!productId || String(product.id) === productId) && stockMatches(product, status)).map(product => stockRecord(product, writable, period, purchaseLink)).join('')
           || (status ? simpleEmpty('No products match this filter', 'Choose another stock status.') : simpleEmpty('No products yet', writable ? 'Use Add product to start your stock list.' : 'Products will appear here when they are added.'))}
       ${history && data.movements.length === 1000 ? '<p class="simple-help">Showing the latest 1,000 matching changes.</p>' : ''}
     </section>`}
-    <details class="simple-tools"><summary>More options</summary>${reportAllowed ? '<button class="btn" data-export>Download spreadsheet (CSV)</button>' : ''}<p class="simple-help">Stock value uses the average cost before GST. Goods returned under a credit note need a separate stock change.</p></details>
+    ${view === 'overview' ? '' : `<details class="simple-tools"><summary>More options</summary>${reportAllowed ? '<button class="btn" data-export>Download spreadsheet (CSV)</button>' : ''}<p class="simple-help">Stock value uses the average cost before GST. Goods returned under a credit note need a separate stock change.</p></details>`}
     </div>`);
   bindSearch(root, '#stock-search', '[data-search-card]');
   root.querySelector('[name=period]')?.addEventListener('change', event => { location.hash = inventoryUrl(view, { period: event.target.value, productId, status }); });
   root.querySelector('[name=productId]')?.addEventListener('change', event => { location.hash = inventoryUrl(view, { period, productId: event.target.value }); });
-  root.querySelector('[name=status]')?.addEventListener('change', event => { location.hash = inventoryUrl(view, { period, status: event.target.value }); });
+  root.querySelector('[name=status]')?.addEventListener('change', event => { location.hash = inventoryUrl(view, { period, productId, status: event.target.value }); });
   const exportQuery = history ? new URLSearchParams({ type: 'movements', ...Object.fromEntries(movementQuery) }) : 'type=inventory';
   root.querySelector('[data-export]')?.addEventListener('click', () => exported(() => downloadCsv('/api/reports/operations/export?' + exportQuery, 'sithee-stock.csv')));
   root.querySelector('[data-add]')?.addEventListener('click', () => productForm());

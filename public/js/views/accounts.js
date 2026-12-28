@@ -1,60 +1,237 @@
 import { get, put, downloadCsv } from '../api.js';
-import { esc, toast, money2, field, tabs, kpi, canWrite, formModal, bindSearch, exported, paymentDialog, creditDialog, todayISO, simpleHeader, simpleSteps, simpleEmpty, signedMoney } from '../operations-ui.js';
+import { dueInWeek } from '../operations-overview.js';
+import { fmtDate } from '../ui.js';
+import {
+  bindSearch, canWrite, creditDialog, esc, exported, field, formModal, kpi, money2, option,
+  paymentDialog, renderWorkspace, select, signedMoney, simpleEmpty, simpleHeader, tabs, toast,
+  todayISO, workspaceToolbar
+} from '../operations-ui.js';
+
+const sections = [['overview', 'Overview'], ['bills', 'Bills'], ['directory', 'All accounts']];
+const balances = [
+  ['all', 'Any balance', () => true],
+  ['outstanding', 'Outstanding', party => party.balance > 0],
+  ['overdue', 'Has overdue bills', party => party.overdue > 0],
+  ['credit', 'Has account credit', party => party.balance < 0],
+  ['settled', 'Zero balance', party => party.balance === 0]
+];
+
+function accountUrl(type, view = 'overview', params = {}) {
+  return '#/accounts?' + new URLSearchParams({ type, ...(view !== 'overview' && { tab: view }), ...params });
+}
+
+function balanceFacts(facts) {
+  return `<dl class="ops-record-totals">${facts.map(([label, value]) =>
+    `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`;
+}
+
+function accountRow({ name, meta, facts, status = '', href, label }) {
+  return `<article class="ops-record" data-account-row>
+    <div class="ops-record-info">
+      <div class="ops-record-name"><h3>${esc(name)}</h3>${status}</div><p>${esc(meta)}</p>
+    </div>
+    ${balanceFacts(facts)}
+    <div class="ops-record-actions"><a class="btn" href="${esc(href)}" aria-label="${esc(label + ' ' + name)}">${label}</a></div>
+  </article>`;
+}
+
+function accountList(title, searchLabel, filter, rows, empty) {
+  return `<section class="simple-section ops-records">
+    <div class="simple-section-head"><h2>${title}</h2><div class="ops-record-filters">
+      <label class="field"><span>${searchLabel}</span><input class="input" id="account-search" type="search" placeholder="${searchLabel === 'Find a name' ? 'Type a name' : 'Type a name or number'}"></label>
+      ${filter}
+    </div></div>
+    ${rows || simpleEmpty(empty)}
+  </section>`;
+}
+
+function billStatus(bill) {
+  const label = bill.outstanding < 0 ? 'Credit balance' : bill.outstanding === 0 ? 'Paid' : bill.overdue ? 'Overdue' : 'Open';
+  const tone = bill.outstanding <= 0 ? 'ok' : bill.overdue ? 'warn' : '';
+  return `<span class="pill ${tone}">${label}</span>`;
+}
+
+function moneyHistory(entries) {
+  if (!entries.length) return simpleEmpty('No entries in these dates', 'Choose a wider date range.');
+  return `<ul class="simple-history">${entries.map(entry => `<li>
+    <div class="simple-history-line"><h3>${esc(entry.description === 'Receipt' ? 'Money received' : entry.description)}</h3><b>${entry.charge ? '+' : '−'}${money2(entry.charge || entry.settlement)}</b></div>
+    <p>${esc(fmtDate(entry.date))} · ${esc(entry.reference)} · ${esc(entry.documentId)}</p><p>Balance afterwards ${signedMoney(entry.balance)}</p>
+  </li>`).join('')}</ul>`;
+}
 
 export async function render(root, ctx) {
+  const requestedHash = location.hash;
+  const { id, bill: billId, from, to } = ctx.query;
   const type = ctx.query.type === 'supplier' ? 'supplier' : 'customer', customer = type === 'customer';
-  const data = await get('/api/accounts?type=' + type), writable = canWrite(ctx);
-  const refresh = () => render(root, ctx), id = ctx.query.id, base = '#/accounts?type=' + type;
-  const params = new URLSearchParams({ type, ...(id ? { id } : {}), ...(ctx.query.from ? { from: ctx.query.from } : {}), ...(ctx.query.to ? { to: ctx.query.to } : {}) });
-  const statement = id ? await get('/api/accounts/statement?' + params) : null;
-  const documents = statement ? statement.documents : data.documents;
-  const parties = statement ? [statement.party] : data.parties;
-  const due = parties.reduce((sum, party) => sum + Math.max(0, party.balance), 0);
-  const credit = parties.reduce((sum, party) => sum + Math.max(0, -party.balance), 0);
-  const paid = parties.reduce((sum, party) => sum + party.paid, 0);
-  const overdue = parties.reduce((sum, party) => sum + party.overdue, 0);
-  root.innerHTML = `<div class="simple-page">
-    ${simpleHeader('Accounts', 'See who needs to pay, and keep a record of payments.', id ? '<button class="btn" data-print>Print statement</button>' : '')}
-    ${simpleSteps([customer ? 'Choose a customer' : 'Choose a supplier', 'Open their bills', customer ? 'Record money received' : 'Record a payment'])}
-    ${tabs([{ key: 'customer', label: 'Customers owe us', href: '#/accounts?type=customer' }, { key: 'supplier', label: 'We owe suppliers', href: '#/accounts?type=supplier' }], type)}
-    <div class="kpi-grid no-print">${kpi(customer ? 'Money to collect' : 'Money to pay', money2(due), statement ? statement.party.name : 'Current unpaid balances')}${kpi('Past the due date', money2(overdue))}${kpi(customer ? 'Money received' : 'Payments recorded', money2(paid))}</div>
-    ${credit ? `<p class="simple-help">${customer ? 'Customer credit balances' : 'Credit held with suppliers'}: ${money2(credit)}</p>` : ''}
-    ${statement ? `<section class="simple-section">
-      <div class="simple-section-head"><div><h2>${esc(statement.party.name)}</h2><p class="simple-help">Sithee Noodles · ${customer ? 'Customer' : 'Supplier'} account</p></div><a class="btn no-print" href="${base}">Back to all accounts</a></div>
-      <details class="simple-tools no-print" ${ctx.query.from || ctx.query.to ? 'open' : ''}><summary>Choose statement dates</summary><form class="simple-filter-bar" id="statement-period">${field('From', 'from', ctx.query.from, 'date')}${field('To', 'to', ctx.query.to, 'date')}<button class="btn btn-primary" type="submit">Show these dates</button><a class="btn" href="${base}&id=${encodeURIComponent(id)}">All dates</a></form></details>
-      <div class="simple-facts"><div><span>Balance before this period</span><b>${signedMoney(statement.opening)}</b></div><div><span>Balance at end of this period</span><b>${signedMoney(statement.closing)}</b></div></div>
-      <p class="simple-help">Statement dates: ${esc(statement.from || 'Beginning')} to ${esc(statement.to || 'today')}. A minus balance means a credit on the account.</p>
-      <details class="simple-more" data-history><summary>See money history</summary>${history(statement.entries)}</details>
-    </section>` : `<section class="simple-section"><div class="simple-section-head"><h2>${customer ? 'Your customers' : 'Your suppliers'}</h2><label class="field"><span>Find a name</span><input class="input" id="account-search" type="search" placeholder="Type a name"></label></div>
-      <div class="simple-card-grid">${data.parties.map(party => `<article class="simple-record" data-party-card><h3>${esc(party.name)}</h3><p class="simple-meta">${party.balance < 0 ? 'Credit on this account' : customer ? 'Still to collect' : 'Still to pay'}</p><div class="simple-number">${money2(Math.abs(party.balance))}</div><p class="simple-meta">${party.documents} bill${party.documents === 1 ? '' : 's'}${party.overdue ? ' · ' + money2(party.overdue) + ' is late' : ''}</p><div class="btn-row"><a class="btn ${party.balance > 0 ? 'btn-primary' : ''}" href="${base}&id=${encodeURIComponent(party.id)}">Open account</a></div></article>`).join('') || simpleEmpty(customer ? 'No customer accounts yet' : 'No supplier accounts yet', 'Accounts appear here when customers or suppliers are added.')}</div></section>`}
-    ${statement ? `<section class="simple-section no-print"><div class="simple-section-head"><div><h2>Current bills</h2><p class="simple-help">${customer ? 'Choose Money received after the customer has paid.' : 'Choose Record payment after you have paid the supplier.'}</p></div></div>${invoiceCards(documents)}</section>` : `<details class="simple-section no-print"><summary>See all bill balances</summary><p class="simple-help">Open an account above for just that person’s bills.</p>${invoiceCards(documents)}</details>`}
-    <details class="simple-section no-print"><summary>More details and downloads</summary><button class="btn" data-export>Download ${id ? 'statement' : 'account balances'} (CSV)</button>${!id ? `<h3 class="mt-3">How late are unpaid bills?</h3><div class="simple-facts">${Object.entries(data.ageing).map(([age, amount]) => `<div><span>${esc(age === 'Current' ? 'Not late yet' : age)}</span><b>${money2(amount)}</b></div>`).join('') || '<p class="simple-help">No unpaid bills.</p>'}</div>` : ''}<p class="simple-help">${customer ? 'Customer credit notes are added from the bill record. ' : ''}Credit notes change money balances. Returned goods need a separate stock update in Inventory.</p></details>
-    </div>`;
+  const view = billId ? 'bills' : id || ctx.query.tab === 'directory' ? 'directory'
+    : ctx.query.tab === 'bills' || ctx.query.due ? 'bills' : 'overview';
+  const params = new URLSearchParams({ type, ...(id && { id }), ...(from && { from }), ...(to && { to }) });
+  const data = await get(id && !billId ? '/api/accounts/statement?' + params : '/api/accounts?type=' + type);
+  if (location.hash !== requestedHash) return;
 
-  function history(entries) {
-    return entries.length ? `<ul class="simple-history">${entries.map(entry => `<li><div class="simple-history-line"><h3>${esc(entry.description === 'Receipt' ? 'Money received' : entry.description)}</h3><b>${entry.charge ? '+' : '−'}${money2(entry.charge || entry.settlement)}</b></div><p>${esc(entry.date)} · ${esc(entry.reference)} · ${esc(entry.documentId)}</p><p>Balance afterwards: ${signedMoney(entry.balance)}</p></li>`).join('')}</ul>` : simpleEmpty('No entries in these dates', 'Choose a wider date range to see earlier bills and payments.');
+  const statement = id && !billId ? data : null;
+  const documents = data.documents;
+  const bill = billId ? documents.find(item => String(item.id) === billId) : null;
+  const today = todayISO();
+  const writable = canWrite(ctx), refresh = () => render(root, ctx);
+  const balance = balances.find(([key]) => key === ctx.query.balance) || balances[0];
+  const open = documents.filter(item => item.outstanding > 0).sort((a, b) =>
+    (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || b.outstanding - a.outstanding);
+  const dueGroups = [
+    ['open', 'All open', open],
+    ['late', 'Overdue', open.filter(item => item.dueDate && item.dueDate < today)],
+    ['soon', 'Due in 7 days', open.filter(item => dueInWeek(item.dueDate, today))],
+    ['undated', 'No due date', open.filter(item => !item.dueDate)],
+    ['all', 'All bills', documents]
+  ];
+  const dueGroup = dueGroups.find(([key]) => key === ctx.query.due) || dueGroups[0];
+  const accountListUrl = accountUrl(type, 'directory', balance[0] === 'all' ? {} : { balance: balance[0] });
+  const billsUrl = accountUrl(type, 'bills', dueGroup[0] === 'open' ? {} : { due: dueGroup[0] });
+  const accountLink = partyId => accountListUrl + '&' + new URLSearchParams({ id: partyId });
+  const billLink = item => (statement ? accountUrl(type, 'bills') : billsUrl) + '&' + new URLSearchParams({
+    bill: item.id, ...(statement && { account: id, ...(from && { from }), ...(to && { to }), ...(balance[0] !== 'all' && { balance: balance[0] }) })
+  });
+  const backToStatement = ctx.query.account && accountLink(ctx.query.account) + '&' + new URLSearchParams({
+    ...(from && { from }), ...(to && { to })
+  });
+  const dateLabel = item => item.dueDate ? fmtDate(item.dueDate) : 'No due date';
+  const amountLabel = item => item.outstanding < 0 ? 'Credit' : 'Outstanding';
+  const billRows = rows => rows.map(item => accountRow({
+    name: item.invoiceNo || item.id,
+    meta: item.partyName + ' · ' + fmtDate(item.date),
+    facts: [[amountLabel(item), money2(Math.abs(item.outstanding))], ['Due date', esc(dateLabel(item))]],
+    status: billStatus(item), href: billLink(item), label: 'Review bill'
+  })).join('');
+
+  function overview() {
+    const basedOn = customer ? 'Customer accounts' : 'Supplier accounts';
+    const moneyToSettle = data.parties.reduce((sum, party) => sum + Math.max(0, party.balance), 0);
+    const credit = data.parties.reduce((sum, party) => sum + Math.max(0, -party.balance), 0);
+    return `<div class="kpi-grid ops-metrics no-print">
+      ${kpi(customer ? 'Money to collect' : 'Money to pay', money2(moneyToSettle), basedOn)}
+      ${kpi('Past due', money2(data.totals.overdue), 'Unpaid bills past their due date')}
+      ${kpi(customer ? 'Money received' : 'Payments recorded', money2(data.totals.paid), 'All dates')}
+      ${kpi('Account credit', money2(credit), basedOn)}
+    </div>
+    <div class="ops-panels">
+      <section class="ops-panel accounts-queue" aria-labelledby="account-queue-heading">
+        <header class="ops-panel-head"><h2 id="account-queue-heading">${customer ? 'Collections queue' : 'Supplier payment queue'}</h2>
+          <a class="ops-panel-link" href="${esc(billsUrl)}">View open bills</a></header>
+        <nav class="ops-attention-links" aria-label="Open bill groups">${dueGroups.slice(1, 4).map(([key, label, list]) =>
+          `<a class="ops-task" href="${esc(accountUrl(type, 'bills', { due: key }))}"><span>${label}</span><b class="pill ${key === 'late' && list.length ? 'danger' : ''}">${list.length}</b></a>`).join('')}</nav>
+        ${open.length ? `<ul class="ops-panel-list">${open.slice(0, 5).map(item => `<li class="purchase-queue-row">
+          <div class="purchase-row-info"><h3><a href="${esc(billLink(item))}">${esc(item.invoiceNo || item.id)}</a></h3>
+            <p>${esc(item.partyName)} · <span${item.overdue ? ' class="purchase-overdue"' : ''}>${esc(item.dueDate ? (item.overdue ? 'Overdue since ' : 'Due ') + dateLabel(item) : dateLabel(item))}</span></p>
+          </div><strong>${money2(item.outstanding)}</strong></li>`).join('')}</ul>` : '<p class="ops-panel-empty">No open bills.</p>'}
+      </section>
+      <section class="ops-panel">
+        <header class="ops-panel-head"><h2>Unpaid balances by age</h2><a class="ops-panel-link" href="${esc(accountListUrl)}">Browse accounts</a></header>
+        ${Object.keys(data.ageing).length ? `<ul class="ops-panel-list report-summary-list">${Object.entries(data.ageing).map(([age, amount]) =>
+          `<li><span>${esc(age === 'Current' ? 'Due today or later' : age === 'No due date' ? age : age + ' overdue')}</span><strong>${money2(amount)}</strong></li>`).join('')}</ul>`
+          : '<p class="ops-panel-empty">No unpaid balances.</p>'}
+      </section>
+    </div>`;
   }
-  function invoiceCards(bills) {
-    return `<div class="simple-card-grid">${bills.map(bill => `<article class="simple-record">
-      <div class="simple-record-head"><div><h3>${esc(bill.invoiceNo || bill.id)}</h3><p class="simple-meta">${esc(bill.partyName)} · ${esc(bill.date)}</p></div><span class="pill ${bill.overdue ? 'warn' : bill.outstanding <= 0 ? 'ok' : ''}">${bill.outstanding < 0 ? 'Credit balance' : bill.outstanding === 0 ? 'Paid' : bill.overdue ? 'Payment late' : 'Payment due'}</span></div>
-      <p class="simple-meta">${bill.outstanding < 0 ? 'Credit on this bill' : customer ? 'Still to collect' : 'Still to pay'}</p><div class="simple-number">${money2(Math.abs(bill.outstanding))}</div><p class="simple-meta">Due date: ${esc(bill.dueDate || 'Not set')}${bill.daysOverdue ? ' · ' + bill.daysOverdue + ' days late' : ''}</p>
-      <div class="btn-row">${writable && bill.outstanding > 0 ? `<button class="btn btn-primary" data-pay="${bill.id}">${customer ? 'Money received' : 'Record payment'}</button>` : ''}<a class="btn" href="${customer ? '#/bills/' + bill.id : '#/purchases?id=' + bill.id}">View bill</a></div>
-      <details class="simple-more"><summary>More details</summary><div class="simple-facts"><div><span>Bill total</span><b>${money2(bill.total)}</b></div><div><span>Payments recorded</span><b>${money2(bill.paid)}</b></div><div><span>Credit notes</span><b>${money2(bill.creditTotal)}</b></div></div><div class="btn-row">${writable && customer ? `<button class="btn" data-due="${bill.id}">Set payment due date</button>` : ''}${writable && !customer ? `<button class="btn" data-credit="${bill.id}">Supplier credit note</button>` : ''}${customer ? `<a class="btn" href="#/invoice/${bill.id}" target="_blank" rel="noopener">Print invoice</a>` : ''}</div></details>
-    </article>`).join('') || simpleEmpty('No bills yet', 'Posted sales and received purchases appear here.')}</div>`;
+
+  function directory() {
+    const filter = select('Balance', 'balance', balances.map(([key, label]) => option(key, label, balance[0])).join(''));
+    return accountList(customer ? 'Our customers' : 'Our suppliers', 'Find a name', filter,
+      data.parties.filter(balance[2]).map(party => accountRow({
+        name: party.name, meta: party.documents + (party.documents === 1 ? ' bill' : ' bills'),
+        facts: [[party.balance < 0 ? 'Credit' : 'Balance', money2(Math.abs(party.balance))], ['Overdue', money2(party.overdue)]],
+        href: accountLink(party.id), label: 'Open account'
+      })).join(''), 'No accounts match this balance filter');
   }
-  bindSearch(root, '#account-search', '[data-party-card]');
-  root.querySelector('[data-export]').onclick = () => exported(() => downloadCsv('/api/accounts/export?' + params, `sithee-${type}-${id ? 'statement' : 'balances'}.csv`));
-  root.querySelector('[data-print]')?.addEventListener('click', () => { const details = root.querySelector('[data-history]'); if (details) details.open = true; window.print(); });
+
+  function statementPage() {
+    return `<section class="simple-section">
+      <div class="simple-section-head"><div><h2>${esc(statement.party.name)}</h2><p class="simple-help">${customer ? 'Customer' : 'Supplier'} statement</p></div>
+        <a class="btn no-print" href="${esc(accountListUrl)}">Back to all accounts</a></div>
+      <details class="simple-tools no-print" ${from || to ? 'open' : ''}><summary>Choose statement dates</summary>
+        <form class="simple-filter-bar" id="statement-period">${field('From', 'from', from, 'date')}${field('To', 'to', to, 'date')}
+          <button class="btn btn-primary" type="submit">Apply dates</button><a class="btn" href="${esc(accountLink(id))}">All dates</a></form>
+      </details>
+      <div class="simple-facts"><div><span>Balance before this period</span><b>${signedMoney(statement.opening)}</b></div>
+        <div><span>Balance at end of this period</span><b>${signedMoney(statement.closing)}</b></div></div>
+      <p class="simple-help">${esc(statement.from ? fmtDate(statement.from) : 'Beginning')} to ${esc(statement.to ? fmtDate(statement.to) : 'today')}. A negative balance represents a credit.</p>
+      <details class="simple-more" data-history><summary>See payment and credit history</summary>${moneyHistory(statement.entries)}</details>
+    </section>
+    <section class="simple-section ops-records no-print"><div class="simple-section-head"><h2>Account bills</h2></div>
+      ${billRows(documents) || simpleEmpty('No bills yet', 'Posted sales and received purchases appear here.')}
+    </section>`;
+  }
+
+  function billPage() {
+    const encodedId = encodeURIComponent(billId);
+    const backUrl = backToStatement || billsUrl;
+    const backLabel = backToStatement ? 'Back to statement' : 'Back to bills';
+    if (!bill) return `<section class="simple-section">${simpleEmpty('Bill unavailable')}<a href="${esc(backUrl)}">${backLabel}</a></section>`;
+    const original = customer ? '#/bills/' + encodedId : '#/purchases?id=' + encodedId;
+    return `<section class="simple-section">
+      <div class="simple-section-head">
+        <div><div class="ops-record-name"><h2>${esc(bill.invoiceNo || bill.id)}</h2>${billStatus(bill)}</div>
+          <p class="simple-help">${esc(bill.partyName)} · ${esc(fmtDate(bill.date))}</p></div>
+        <a class="btn btn-sm" href="${esc(backUrl)}">${backLabel}</a>
+      </div>
+      <div class="simple-facts">
+        <div><span>Bill total</span><b>${money2(bill.total)}</b></div>
+        <div><span>Paid</span><b>${money2(bill.paid)}</b></div>
+        <div><span>Credit notes</span><b>${money2(bill.creditTotal)}</b></div>
+        <div><span>${amountLabel(bill)}</span><b>${money2(Math.abs(bill.outstanding))}</b></div>
+        <div><span>Due date</span><b>${esc(dateLabel(bill))}</b></div>
+      </div>
+      <div class="btn-row record-detail-actions">
+        ${writable && bill.outstanding > 0 ? `<button type="button" class="btn btn-primary" data-pay>${customer ? 'Money received' : 'Record payment'}</button>` : ''}
+        ${writable && customer ? '<button type="button" class="btn" data-due>Set payment due date</button>' : ''}
+        ${writable && !customer ? '<button type="button" class="btn" data-credit>Add supplier credit note</button>' : ''}
+        <a class="btn" href="${esc(original)}">View original bill</a>
+        <a class="btn" href="${esc(accountLink(bill.partyId))}">Open account statement</a>
+        ${customer ? `<a class="btn" href="#/invoice/${encodedId}" target="_blank" rel="noopener">Print invoice</a>` : ''}
+      </div>
+    </section>`;
+  }
+
+  const listFilter = select('Show', 'due', dueGroups.map(([key, label]) => option(key, label, dueGroup[0])).join(''));
+  const actions = statement ? '<button class="btn" data-print>Print statement</button><button class="btn" data-export>Download statement (CSV)</button>'
+    : view === 'directory' ? '<button class="btn" data-export>Download all balances (CSV)</button>' : '';
+  renderWorkspace(root, `<div class="simple-page ops-workspace" data-workspace="accounts">
+    ${simpleHeader('Accounts', 'Track customer balances, supplier payments and account statements.', actions)}
+    ${workspaceToolbar(tabs(sections.map(([key, label]) => ({ key, label, href: accountUrl(type, key) })), view),
+      select('Account type', 'accountType', option('customer', 'Customers', type) + option('supplier', 'Suppliers', type)))}
+    ${billId ? billPage() : statement ? statementPage() : view === 'overview' ? overview() : view === 'directory' ? directory()
+      : accountList('Bills and balances', 'Find a name or bill', listFilter, billRows(dueGroup[2]), 'No bills in this group')}
+  </div>`);
+
+  bindSearch(root, '#account-search', '[data-account-row]');
+  root.querySelector('[name=accountType]').onchange = event => { location.hash = accountUrl(event.target.value, view); };
+  root.querySelector('[name=balance]')?.addEventListener('change', event => {
+    location.hash = accountUrl(type, 'directory', event.target.value === 'all' ? {} : { balance: event.target.value });
+  });
+  root.querySelector('[name=due]')?.addEventListener('change', event => {
+    location.hash = accountUrl(type, 'bills', event.target.value === 'open' ? {} : { due: event.target.value });
+  });
+  root.querySelector('[data-export]')?.addEventListener('click', () => exported(() =>
+    downloadCsv('/api/accounts/export?' + params, `sithee-${type}-${id ? 'statement' : 'balances'}.csv`)));
+  root.querySelector('[data-print]')?.addEventListener('click', () => {
+    root.querySelector('[data-history]').open = true;
+    window.print();
+  });
   root.querySelector('#statement-period')?.addEventListener('submit', event => {
-    event.preventDefault(); const values = Object.fromEntries(new FormData(event.target));
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(event.target));
     if (values.from && values.to && values.from > values.to) return toast('Choose an end date after the start date.', 'err');
-    location.hash = base + '&id=' + encodeURIComponent(id) + '&' + new URLSearchParams(values);
+    location.hash = accountLink(id) + '&' + new URLSearchParams(values);
   });
-  root.querySelectorAll('[data-pay]').forEach(button => button.onclick = () => paymentDialog(type, documents.find(bill => bill.id === button.dataset.pay), refresh));
-  root.querySelectorAll('[data-credit]').forEach(button => button.onclick = () => creditDialog(documents.find(bill => bill.id === button.dataset.credit), refresh));
-  root.querySelectorAll('[data-due]').forEach(button => button.onclick = () => {
-    const bill = documents.find(bill => bill.id === button.dataset.due);
-    formModal({ title: 'When should this bill be paid?', submit: 'Save due date', body: `<p class="simple-form-help">${esc(bill.invoiceNo || bill.id)} · ${esc(bill.partyName)}</p>${field('Payment due date', 'dueDate', bill.dueDate || todayISO(), 'date', 'required')}`,
-      onSubmit: async values => { await put('/api/accounts/due-date/' + bill.id, values); toast('Payment due date saved'); await refresh(); } });
-  });
+  root.querySelector('[data-pay]')?.addEventListener('click', () => paymentDialog(type, bill, refresh));
+  root.querySelector('[data-credit]')?.addEventListener('click', () => creditDialog(bill, refresh));
+  root.querySelector('[data-due]')?.addEventListener('click', () => formModal({
+    title: 'When should this bill be paid?', submit: 'Save due date',
+    body: `<p class="simple-form-help">${esc(bill.invoiceNo || bill.id)} · ${esc(bill.partyName)}</p>
+      ${field('Payment due date', 'dueDate', bill.dueDate || todayISO(), 'date', 'required')}`,
+    onSubmit: async values => {
+      await put('/api/accounts/due-date/' + encodeURIComponent(bill.id), values);
+      toast('Payment due date saved');
+      await refresh();
+    }
+  }));
 }

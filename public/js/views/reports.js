@@ -3,7 +3,7 @@ import {
   activityPeriodSelect, bindSearch, esc, exported, field, icon, kpi, money2, option, qty, renderWorkspace,
   select, signedMoney, simpleEmpty, simpleHeader, tabs, toast, todayISO, workspaceToolbar
 } from '../operations-ui.js';
-import { activityPeriod, activityPeriods } from '../operations-overview.js';
+import { activityPeriod, activityPeriods, previousActivityRange } from '../operations-overview.js';
 import { fmtDate } from '../ui.js';
 import { inventoryUrl, movementLabels, stockStatus } from './inventory-dashboard.js';
 
@@ -61,7 +61,30 @@ function reportDisclosure(label, body) {
   return `<details class="ops-panel report-disclosure"><summary>${label}</summary>${body}</details>`;
 }
 
-function overviewReport({ summary, inventory }) {
+function compareActivity(summary, dates, previous, previousDates) {
+  const heading = '<h2>Compare activity</h2>';
+  let content;
+  if (!previousDates) {
+    const { from, to } = activityPeriod(todayISO(), 'month');
+    content = `<div class="report-disclosure-body"><a class="btn btn-sm" href="${esc(reportUrl('overview', { from, to }))}">Compare this month</a></div>`;
+  } else if (!previous) {
+    content = '<p class="ops-panel-empty">Previous period totals are unavailable.</p>';
+  } else {
+    content = `<p class="report-note report-compare-note">Previous period · ${fmtDate(previousDates.from)} to ${fmtDate(previousDates.to)}</p>
+      <ul class="ops-panel-list report-compare-list">${[
+        ['Sales bills', 'salesTotal', 'sales'], ['Purchases received', 'purchaseTotal', 'purchases']
+      ].map(([label, key, tab]) => {
+        const difference = (Math.round(summary[key] * 100) - Math.round(previous[key] * 100)) / 100;
+        return `<li class="purchase-queue-row"><div class="purchase-row-info">
+          <h3><a href="${esc(reportUrl(tab, dates))}">${label}</a></h3>
+          <p>${money2(previous[key])} in the previous period</p>
+        </div><strong>${difference === 0 ? 'No change' : (difference > 0 ? '+' : '−') + money2(Math.abs(difference))}</strong></li>`;
+      }).join('')}</ul>`;
+  }
+  return `<section class="ops-panel"><header class="ops-panel-head">${heading}</header>${content}</section>`;
+}
+
+function overviewReport({ summary, inventory }, dates, previous, previousDates) {
   const lowStock = inventory.filter(product => product.low_stock);
   return `<div class="kpi-grid ops-metrics">
     ${kpi('Sales bills', money2(summary.salesTotal), count(summary.salesCount, 'posted bill') + ' · Including GST')}
@@ -74,6 +97,7 @@ function overviewReport({ summary, inventory }) {
       <ul class="ops-panel-list report-summary-list">
         <li><span>Money received from customers</span><strong>${money2(summary.receipts)}</strong></li>
         <li><span>Money paid to suppliers</span><strong>${money2(summary.payments)}</strong></li>
+        <li><span>Net receipts less supplier payments</span><strong>${signedMoney(summary.receipts - summary.payments)}</strong></li>
       </ul>
     </section>
     <section class="ops-panel">
@@ -82,6 +106,7 @@ function overviewReport({ summary, inventory }) {
         `<li><span>${esc(product.name)}</span><strong>${quantity(product.quantity, product.unit)} left</strong></li>`).join('')}</ul>` :
         '<p class="ops-panel-empty">No products are at or below their warning level.</p>'}
     </section>
+    ${compareActivity(summary, dates, previous, previousDates)}
   </div>
   ${reportDisclosure('More money totals', `<div class="report-disclosure-body">
     ${reportFacts([
@@ -175,8 +200,12 @@ export async function render(root, ctx) {
   const from = ctx.query.from || '', to = ctx.query.to || '', month = ctx.query.month || '';
   const dates = { ...(from && { from }), ...(to && { to }) };
   const query = new URLSearchParams(dates);
-  const gst = tab === 'gst';
-  const data = await get(gst ? '/api/reports/gst' : '/api/reports/operations?' + query);
+  const gst = tab === 'gst', overview = tab === 'overview';
+  const previousDates = overview ? previousActivityRange(from, to) : null;
+  const [data, previous] = await Promise.all([
+    get(gst ? '/api/reports/gst' : '/api/reports/operations?' + query),
+    previousDates ? get('/api/reports/operations?' + new URLSearchParams(previousDates)).catch(() => null) : null
+  ]);
   if (location.hash !== requestedHash) return;
 
   const today = todayISO();
@@ -189,8 +218,9 @@ export async function render(root, ctx) {
     ? select('Invoice month', 'gst-month', option('', 'All months', month) +
       data.months.map(item => option(item.key, item.label, month)).join(''))
     : `${activityPeriodSelect(period, period === 'custom' ? option('custom', 'Custom range', period) : '')}
-      <button type="button" class="btn btn-sm" data-custom-dates aria-expanded="false" aria-controls="report-period">Custom dates</button>`;
-  const dateForm = `<form id="report-period" class="report-period-form no-print" hidden>
+      ${overview ? `<a class="btn btn-sm" href="${esc(reportUrl('sales', dates, month) + '&customDates=1')}">Custom report dates</a>`
+        : `<button type="button" class="btn btn-sm" data-custom-dates aria-expanded="${ctx.query.customDates === '1'}" aria-controls="report-period">Custom dates</button>`}`;
+  const dateForm = `<form id="report-period" class="report-period-form no-print" ${ctx.query.customDates === '1' ? '' : 'hidden'}>
     ${field('From', 'from', from, 'date')}${field('To', 'to', to, 'date')}
     <button class="btn btn-primary btn-sm" type="submit">Apply dates</button>
   </form>`;
@@ -201,20 +231,21 @@ export async function render(root, ctx) {
     case 'purchases': content = purchaseReport(data); break;
     case 'inventory': content = inventoryReport(data); break;
     case 'gst': content = gstReport(data.months.filter(item => !month || item.key === month)); break;
-    default: content = overviewReport(data);
+    default: content = overviewReport(data, dates, previous?.summary, previousDates);
   }
 
   renderWorkspace(root, `<div class="simple-page ops-workspace reports-workspace" data-workspace="reports">
-    ${simpleHeader('Reports', 'Review sales, purchases, stock, and GST.',
-      `<button type="button" class="btn" data-refresh>Refresh numbers</button><button type="button" class="btn btn-primary" data-export${gst ? ' aria-describedby="report-export-note"' : ''}>Download CSV</button>`)}
+    ${simpleHeader('Reports', 'Review sales, purchases, stock, and GST.', overview ? '' :
+      `<button type="button" class="btn" data-refresh>Refresh numbers</button>${tab === 'sales' ? '<button type="button" class="btn" data-summary-export>Download overview CSV</button>' : ''}
+      <button type="button" class="btn btn-primary" data-export${gst ? ' aria-describedby="report-export-note"' : ''}>Download CSV</button>`)}
     ${workspaceToolbar(navigation, controls)}
-    ${gst ? '' : `${dateForm}<p class="report-note report-date-caption">Showing ${esc(dateLabel)}</p>`}
+    ${gst ? '' : `${overview ? '' : dateForm}<p class="report-note report-date-caption">Showing ${esc(dateLabel)}</p>`}
     ${content}
     <p id="report-export-note" class="report-note report-footer">${gst ? 'The full sales register export includes every sales record. The month filter applies to this summary.' : 'Stock and account balances are current. Sales, purchases, payments and credit notes use the chosen activity dates.'}</p>
   </div>`);
 
   bindSearch(root, '#report-search', '[data-report-card]');
-  root.querySelector('[data-refresh]').onclick = () => render(root, ctx).catch(error => toast(error.message, 'err'));
+  root.querySelector('[data-refresh]')?.addEventListener('click', () => render(root, ctx).catch(error => toast(error.message, 'err')));
   root.querySelector('[name=gst-month]')?.addEventListener('change', event => {
     location.hash = reportUrl(tab, dates, event.target.value);
   });
@@ -238,8 +269,10 @@ export async function render(root, ctx) {
     location.hash = reportUrl(tab, range.from ? { from: range.from, to: range.to } : {}, month);
   });
   const exportReport = type => '/api/reports/operations/export?' + new URLSearchParams({ type, ...dates });
-  root.querySelector('[data-export]').onclick = () => exported(() =>
-    downloadCsv(gst ? '/api/reports/export' : exportReport(exportType), 'sithee-' + exportType + '.csv'));
+  root.querySelector('[data-export]')?.addEventListener('click', () => exported(() =>
+    downloadCsv(gst ? '/api/reports/export' : exportReport(exportType), 'sithee-' + exportType + '.csv')));
+  root.querySelector('[data-summary-export]')?.addEventListener('click', () => exported(() =>
+    downloadCsv(exportReport('summary'), 'sithee-summary.csv')));
   root.querySelector('[data-movements]')?.addEventListener('click', () => exported(() =>
     downloadCsv(exportReport('movements'), 'sithee-stock-changes.csv')));
 }

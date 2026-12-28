@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import gst from '../src/util.js';
 
 const overviewModule = await readFile(new URL('../public/js/operations-overview.js', import.meta.url), 'utf8');
-const { purchaseMatches, purchaseOverview } = await import('data:text/javascript;base64,' + Buffer.from(overviewModule).toString('base64'));
+const { dueInWeek, previousActivityRange, purchaseMatches, purchaseOverview } = await import('data:text/javascript;base64,' + Buffer.from(overviewModule).toString('base64'));
 
 test('purchase overview separates current balances from dated activity', () => {
   const today = '2026-11-11';
@@ -45,6 +45,20 @@ test('purchase overview separates current balances from dated activity', () => {
   const shortPeriod = purchaseOverview(fixture, today, 'today');
   assert.equal(shortPeriod.paymentTotal, 30);
   assert.equal(shortPeriod.outstanding, result.outstanding);
+});
+
+test('overview date shortcuts handle boundary days and exclude received deliveries', () => {
+  const today = '2026-01-03';
+  assert.deepEqual(previousActivityRange('2026-01-01', today), { from: '2025-12-29', to: '2025-12-31' });
+  assert.deepEqual(previousActivityRange(today, today), { from: '2026-01-02', to: '2026-01-02' });
+  assert.equal(previousActivityRange('', today), null);
+  assert.equal(previousActivityRange(today, '2026-01-02'), null);
+  assert.ok(dueInWeek(today, today) && dueInWeek('2026-01-10', today));
+  assert.ok(!dueInWeek('', today) && !dueInWeek('2026-01-11', today));
+  const draft = { status: 'draft', purchase_date: '2025-12-27' };
+  assert.ok(purchaseMatches(draft, 'waiting-week', today));
+  assert.equal(purchaseMatches({ ...draft, purchase_date: '2025-12-28' }, 'waiting-week', today), false);
+  assert.equal(purchaseMatches({ ...draft, status: 'received' }, 'waiting-week', today), false);
 });
 
 test('operations: purchases, stock, sales, accounts, reports and persistence', async t => {

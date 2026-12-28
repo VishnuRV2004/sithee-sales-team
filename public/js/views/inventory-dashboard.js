@@ -62,7 +62,23 @@ function panel(title, href, link, body) {
   </section>`;
 }
 
-export function inventoryDashboard(products, { counts, recent }, period, writable) {
+export function draftQuantities(drafts) {
+  const incoming = new Map();
+  for (const draft of drafts || []) {
+    for (const item of draft.items) {
+      const id = Number(item.productId);
+      incoming.set(id, (incoming.get(id) || 0) + Math.round(item.qty * 1000));
+    }
+  }
+  return incoming;
+}
+
+export function reorderShortage(product, draftUnits) {
+  return (Math.round((product.reorder_level - product.quantity) * 1000) - draftUnits) / 1000;
+}
+
+export function inventoryDashboard(products, { counts, recent }, period, drafts) {
+  const incoming = draftQuantities(drafts);
   const tracked = products.filter(product => product.tracked);
   const low = tracked.filter(product => product.low_stock)
     .sort((a, b) => Number(a.quantity > 0) - Number(b.quantity > 0) || a.name.localeCompare(b.name));
@@ -78,10 +94,16 @@ export function inventoryDashboard(products, { counts, recent }, period, writabl
   ];
   const lowRows = low.slice(0, 5).map(product => {
     const [status, tone] = stockStatus(product);
+    const draftUnits = incoming.get(product.id) || 0;
+    const shortage = reorderShortage(product, draftUnits);
+    const id = encodeURIComponent(product.id);
+    const showDrafts = draftUnits
+      ? `<a href="#/purchases?tab=bills&amp;status=draft&amp;product=${id}">${unitCount(draftUnits / 1000, product.unit)} on drafts</a>`
+      : '';
     return `<li class="stock-dashboard-row">
-      <div><h3>${esc(product.name)}</h3><p>Warning at ${unitCount(product.reorder_level, product.unit)}</p></div>
+      <div><h3>${esc(product.name)}</h3><p>Warning at ${unitCount(product.reorder_level, product.unit)}${showDrafts ? ' · ' + showDrafts : ''}${drafts && shortage > 0 ? ' · ' + unitCount(shortage, product.unit) + ' still short' : ''}</p></div>
       <div class="stock-dashboard-end"><strong>${unitCount(product.quantity, product.unit)}</strong><span class="pill ${tone}">${status}</span>
-        ${writable ? `<button type="button" class="btn stock-quick-action" data-adjust="${esc(product.id)}">Update stock</button>` : ''}</div>
+        <a class="ops-panel-link" href="${esc(inventoryUrl('stock', { period, productId: product.id }))}">Open stock record ${icon('chevron')}</a></div>
     </li>`;
   }).join('');
   const recentRows = recent.map(movement => `<li class="stock-dashboard-row">
