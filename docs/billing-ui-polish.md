@@ -79,3 +79,31 @@ The shared billing desk is role-aware. Login 1 shows all customers and replaces 
 Validation: 37 billing/history/regeneration/locality tests, 11 operations tests, 2 preview tests and 60 isolated API assertions passed. Browser checks verified B2B/B2C switching, IRN disabling for an unregistered buyer, zero AI controls in Login 1, both sandbox document dialogs, direct posting and the main History filter layout. At 1280×720 both columns and the payment/footer controls fit the viewport.
 
 The Login 1 API regression test uses a temporary SQLite database and runs as part of `npm run test:regeneration`. Browser verification used a separate sandbox database, preserving existing sales records. Local databases, attachments and credentials are excluded from the PR.
+
+## Payment-to-print workflow
+
+The item table now shows product, quantity, rate, fixed GST and total. HSN and units remain in the underlying bill and invoice. Payment confirmation opens a native print-preview dialog with only the applicable document actions, sales completion and Print / Save PDF. Generated documents and completed sales refresh the invoice while keeping the preview open. Billing messages use neutral sales wording.
+
+Browser checks covered registered-buyer IRN and e-way generation followed by sales completion, a small unregistered full-credit bill with neither document action, and an interstate unregistered card bill with only e-way generation. Enter still focuses product search. All 11 operations tests, 2 billing preview tests, 37 workflow tests and 60 isolated API assertions passed.
+
+The billing page no longer shows Undo/Redo controls or native spinner arrows in quantity/rate inputs. Existing edit-version records remain intact. The e-invoice result dialog now displays the saved active invoice's QR beside its IRN and acknowledgement details, using the same authenticated QR endpoint as the printable invoice. Browser verification confirmed a loaded 224px QR, no Undo/Redo buttons and text-field styling for the numeric inputs; the two billing preview tests and JavaScript syntax check passed.
+
+## E-way bill printing
+
+Invoice printing includes e-way references and status regardless of whether an IRN exists. The optional e-way copy has its own preview and print route, uses recorded generation details, and includes an authenticated ERP details QR. QR content identifies itself as ERP data and stays separate from the signed e-invoice code. Updated transport, validity and cancellation status are reflected; sandbox copies are explicitly marked. No automatic printing is added.
+
+Browser verification covered the combined B2B invoice, switching to and from the e-way preview, the result-popup Print E-way Bill action, an unregistered interstate bill with e-way but no IRN, and the standalone print page. The sample transport sheet was 803px tall at an 820px sheet width and its QR loaded. Validation passed: 5 billing/QR tests, 11 operations tests, 37 workflow tests and 60 isolated API assertions, plus frontend syntax and whitespace checks.
+
+## Main-workspace history editing
+
+History now starts on All bills in the main workspace, while preparation keeps its Drafts default. Edit and View tooltips explain reopening and document/workspace restrictions. Both workspaces use the same editor and reopening API; issued documents, account settlements and workspace ownership retain their existing locks.
+
+A browser round trip reopened a completed main-workspace bill, changed customer, products, quantities, rates, discount and payment, and completed it again under the same number. History showed one updated record. The isolated API regression test also verifies posted-count reconciliation, saved versions, payment re-confirmation and the IRN editing lock. All 39 workflow tests passed, including 8 main-billing/history tests. Test records were confined to the separate sandbox database.
+
+## Shared automatic sales on invoice printing
+
+Both workspaces now open History on All bills and share the same compact product, fixed-GST, payment, QR and e-way print features. Preparation keeps its B2C customer scope and AI actions; main billing keeps both customer types and one-click IRN generation. Billing and History no longer show manual approval/add-to-sales buttons.
+
+Confirmed invoice printing uses the existing idempotent sales endpoint, reloads the final issued invoice, then opens the browser print dialog. A missing or expired required document prevents final printing. Unconfirmed drafts, deleted records and another workspace's drafts do not auto-post, and reprints do not create another sale. The e-way-only transport print remains separate. The UI states that the sale is saved before the browser dialog, since physical printing and cancellation cannot be distinguished.
+
+Browser checks generated a registered buyer's IRN with one click and saved its sale once through printing. A preparation bill with UPI paid now and a credit remainder also appeared once in the shared sales register. Validation passed: 10 billing/QR/print-completion tests, 39 workflow tests, 11 operations tests and 60 isolated API assertions. All browser test transactions remained in the separate sandbox database.

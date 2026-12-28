@@ -15,7 +15,7 @@
     "test:regeneration": "node --test tests/regeneration-test.mjs tests/einvoice-locality-test.mjs tests/presentation-test.mjs tests/eway-threshold-test.mjs tests/billing-desk-test.mjs tests/bill-history-test.mjs tests/login1-billing-test.mjs",
     "test:operations": "node --test tests/operations-test.mjs",
     "test:api:isolated": "node tests/run-api-isolated.mjs",
-    "test:billing": "node --test tests/billing-preview-test.mjs"
+    "test:billing": "node --test tests/billing-preview-test.mjs tests/eway-print-test.mjs tests/invoice-completion-test.mjs"
   },
   "license": "UNLICENSED"
 }

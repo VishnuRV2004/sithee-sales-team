@@ -1,6 +1,7 @@
 /* Printable GST tax invoice with IRN and signed QR. */
 
 import { get } from "../api.js";
+import { savesSaleOnPrint, missingInvoiceDocuments, saveSaleForInvoicePrint } from "../invoice-completion.js";
 import {
   esc, money, money2, fmtDate, fmtDateTime, icon, amountInWords
 } from "../ui.js";
@@ -19,6 +20,7 @@ export async function render(root, ctx) {
   const states = ctx.state.meta?.states || {};
   const posted = b.status === "posted";
   const hasIrn = b.irn && b.irnStatus === "ACT";
+  const autoSale = savesSaleOnPrint(b, ctx.state.user.role), missing = missingInvoiceDocuments(b);
 
   const items = b.items.map((it, i) => `
     <tr>
@@ -41,9 +43,12 @@ export async function render(root, ctx) {
         <a class="btn btn-sm" href="#/bills/${b.id}">${icon("arrowRight")} Back to record</a>
         <div class="btn-row">
           ${!posted ? `<span class="pill warn">Draft — not an issued invoice</span>` : `<span class="pill ok">Posted invoice</span>`}
-          <button class="btn btn-primary" id="print-btn">${icon("print")} Print / Save PDF</button>
+          <button class="btn btn-primary" id="print-btn" ${autoSale && missing.length ? "disabled" : ""}>${icon("print")} ${autoSale ? "Print & save sale" : posted ? "Print / Save PDF" : "Print draft"}</button>
+          ${b.ewbNo ? `<a class="btn" href="#/eway-bill/${encodeURIComponent(b.id)}">${icon("truck")} Print E-way Bill</a>` : ""}
         </div>
       </div>
+      ${autoSale ? `<p class="no-print tiny muted mb-2">${missing.length ? `Generate ${missing.map(esc).join(" and ")} before printing the final invoice` : "Printing saves the sale before opening the browser dialog"}</p>` : ""}
+      <p id="invoice-print-error" class="form-error no-print" role="alert" hidden></p>
 
       <div class="invoice-sheet">
         ${!posted ? `<div class="inv-watermark"><span>DRAFT</span></div>` : ""}
@@ -67,6 +72,7 @@ export async function render(root, ctx) {
           </div>
         </div>
 
+        ${b.ewbNo ? `<section class="inv-eway-summary" aria-label="E-way bill details"><div><span>E-way bill number</span><b>${esc(b.ewbNo)}</b></div><div><span>Generated on (IST)</span><b>${fmtDateTime(b.ewbDt, true)}</b></div><div><span>Valid until (IST)</span><b>${fmtDateTime(b.ewbValidTill, true)}</b></div><div><span>Status</span><b>${b.ewbStatus === "CNL" ? "Cancelled" : b.ewbExpired ? "Expired" : esc(b.ewbStatus === "ACT" ? "Active" : b.ewbStatus || "Unknown")}</b></div></section>` : ""}
         <div class="inv-parties">
           <div class="party">
             <h4>Sold by (supplier)</h4>
@@ -115,10 +121,10 @@ export async function render(root, ctx) {
             ${b.paymentPlan ? `<br>Payment allocation: ${b.paymentPlan.parts.map(p => `${esc(p.method.toUpperCase())} ${money2(p.amount)}${p.reference ? " (" + esc(p.reference) + ")" : ""}`).join(" · ")}` : ""}
             ${b.paymentPlan?.cashReceived !== undefined ? `<br>Cash received: ${money2(b.paymentPlan.cashReceived)} · Change: ${money2(b.paymentPlan.cashChange)}` : ""}
           </div>
-          <div class="inv-qr">
+          ${hasIrn || b.assessment.einvRequired ? `<div class="inv-qr">
             ${hasIrn ? `<img src="/api/bills/${b.id}/qr.svg" alt="GST e-invoice signed QR">
               <small>Signed QR — verify at einvoice1.gst.gov.in</small>` : `<div class="tiny muted" style="width:130px;padding:40px 8px;text-align:center">Signed QR is added when the IRN is generated.</div>`}
-          </div>
+          </div>` : ""}
           <div class="inv-sign">
             <b>For ${esc(c.tradeName || c.legalName)}</b><br>
             <span>Authorised signatory</span>
@@ -127,15 +133,27 @@ export async function render(root, ctx) {
         </div>
 
         ${hasIrn ? `<div class="inv-note">
-          <b>e-Invoice details:</b> IRN <span class="mono">${esc(b.irn)}</span> · Ack no. <span class="mono">${esc(b.ackNo)}</span> · Ack dt ${esc(b.ackDt)}${b.ewbNo ? ` · E-way bill ${esc(b.ewbNo)} valid till ${fmtDateTime(b.ewbValidTill)}` : ""}<br>
+          <b>e-Invoice details:</b> IRN <span class="mono">${esc(b.irn)}</span> · Ack no. <span class="mono">${esc(b.ackNo)}</span> · Ack dt ${esc(b.ackDt)}<br>
           This is a computer-generated invoice. IRN is obtained from the GSTN Invoice Registration Portal and the signed QR is embedded.
-        </div>` : `<div class="inv-note">This invoice is not yet registered with the IRP. IRN and signed QR are added after generation.</div>`}
+        </div>` : b.assessment.einvRequired ? `<div class="inv-note">This invoice is not yet registered with the IRP. IRN and signed QR are added after generation.</div>` : ""}
 
         ${b.creditNotes.length ? `<div class="inv-note"><b>Credit notes linked:</b> ${b.creditNotes.map(cn => `${esc(cn.cn_no)} (−${money(cn.amount)})`).join(", ")}</div>` : ""}
       </div>
     </div>`;
 
-  root.querySelector("#print-btn").onclick = () => window.print();
+  root.querySelector("#print-btn").onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const next = await saveSaleForInvoicePrint(b, ctx.state.user.role);
+      if (next !== b) { await ctx.refreshMeta(); await render(root, ctx); }
+      if (!root.querySelector(".invoice-sheet")) return;
+      window.print();
+    } catch (error) {
+      const message = root.querySelector("#invoice-print-error");
+      if (message) { message.textContent = error.message; message.hidden = false; }
+    } finally { button.disabled = false; }
+  };
 }
 
 function num2(n) { return (Math.round(Number(n) * 100) / 100).toString(); }

@@ -173,6 +173,8 @@ function serialize(row, ctx = {}) {
     ewbDt: row.ewb_dt,
     ewbValidTill: row.ewb_valid_till,
     ewbStatus: row.ewb_status,
+    ewbPayload: parseJson(row.ewb_payload, null),
+    ewbSimulated: parseJson(row.ewb_response, null)?.alert === "Generated via sandbox simulator",
     ewbActive,
     ewbExpired: !!ewbExpired,
     transporter,
@@ -632,7 +634,7 @@ function addToSales(id, input, user) {
   if (row.status === "posted") return serialize(row);
   requireReviewedPayment(row);
   if (input.expectedUpdatedAt && input.expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before adding it to sales");
-  if (["preparing", "awaiting"].includes(row.status)) approveBill(id, `Approved in ${user.role === "l1" ? "Login 1" : "Login 2"} for shared sales`, user);
+  if (["preparing", "awaiting"].includes(row.status)) approveBill(id, "Approved for shared sales", user);
   return postBill(id, user);
 }
 

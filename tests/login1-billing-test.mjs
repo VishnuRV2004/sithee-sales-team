@@ -56,12 +56,48 @@ test("Login 1 shared billing desk: B2B, B2C, documents, history and role boundar
       await request(`/api/bills/${bill.id}/irn`, "POST", {}, 400);
       await change("add-to-sales"); assert.equal(bill.irn, null); assert.equal(bill.status, "posted");
     });
+    await t.test("Login 1 history reopens a completed bill for full edits and reposts it exactly once", async () => {
+      const postedId = bill.id, invoiceNo = bill.invoiceNo;
+      const postedCount = (await request("/api/bills?status=posted")).bills.length;
+      const otherCustomer = meta.customers.find(c => !c.gstin && c.id !== unregistered.id);
+      assert.ok(otherCustomer); assert.equal(bill.canReopen, true);
+      await change("reopen"); assert.equal(bill.status, "preparing"); assert.equal(bill.paymentPlan.needsReview, true);
+      assert.equal((await request("/api/bills?status=posted")).bills.length, postedCount - 1);
+      const extra = { ...item, description: "Additional history product", qty: 2, rate: 15 };
+      bill = (await request(`/api/bills/${bill.id}`, "PUT", { expectedUpdatedAt: bill.updatedAt, customerId: otherCustomer.id, items: [{ ...item, qty: 3, rate: 25 }, extra], discount: 5, invoiceDate: bill.invoiceDate })).bill;
+      assert.equal(bill.customerId, otherCustomer.id); assert.equal(bill.items.length, 2); assert.equal(bill.discount, 5);
+      bill = (await request(`/api/bills/${bill.id}`, "PUT", { expectedUpdatedAt: bill.updatedAt, items: [{ ...extra, qty: 4, rate: 30 }], discount: 10 })).bill;
+      assert.equal(bill.items.length, 1); assert.equal(bill.items[0].qty, 4); assert.equal(bill.items[0].rate, 30);
+      await request(`/api/bills/${bill.id}/add-to-sales`, "POST", {}, 400);
+      bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "split", parts: [{ method: "cash", amount: 20 }, { method: "upi", amount: bill.total - 20 }], cashReceived: 50 })).bill;
+      await change("add-to-sales"); assert.equal(bill.status, "posted"); assert.equal(bill.id, postedId); assert.equal(bill.invoiceNo, invoiceNo);
+      assert.equal(bill.paymentPlan.method, "split"); assert.equal(bill.paymentPlan.needsReview, false);
+      const posted = (await request("/api/bills?status=posted")).bills;
+      assert.equal(posted.length, postedCount); assert.equal(posted.filter(b => b.id === postedId).length, 1);
+      const versions = (await request(`/api/bills/${postedId}/versions`)).versions;
+      assert.ok(versions.some(v => v.before.status === "posted" && v.after.status === "preparing"));
+      assert.ok(versions.some(v => JSON.parse(v.before.items).length === 2 && JSON.parse(v.after.items).length === 1));
+    });
+    await t.test("Login 1 history preserves the issued-document editing lock", async () => {
+      const issued = (await request(`/api/bills/${originalMain}`)).bill;
+      assert.equal(issued.canReopen, false); assert.match(issued.editBlockedReason, /IRN/);
+      await request(`/api/bills/${originalMain}/reopen`, "POST", { expectedUpdatedAt: issued.updatedAt }, 400);
+      assert.equal((await request(`/api/bills/${originalMain}`)).bill.status, "posted");
+    });
     await t.test("Login 1 validates both required documents on larger registered sales", async () => {
       bill = (await request("/api/bills", "POST", { customerId: registered.id, items: [{ ...item, qty: 10000 }] }, 201)).bill;
       bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "card" })).bill;
       await change("approve"); await change("irn");
       await request(`/api/bills/${bill.id}/add-to-sales`, "POST", {}, 400);
       await change("ewb", { transporter: { name: "Main billing transport", vehicle: "TN01AB1234", distance: 15, mode: "1" } });
+      assert.equal(bill.ewbPayload.docNo, bill.invoiceNo);
+      assert.equal(bill.ewbPayload.totInvValue, bill.total);
+      assert.equal(bill.ewbSimulated, true);
+      const qrPath = `http://127.0.0.1:${port}/api/bills/${bill.id}/eway-qr.svg`;
+      assert.equal((await fetch(qrPath)).status, 401);
+      const qr = await fetch(qrPath, { headers: { cookie } });
+      assert.equal(qr.status, 200); assert.match(qr.headers.get("content-type"), /image\/svg\+xml/);
+      assert.match(await qr.text(), /E-way bill details/);
       await change("add-to-sales"); assert.equal(bill.status, "posted");
     });
     await t.test("Login 1 drafts support all field changes, undo/redo and recoverable deletion", async () => {
