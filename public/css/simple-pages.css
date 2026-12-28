@@ -278,11 +278,6 @@
   padding: 10px 12px; margin-bottom: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
 }
 .reports-workspace .report-period-form :is(.input, .btn) { min-height: 36px; padding-block: 5px; font-size: 13px; }
-.report-summary-list li {
-  display: flex; justify-content: space-between; align-items: baseline; gap: 5px 12px;
-  padding: 9px 0; font-size: 13px;
-}
-.report-summary-list strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .report-records { margin-block: 12px; }
 .reports-workspace .report-row:not(:has(.ops-record-actions)) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .report-disclosure { margin-top: 12px; }
@@ -334,8 +329,70 @@
 }
 .record-detail-actions { margin-top: 12px; }
 .accounts-queue .ops-attention-links { padding: 9px 14px; border-bottom: 1px solid var(--border); }
-.report-compare-note { margin: 8px 14px; }
-.report-compare-list > li > strong { text-align: right; font-variant-numeric: tabular-nums; }
+.report-overview-panels { align-items: stretch; }
+.report-overview-metrics .kpi:last-child { grid-column: auto; }
+.report-overview-metrics .kpi-value { overflow-wrap: anywhere; }
+.report-chart-key { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 11px 14px 0; color: var(--ink-2); font-size: 11.5px; }
+.report-chart-key > span::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-inline-end: 6px; border-radius: 2px; background: var(--accent); }
+.report-chart-key > span + span::before, .report-column.previous { background: var(--border-strong); }
+.report-activity-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 12px 14px 0; }
+.report-activity-group { display: grid; justify-items: center; gap: 3px; font-size: 12px; text-align: center; }
+.report-activity-group > a { font-weight: 650; }
+.report-columns {
+  display: flex; justify-content: center; align-items: end; gap: 8px; width: 100%; height: 92px;
+  border-bottom: 1px solid var(--border-strong);
+  background: repeating-linear-gradient(to top, transparent 0 calc(33.333% - 1px), var(--border) calc(33.333% - 1px) 33.333%);
+}
+.report-column { width: min(28%, 38px); background: var(--accent); border-radius: 4px 4px 0 0; }
+.report-chart-value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.report-chart-value small { display: block; color: var(--ink-2); }
+.report-panel-foot { padding: 10px 14px; color: var(--ink-2); font-size: 11.5px; }
+.report-cash-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 14px 14px 10px; }
+.report-cash-facts div { padding: 10px; border-radius: 8px; background: var(--accent-soft); }
+.report-cash-facts div + div { background: var(--surface-3); }
+.report-cash-facts dt, .report-cash-net p { color: var(--ink-2); font-size: 11.5px; }
+.report-cash-facts dd { font-size: clamp(14px, 2vw, 21px); font-weight: 650; margin: 3px 0 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.report-cash-net { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 0 14px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.report-cash-net b, .report-insight-list li > strong, .report-stock-links strong { font-variant-numeric: tabular-nums; }
+.report-insight-list li > strong { font-size: 12px; }
+.report-stock-links { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.report-stock-links a { display: inline-flex; gap: 5px; align-items: center; min-height: 25px; }
+.report-stock-links strong { padding: 1px 6px; border-radius: 9px; background: var(--surface-3); }
+
+/* Accounts overview */
+.ops-workspace .accounts-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.accounts-metrics .kpi:last-child { grid-column: auto; }
+.accounts-metrics .kpi { min-width: 0; }
+.accounts-metrics .kpi-value { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.accounts-due-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.accounts-due-summary > a { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 11px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; font-size: 12px; color: var(--ink); }
+.accounts-due-summary > a:hover { background: var(--surface-2); border-color: var(--accent); text-decoration: none; }
+.accounts-due-summary small { display: block; color: var(--ink-2); margin-top: 2px; }
+.accounts-due-summary strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.accounts-panels { align-items: stretch; }
+.accounts-panels .purchase-queue-row > strong { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.accounts-panel-note { padding: 9px 14px; color: var(--ink-2); font-size: 11.5px; }
+.accounts-panel-meta { color: var(--ink-2); font-size: 11.5px; }
+.accounts-age-chart { display: flex; align-items: center; flex-wrap: wrap; gap: 18px; padding: 18px 14px 6px; }
+.accounts-age-ring { display: grid; place-items: center; width: 132px; aspect-ratio: 1; flex: 0 0 132px; border-radius: 50%; margin-inline: auto; }
+.accounts-age-ring > div { display: grid; place-content: center; text-align: center; width: 100px; aspect-ratio: 1; background: var(--surface); border-radius: 50%; }
+.accounts-age-ring strong { font-size: 26px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.accounts-age-ring span { font-size: 11px; color: var(--ink-2); }
+.accounts-age-legend { flex: 1 1 230px; list-style: none; margin: 0; padding: 0; }
+.accounts-age-legend li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; font-size: 11.5px; }
+.accounts-age-legend li > span { display: flex; align-items: center; gap: 6px; }
+.accounts-age-legend i { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.accounts-age-legend strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.accounts-ranked { list-style: none; margin: 0; padding: 0 14px; }
+.accounts-ranked li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 12px 0; font-size: 12px; }
+.accounts-ranked li + li { border-top: 1px solid var(--border); }
+.accounts-rank { display: grid; place-items: center; width: 26px; height: 26px; background: var(--surface-3); color: var(--ink-2); border-radius: 8px; font-size: 11px; }
+.accounts-ranked a { font-weight: 600; overflow-wrap: anywhere; }
+.accounts-ranked strong { font-variant-numeric: tabular-nums; }
+.accounts-ranked small { display: block; margin-top: 3px; color: var(--ink-2); font-size: 11px; }
+@container (max-width: 850px) { .ops-workspace .accounts-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 560px) { .accounts-due-summary { grid-template-columns: 1fr; gap: 8px; } }
+@container (max-width: 360px) { .ops-workspace .accounts-metrics { grid-template-columns: 1fr; } }
 
 /* Owner dashboard */
 .owner-section { margin-top: 18px; }

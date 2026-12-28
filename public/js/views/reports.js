@@ -62,58 +62,88 @@ function reportDisclosure(label, body) {
 }
 
 function compareActivity(summary, dates, previous, previousDates) {
-  const heading = '<h2>Compare activity</h2>';
-  let content;
-  if (!previousDates) {
-    const { from, to } = activityPeriod(todayISO(), 'month');
-    content = `<div class="report-disclosure-body"><a class="btn btn-sm" href="${esc(reportUrl('overview', { from, to }))}">Compare this month</a></div>`;
-  } else if (!previous) {
-    content = '<p class="ops-panel-empty">Previous period totals are unavailable.</p>';
-  } else {
-    content = `<p class="report-note report-compare-note">Previous period · ${fmtDate(previousDates.from)} to ${fmtDate(previousDates.to)}</p>
-      <ul class="ops-panel-list report-compare-list">${[
-        ['Sales bills', 'salesTotal', 'sales'], ['Purchases received', 'purchaseTotal', 'purchases']
-      ].map(([label, key, tab]) => {
-        const difference = (Math.round(summary[key] * 100) - Math.round(previous[key] * 100)) / 100;
-        return `<li class="purchase-queue-row"><div class="purchase-row-info">
-          <h3><a href="${esc(reportUrl(tab, dates))}">${label}</a></h3>
-          <p>${money2(previous[key])} in the previous period</p>
-        </div><strong>${difference === 0 ? 'No change' : (difference > 0 ? '+' : '−') + money2(Math.abs(difference))}</strong></li>`;
-      }).join('')}</ul>`;
-  }
-  return `<section class="ops-panel"><header class="ops-panel-head">${heading}</header>${content}</section>`;
+  const month = activityPeriod(todayISO(), 'month');
+  const series = [
+    ['Sales', 'salesTotal', 'sales'], ['Purchases', 'purchaseTotal', 'purchases']
+  ];
+  const scale = Math.max(1, ...series.flatMap(([, key]) => [summary[key], previous?.[key] ?? 0]));
+  return `<section class="ops-panel report-activity">
+    <header class="ops-panel-head"><h2>Sales and purchase activity</h2>
+      ${previousDates ? '' : `<a class="ops-panel-link" href="${esc(reportUrl('overview', { from: month.from, to: month.to }))}">Compare this month ${icon('chevron')}</a>`}
+    </header>
+    <div class="report-chart-key"><span>Selected dates</span>${previous
+      ? `<span>Previous period · ${fmtDate(previousDates.from)} to ${fmtDate(previousDates.to)}</span>` : ''}</div>
+    ${previousDates && !previous ? '<p class="ops-panel-empty">Previous period totals are unavailable.</p>' : ''}
+    <div class="report-activity-groups">${series.map(([label, key, tab]) => {
+      const values = previous ? [summary[key], previous[key]] : [summary[key]];
+      return `<div class="report-activity-group">
+        <div class="report-columns" aria-hidden="true">${values.map((value, index) =>
+          `<span class="report-column${index ? ' previous' : ''}" style="height:${Math.max(0, value / scale * 100)}%"></span>`
+        ).join('')}</div>
+        <a href="${esc(reportUrl(tab, dates))}">${label}</a>
+        <span class="report-chart-value"><strong>${money2(values[0])}</strong>${previous
+          ? `<small>Previous ${money2(values[1])}</small>` : ''}</span>
+      </div>`;
+    }).join('')}</div>
+    <p class="report-panel-foot">Posted sales and received purchase bills, including GST.</p>
+  </section>`;
 }
 
-function overviewReport({ summary, inventory }, dates, previous, previousDates) {
-  const lowStock = inventory.filter(product => product.low_stock);
-  return `<div class="kpi-grid ops-metrics">
+function overviewReport({ summary, inventory, salesProducts }, dates, previous, previousDates) {
+  const stockAlerts = inventory.filter(product => product.low_stock)
+    .sort((a, b) => Number(b.quantity <= 0) - Number(a.quantity <= 0) || a.name.localeCompare(b.name));
+  const productTotals = new Map();
+  for (const product of salesProducts) {
+    const key = JSON.stringify([product.name, product.unit]);
+    const total = productTotals.get(key);
+    if (total) {
+      total.quantity += product.quantity;
+      total.taxable += product.taxable;
+    } else {
+      productTotals.set(key, { ...product });
+    }
+  }
+  const topProducts = [...productTotals.values()].sort((a, b) => b.taxable - a.taxable).slice(0, 5);
+  const cashDifference = summary.receipts - summary.payments;
+  return `<div class="kpi-grid ops-metrics report-overview-metrics">
     ${kpi('Sales bills', money2(summary.salesTotal), count(summary.salesCount, 'posted bill') + ' · Including GST')}
     ${kpi('Purchases received', money2(summary.purchaseTotal), count(summary.purchaseCount, 'bill') + ' · Including GST')}
     ${kpi('Stock value now', money2(summary.stockValue), 'Current stock cost before GST')}
   </div>
-  <div class="ops-panels">
+  <div class="ops-panels report-overview-panels">
+    ${compareActivity(summary, dates, previous, previousDates)}
     <section class="ops-panel">
       <header class="ops-panel-head"><h2>Payments in and out</h2><a class="ops-panel-link" href="#/accounts">Open accounts ${icon('chevron')}</a></header>
-      <ul class="ops-panel-list report-summary-list">
-        <li><span>Money received from customers</span><strong>${money2(summary.receipts)}</strong></li>
-        <li><span>Money paid to suppliers</span><strong>${money2(summary.payments)}</strong></li>
-        <li><span>Net receipts less supplier payments</span><strong>${signedMoney(summary.receipts - summary.payments)}</strong></li>
-      </ul>
+      <dl class="report-cash-facts">
+        <div><dt>Customer receipts</dt><dd>${money2(summary.receipts)}</dd></div>
+        <div><dt>Supplier payments</dt><dd>${money2(summary.payments)}</dd></div>
+      </dl>
+      <div class="report-cash-net"><div><strong>Net recorded payments</strong><p>Customer receipts less supplier payments</p></div><b>${signedMoney(cashDifference)}</b></div>
+      <p class="report-panel-foot">Based on payment dates.</p>
     </section>
     <section class="ops-panel">
-      <header class="ops-panel-head"><h2>Low-stock alerts</h2><a class="ops-panel-link" href="${esc(inventoryUrl('stock', { status: 'low' }))}">Open inventory ${icon('chevron')}</a></header>
-      ${lowStock.length ? `<ul class="ops-panel-list report-summary-list">${lowStock.map(product =>
-        `<li><span>${esc(product.name)}</span><strong>${quantity(product.quantity, product.unit)} left</strong></li>`).join('')}</ul>` :
-        '<p class="ops-panel-empty">No products are at or below their warning level.</p>'}
+      <header class="ops-panel-head"><h2>Top products by sales</h2><a class="ops-panel-link" href="${esc(reportUrl('sales', dates))}">Sales report ${icon('chevron')}</a></header>
+      ${topProducts.length ? `<ul class="ops-panel-list report-insight-list">${topProducts.map(product =>
+        `<li class="purchase-queue-row"><div class="purchase-row-info"><h3>${esc(product.name)}</h3><p>${quantity(product.quantity, product.unit)} sold</p></div><strong>${money2(product.taxable)}</strong></li>`).join('')}</ul>
+        <p class="report-panel-foot">Sales before GST, grouped by product name and unit.</p>` : '<p class="ops-panel-empty">No posted product sales in these dates.</p>'}
     </section>
-    ${compareActivity(summary, dates, previous, previousDates)}
+    <section class="ops-panel">
+      <header class="ops-panel-head"><h2>Stock to check</h2><a class="ops-panel-link" href="${esc(inventoryUrl('stock', { status: 'low' }))}">Stock alerts ${icon('chevron')}</a></header>
+      <div class="report-stock-links"><a href="${esc(inventoryUrl('stock', { status: 'out' }))}">Out of stock <strong>${stockAlerts.filter(product => product.quantity <= 0).length}</strong></a>
+        <a href="${esc(inventoryUrl('stock', { status: 'untracked' }))}">Not counted yet <strong>${inventory.filter(product => !product.tracked).length}</strong></a></div>
+      ${stockAlerts.length ? `<ul class="ops-panel-list report-insight-list">${stockAlerts.slice(0, 4).map(product => {
+        const [label, tone] = stockStatus(product);
+        return `<li class="purchase-queue-row"><div class="purchase-row-info"><h3><a href="${esc(inventoryUrl('stock', { productId: product.id }))}">${esc(product.name)}</a></h3>
+          <p>${quantity(product.quantity, product.unit)} left · Warning level ${qty(product.reorder_level)}</p></div><strong class="pill ${tone}">${label}</strong></li>`;
+      }).join('')}</ul>` : '<p class="ops-panel-empty">No products are at or below their warning level.</p>'}
+    </section>
   </div>
   ${reportDisclosure('More money totals', `<div class="report-disclosure-body">
     ${reportFacts([
       ['Current net customer balance', signedMoney(summary.receivables)], ['Current net supplier balance', signedMoney(summary.payables)],
       ['Customer credit notes in these dates', money2(summary.salesCredits)], ['Supplier credit notes in these dates', money2(summary.purchaseCredits)]
     ])}
-    <p class="report-note">A negative account balance represents a credit. Sales and purchase totals compare bill activity. Profit requires a separate calculation.</p>
+    <p class="report-note">A negative account balance represents a credit.</p>
   </div>`)}`;
 }
 
@@ -218,8 +248,7 @@ export async function render(root, ctx) {
     ? select('Invoice month', 'gst-month', option('', 'All months', month) +
       data.months.map(item => option(item.key, item.label, month)).join(''))
     : `${activityPeriodSelect(period, period === 'custom' ? option('custom', 'Custom range', period) : '')}
-      ${overview ? `<a class="btn btn-sm" href="${esc(reportUrl('sales', dates, month) + '&customDates=1')}">Custom report dates</a>`
-        : `<button type="button" class="btn btn-sm" data-custom-dates aria-expanded="${ctx.query.customDates === '1'}" aria-controls="report-period">Custom dates</button>`}`;
+      <button type="button" class="btn btn-sm" data-custom-dates aria-expanded="${ctx.query.customDates === '1'}" aria-controls="report-period">Custom dates</button>`;
   const dateForm = `<form id="report-period" class="report-period-form no-print" ${ctx.query.customDates === '1' ? '' : 'hidden'}>
     ${field('From', 'from', from, 'date')}${field('To', 'to', to, 'date')}
     <button class="btn btn-primary btn-sm" type="submit">Apply dates</button>
@@ -239,7 +268,7 @@ export async function render(root, ctx) {
       `<button type="button" class="btn" data-refresh>Refresh numbers</button>${tab === 'sales' ? '<button type="button" class="btn" data-summary-export>Download overview CSV</button>' : ''}
       <button type="button" class="btn btn-primary" data-export${gst ? ' aria-describedby="report-export-note"' : ''}>Download CSV</button>`)}
     ${workspaceToolbar(navigation, controls)}
-    ${gst ? '' : `${overview ? '' : dateForm}<p class="report-note report-date-caption">Showing ${esc(dateLabel)}</p>`}
+    ${gst ? '' : `${dateForm}<p class="report-note report-date-caption">Showing ${esc(dateLabel)}</p>`}
     ${content}
     <p id="report-export-note" class="report-note report-footer">${gst ? 'The full sales register export includes every sales record. The month filter applies to this summary.' : 'Stock and account balances are current. Sales, purchases, payments and credit notes use the chosen activity dates.'}</p>
   </div>`);
