@@ -20,7 +20,7 @@ export async function render(root, ctx) {
     <div class="page-head">
       <div>
         <div class="page-title">Bill preparation</div>
-        <div class="page-sub">${showRevisions ? "Unregistered customer bills above ₹1,14,000 including GST can be regenerated, with a reason and reviewer." : "Prepare bills and submit them for review."}</div>
+        <div class="page-sub">${showRevisions ? "Unregistered customer bills of ₹1,00,000 or more including GST can be regenerated, with a reason and reviewer." : "Prepare bills and submit them for review."}</div>
       </div>
       <div class="btn-row">
         <a class="btn" href="#/customers">${icon("customers")} Customers</a>

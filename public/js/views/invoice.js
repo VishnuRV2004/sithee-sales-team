@@ -2,6 +2,7 @@
 
 import { get } from "../api.js";
 import { savesSaleOnPrint, missingInvoiceDocuments, saveSaleForInvoicePrint } from "../invoice-completion.js";
+import { printDocument, billingReturnUrl } from "../print-document.js";
 import {
   esc, money, money2, fmtDate, fmtDateTime, icon, amountInWords
 } from "../ui.js";
@@ -44,7 +45,7 @@ export async function render(root, ctx) {
         <div class="btn-row">
           ${!posted ? `<span class="pill warn">Draft — not an issued invoice</span>` : `<span class="pill ok">Posted invoice</span>`}
           <button class="btn btn-primary" id="print-btn" ${autoSale && missing.length ? "disabled" : ""}>${icon("print")} ${autoSale ? "Print & save sale" : posted ? "Print / Save PDF" : "Print draft"}</button>
-          ${b.ewbNo ? `<a class="btn" href="#/eway-bill/${encodeURIComponent(b.id)}">${icon("truck")} Print E-way Bill</a>` : ""}
+          ${b.ewbNo ? `<a class="btn" href="#/eway-bill/${encodeURIComponent(b.id)}?print=1">${icon("truck")} Print E-way Bill</a>` : ""}
         </div>
       </div>
       ${autoSale ? `<p class="no-print tiny muted mb-2">${missing.length ? `Generate ${missing.map(esc).join(" and ")} before printing the final invoice` : "Printing saves the sale before opening the browser dialog"}</p>` : ""}
@@ -148,7 +149,9 @@ export async function render(root, ctx) {
       const next = await saveSaleForInvoicePrint(b, ctx.state.user.role);
       if (next !== b) { await ctx.refreshMeta(); await render(root, ctx); }
       if (!root.querySelector(".invoice-sheet")) return;
-      window.print();
+      const sheet = root.querySelector(".invoice-sheet");
+      await printDocument(sheet);
+      if (sheet.isConnected && billingReturnUrl(next, ctx.state.user.role) === "#/new-bill") location.hash = "#/new-bill";
     } catch (error) {
       const message = root.querySelector("#invoice-print-error");
       if (message) { message.textContent = error.message; message.hidden = false; }

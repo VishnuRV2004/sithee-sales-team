@@ -65,7 +65,7 @@ export async function render(root, ctx) {
           ${canEdit && role === "l2" ? `<button class="btn" id="ai-btn">${icon("sparkles")} AI assist</button>` : ""}
           ${role === "l2" && b.canRegenerate ? `<button class="btn btn-primary" id="regenerate-btn">${icon("sparkles")} AI regenerate bill</button>` : ""}
           ${role === "l2" && b.status === "preparing" && b.activeRegenerationId ? `<button class="btn" id="discard-regeneration">Discard regenerated draft</button>` : ""}
-          ${b.ewbNo ? `<a class="btn" href="#/eway-bill/${encodeURIComponent(b.id)}">${icon("print")} Print E-way Bill</a>` : ""}
+          ${b.ewbNo ? `<a class="btn" href="#/eway-bill/${encodeURIComponent(b.id)}?print=1">${icon("print")} Print E-way Bill</a>` : ""}
           ${canSubmit ? `<button class="btn btn-primary" id="submit-btn">${icon("arrowRight")} Submit for review</button>` : ""}
           ${canReview ? `<button class="btn" id="return-btn">Return</button><button class="btn btn-primary" id="approve-btn">${icon("check")} Approve</button>` : ""}
           ${b.canGenerateIrn ? `<button class="btn btn-primary" id="irn-btn">${icon("shield")} Generate e-invoice</button>` : ""}

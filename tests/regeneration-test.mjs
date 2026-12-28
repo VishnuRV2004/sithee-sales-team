@@ -71,12 +71,25 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       await login("prep");
       await request(`/api/bills/${converted.id}/regeneration/accept`, "POST", acceptBody(p), 400);
     });
-    await t.test("only Login 2 originals above 114000 qualify", async () => {
-      const boundary = await create([line(0, 114)]);
-      assert.equal(boundary.total, 114000); assert.equal(boundary.canRegenerate, false);
-      await request(`/api/bills/${boundary.id}/regeneration/preview`, "POST", { targetTotal: 100000 }, 400);
-      const below = await create([line(12, 100)]);
-      assert.equal(below.canRegenerate, false);
+    await t.test("Login 2 originals qualify at 100000 including GST, with the exact boundary included", async () => {
+      const below = await create([{ ...line(0, 99999), qty: 1 }]);
+      assert.equal(below.total, 99999); assert.equal(below.canRegenerate, false);
+      const denied = await request(`/api/bills/${below.id}/regeneration/preview`, "POST", { targetTotal: 90000 }, 400);
+      assert.match(denied.error, /₹1,00,000 or more/);
+      for (const total of [100000, 100001, 114000]) {
+        const eligible = await create([{ ...line(0, total), qty: 1 }]);
+        assert.equal(eligible.total, total); assert.equal(eligible.canRegenerate, true);
+        assert.equal(eligible.regenerationThreshold, 100000);
+        const { preview: p } = await preview(eligible, 90000);
+        assert.equal(p.proposed.total, 90000);
+        if (total === 100000) {
+          const { bill: revised } = await request(`/api/bills/${eligible.id}/regeneration/accept`, "POST", acceptBody(p));
+          assert.equal(revised.total, 90000); assert.equal(revised.originalBill.total, 100000);
+        }
+      }
+      const withGst = await create([line(12, 100)]);
+      assert.equal(withGst.subtotal, 100000); assert.equal(withGst.total, 112000); assert.equal(withGst.canRegenerate, true);
+      assert.equal((await preview(withGst, 90000)).preview.proposed.total, 90000);
       await login("main"); const mainBill = await create([line()]);
       assert.equal(mainBill.canRegenerate, false);
       await request(`/api/bills/${mainBill.id}/regeneration/preview`, "POST", { targetTotal: 100000 }, 403);
