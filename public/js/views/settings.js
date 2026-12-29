@@ -1,4 +1,4 @@
-/* Settings — company profile, GST integration and user management (Login 1). */
+/* Settings — company profile, GST integration and user management (Main records). */
 
 import { get, post, put } from "../api.js";
 import {
@@ -238,7 +238,7 @@ function usersPanel(panel, users, ctx) {
 }
 
 function roleLabel(r) {
-  return { l1: "Login 1 · Main records", l2: "Login 2 · Bill preparation", l3: "Login 3 · Owner" }[r] || r;
+  return { l1: "Main records", l2: "Bill preparation", l3: "Owner" }[r] || r;
 }
 
 function openUser(existing, ctx) {
@@ -249,14 +249,14 @@ function openUser(existing, ctx) {
       <label class="field"><span>Username</span><input class="input mono" name="username" value="${esc(existing?.username || "")}" ${existing ? "disabled" : ""} placeholder="e.g. ramesh.k"></label>
       <label class="field"><span>Display name</span><input class="input" name="name" value="${esc(existing?.name || "")}"></label>
       <label class="field"><span>Role</span><select class="select" name="role">
-        <option value="l1" ${existing?.role === "l1" ? "selected" : ""}>Login 1 · Main records</option>
-        <option value="l2" ${existing?.role === "l2" ? "selected" : ""}>Login 2 · Bill preparation</option>
-        <option value="l3" ${existing?.role === "l3" ? "selected" : ""}>Login 3 · Owner</option>
+        <option value="l1" ${existing?.role === "l1" ? "selected" : ""}>Main records</option>
+        <option value="l2" ${existing?.role === "l2" ? "selected" : ""}>Bill preparation</option>
+        <option value="l3" ${existing?.role === "l3" ? "selected" : ""}>Owner</option>
       </select></label>
       <label class="field"><span>${existing ? "New password (optional)" : "Password"}</span><input class="input" type="password" name="password" autocomplete="new-password" placeholder="At least 8 characters"></label>
       ${existing ? `<label class="field span-2 check"><input type="checkbox" name="active" ${existing.active ? "checked" : ""}> Account active</label>` : ""}
     </div>
-    <div class="alert-strip mt-2">${icon("info")}<div>Login 1 approves bills and generates GST documents. Login 2 prepares original bills. Login 3 has the read-only owner view.</div></div>`,
+    <div class="alert-strip mt-2">${icon("info")}<div>Main records approves bills and generates GST documents. Bill preparation prepares original bills. Owner has the read-only owner view.</div></div>`,
     footer: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-primary" data-save>${existing ? "Save user" : "Create user"}</button>`
   });
   m.querySelector("[data-cancel]").onclick = close;

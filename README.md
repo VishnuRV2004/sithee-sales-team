@@ -37,6 +37,12 @@ PORT=8080 SITHEE_DB=./data/custom.db node server.js
 
 Change these before going live (Settings → Users). Passwords are hashed with scrypt.
 
+### Working in different accounts
+
+Each browser tab remembers its account ID and sends it with API requests. Authentication remains in HttpOnly cookies, with a separate cookie for each signed-in account. Main records receives registered and unregistered customers; Bill preparation receives only unregistered customers. Signing into a different account in another tab cannot silently change the first tab's customer scope. Invalid or expired account sessions require sign-in again. API clients that use the original cookie without an account selector remain supported.
+
+The interface uses workspace names instead of numbered login labels. Existing audit records retain their stored wording; historical labels are formatted only when displayed. Run `npm run test:sessions` to check shared-browser account isolation, cookie validation and logout behavior.
+
 ### Reset the demo data
 
 Stop the server, delete `data/sithee.db*`, and start again. The database is seeded automatically with realistic

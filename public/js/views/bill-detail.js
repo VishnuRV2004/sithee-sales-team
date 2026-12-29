@@ -2,7 +2,7 @@
 
 import { get, post } from "../api.js";
 import { openRegeneration } from "../regeneration.js";
-import { showRevisionDetails, historyForRole } from "../presentation.js";
+import { showRevisionDetails, historyForRole, workspaceText } from "../presentation.js";
 import {
   esc, money, money2, num, fmtDate, fmtDateTime, statusPill, docChip, icon,
   openModal, confirmDialog, toast, emptyState, setBusy, fieldErr, todayISO
@@ -131,7 +131,7 @@ export async function render(root, ctx) {
 
   function overviewTab(b, h, a, role, posted, canReview) {
     const note = b.status === "awaiting"
-      ? `<div class="alert-strip">${icon("info")}<div><b>Awaiting review.</b> Login 1 can approve this draft, return it for correction, or generate documents after approval.</div></div>`
+      ? `<div class="alert-strip">${icon("info")}<div><b>Awaiting review.</b> Main records can approve this draft, return it for correction, or generate documents after approval.</div></div>`
       : b.status === "approved"
         ? `<div class="alert-strip ok">${icon("check")}<div><b>Approved.</b> ${b.canPost ? "All required documents are ready — post to the immutable register." : "Generate the required GST documents to post this sale."}</div></div>`
         : b.status === "posted"
@@ -140,8 +140,8 @@ export async function render(root, ctx) {
 
     return `
       ${note}
-      ${showRevisions && b.aiRevised ? `<div class="ai-note mt-2">${icon("sparkles")}<div><b>${b.activeRegenerationId ? "Regenerated bill awaiting the normal approval workflow" : "AI-assisted revision applied in Login 2"}</b>Reason: ${esc(b.aiReason)} · Reviewed by ${esc(b.aiReviewer)}<div class="tiny mt-1">Original source taxable value ${money(b.sourceValue)} · working taxable value ${money(b.taxable)}${b.activeRegenerationId ? ` · Before regeneration ${money(b.aiAnalysis.originalTotal)} · revised total ${money(b.total)}` : ""}</div></div></div>` : ""}
-      ${showRevisions && b.regenerations.length ? `<div class="card card-pad mt-2"><div class="card-title">Regeneration history · original and revised bills</div>${b.regenerations.map(r => `<details class="mt-2"><summary>${money(r.before.total)} → ${money(r.target_total)} · ${r.discarded_at ? "Discarded" : "Accepted"} · ${fmtDateTime(r.created_at)}</summary><p class="tiny mt-1">${esc(r.reason)} · Reviewer: ${esc(r.reviewer)} · Operator: ${esc(r.created_by)}</p><div class="detail-line"><span>Discount before / after</span><b>${money2(r.before.discount)} / ${money2(r.after.discount)}</b></div><div class="detail-line"><span>GST before / after</span><b>${money2(r.before.cgst + r.before.sgst + r.before.igst)} / ${money2(r.after.cgst + r.after.sgst + r.after.igst)}</b></div></details>`).join("")}</div>` : ""}
+      ${showRevisions && b.aiRevised ? `<div class="ai-note mt-2">${icon("sparkles")}<div><b>${b.activeRegenerationId ? "Regenerated bill awaiting the normal approval workflow" : "AI-assisted revision applied in Bill preparation"}</b>Reason: ${esc(b.aiReason)} · Reviewed by ${esc(workspaceText(b.aiReviewer))}<div class="tiny mt-1">Original source taxable value ${money(b.sourceValue)} · working taxable value ${money(b.taxable)}${b.activeRegenerationId ? ` · Before regeneration ${money(b.aiAnalysis.originalTotal)} · revised total ${money(b.total)}` : ""}</div></div></div>` : ""}
+      ${showRevisions && b.regenerations.length ? `<div class="card card-pad mt-2"><div class="card-title">Regeneration history · original and revised bills</div>${b.regenerations.map(r => `<details class="mt-2"><summary>${money(r.before.total)} → ${money(r.target_total)} · ${r.discarded_at ? "Discarded" : "Accepted"} · ${fmtDateTime(r.created_at)}</summary><p class="tiny mt-1">${esc(r.reason)} · Reviewer: ${esc(workspaceText(r.reviewer))} · Operator: ${esc(r.created_by)}</p><div class="detail-line"><span>Discount before / after</span><b>${money2(r.before.discount)} / ${money2(r.after.discount)}</b></div><div class="detail-line"><span>GST before / after</span><b>${money2(r.before.cgst + r.before.sgst + r.before.igst)} / ${money2(r.after.cgst + r.after.sgst + r.after.igst)}</b></div></details>`).join("")}</div>` : ""}
       ${showRevisions && b.originalBill ? `<details class="card card-pad mt-2"><summary>Original saved bill · ${money(b.originalBill.total)} including GST</summary><div class="tiny mt-1">${esc(b.originalBill.customer_name)} · ${fmtDate(b.originalBill.invoice_date)}</div>${JSON.parse(b.originalBill.items).map(it => `<div class="detail-line"><span>${esc(it.description)} · ${esc(it.qty)} × ${money2(it.rate)}</span><b>${money2(it.amount)}</b></div>`).join("")}<div class="detail-line"><span>Original taxable / invoice total</span><b>${money2(b.originalBill.taxable)} / ${money(b.originalBill.total)}</b></div></details>` : ""}
       <div class="grid-2 mt-3">
         <div class="stack">
@@ -400,7 +400,7 @@ export async function render(root, ctx) {
     setBusy(btn, true, "Submitting…");
     try {
       const res = await post(`/api/bills/${id}/submit`);
-      toast("Submitted to Login 1");
+      toast("Submitted to Main records");
       data.bill = res.bill;
       paint("overview");
       ctx.refreshMeta();
@@ -433,7 +433,7 @@ export async function render(root, ctx) {
   function returnModal() {
     const { root: m, close } = openModal({
       title: "Return to bill preparation",
-      subtitle: "The draft goes back to Login 2 for correction. Nothing is deleted.",
+      subtitle: "The draft goes back to Bill preparation for correction. Nothing is deleted.",
       body: `<div class="field"><span>Reason <span class="required">*</span></span><textarea class="textarea" name="reason" placeholder="e.g. GST rate on two items does not match the product master"></textarea><div class="hint">At least 5 characters. The reason is recorded in the audit trail.</div></div>`,
       footer: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-danger" data-ok>Return draft</button>`
     });
@@ -444,7 +444,7 @@ export async function render(root, ctx) {
       setBusy(e.target, true, "Returning…");
       try {
         const res = await post(`/api/bills/${id}/return`, { reason });
-        close(); toast("Returned to Login 2"); data.bill = res.bill; paint("overview"); ctx.refreshMeta();
+        close(); toast("Returned to Bill preparation"); data.bill = res.bill; paint("overview"); ctx.refreshMeta();
       } catch (err) { toast(err.message, "err"); setBusy(e.target, false); }
     };
   }
@@ -671,8 +671,8 @@ export async function render(root, ctx) {
           <div class="diff-cell"><small>Proposed total</small><b>${money(analysis.totals.total)}</b></div>
         </div>
         <div class="field mt-2"><span>Reason for revision <span class="required">*</span></span><textarea class="textarea" name="reason" placeholder="GST rate corrected to the product master rate of 12%">${esc(data.bill.aiReason || "")}</textarea></div>
-        <div class="field mt-2"><span>Reviewed by <span class="required">*</span></span><input class="input" name="reviewer" placeholder="S. Priya (Login 2)" value="${esc(data.bill.aiReviewer || "")}"></div>
-        <div class="alert-strip mt-2">${icon("info")}<div>The original source bill stays at ${money(data.bill.sourceValue)}. The revision becomes the working draft only — it still needs Login 1 approval.</div></div>`,
+        <div class="field mt-2"><span>Reviewed by <span class="required">*</span></span><input class="input" name="reviewer" placeholder="S. Priya (Bill preparation)" value="${esc(workspaceText(data.bill.aiReviewer || ""))}"></div>
+        <div class="alert-strip mt-2">${icon("info")}<div>The original source bill stays at ${money(data.bill.sourceValue)}. The revision becomes the working draft only — it still needs Main records approval.</div></div>`,
       footer: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-primary" data-ok>Accept &amp; keep draft</button>`
     });
     m.querySelector("[data-cancel]").onclick = close;

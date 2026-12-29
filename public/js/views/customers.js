@@ -7,7 +7,9 @@ import {
 } from "../ui.js";
 
 export async function render(root, ctx) {
+  const viewer = ctx.state.user;
   const { customers } = await get("/api/customers");
+  if (ctx.state.user?.id !== viewer.id || ctx.state.user?.role !== viewer.role) return;
   const states = ctx.state.meta?.states || {};
   const role = ctx.state.user.role;
   const canEdit = ["l1", "l2", "admin"].includes(role);
@@ -53,7 +55,7 @@ export async function render(root, ctx) {
       </table></div>` : emptyState("No customers", "Add a buyer to start preparing bills.", "customers")}
     </div>
 
-    <p class="help-note mt-2">${role === "l2" ? "Login 2 bills unregistered customers. The customer state determines the place of supply." : "GSTIN is validated against the official checksum. Place of supply is taken from the buyer state and drives CGST/SGST versus IGST on the invoice."}</p>`;
+    <p class="help-note mt-2">${role === "l2" ? "Bill preparation bills unregistered customers. The customer state determines the place of supply." : "GSTIN is validated against the official checksum. Place of supply is taken from the buyer state and drives CGST/SGST versus IGST on the invoice."}</p>`;
 
   root.querySelectorAll("[data-edit]").forEach(btn => {
     btn.onclick = e => { e.stopPropagation(); openForm(customers.find(c => c.id === Number(btn.dataset.edit))); };

@@ -1,5 +1,20 @@
 /* API client — same-origin fetch with cookies and JSON error handling. */
 
+let selectedUserId = null;
+try { selectedUserId = sessionStorage.getItem('sithee-account'); } catch (_) { /* Memory-only selection when storage is unavailable. */ }
+
+export function selectSessionUser(id) {
+  selectedUserId = id == null ? null : String(id);
+  try {
+    if (selectedUserId) sessionStorage.setItem('sithee-account', selectedUserId);
+    else sessionStorage.removeItem('sithee-account');
+  } catch (_) { /* Cookies remain HttpOnly; only the account ID is stored here. */ }
+}
+
+function accountHeaders() {
+  return selectedUserId ? { 'x-sithee-user': selectedUserId } : {};
+}
+
 export class ApiError extends Error {
   constructor(message, status, body) {
     super(message);
@@ -16,7 +31,7 @@ async function parse(res) {
 }
 
 export async function api(path, { method = "GET", body, raw = false, signal } = {}) {
-  const headers = {};
+  const headers = path === '/api/auth/login' ? {} : accountHeaders();
   if (body !== undefined) headers["content-type"] = "application/json";
   const res = await fetch(path, {
     method, headers, credentials: "same-origin",
@@ -39,7 +54,7 @@ export const post = (path, body, opts) => api(path, { ...opts, method: "POST", b
 export const put = (path, body, opts) => api(path, { ...opts, method: "PUT", body });
 
 export async function downloadCsv(path, filename) {
-  const res = await fetch(path, { credentials: "same-origin" });
+  const res = await fetch(path, { headers: accountHeaders(), credentials: "same-origin" });
   if (!res.ok) throw new ApiError("Export failed", res.status);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);

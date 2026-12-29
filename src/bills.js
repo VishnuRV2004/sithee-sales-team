@@ -38,7 +38,7 @@ function assertLogin2Bill(row) {
   const origin = row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role;
   const customer = get("SELECT gstin, is_registered FROM customers WHERE id=?", row.customer_id);
   if (origin !== "l2" || row.customer_gstin || customer?.gstin || customer?.is_registered) {
-    throw new HttpError(403, "Login 2 can manage only its own unregistered-customer bills");
+    throw new HttpError(403, "Bill preparation can manage only its own unregistered-customer bills");
   }
 }
 
@@ -305,7 +305,7 @@ function createBill(input, user) {
   const company = getCompany();
   const gst = getGst();
   const customer = resolveCustomer(input);
-  if (user.role === "l2" && customer.gstin) throw new HttpError(400, "Login 2 bills are limited to unregistered customers");
+  if (user.role === "l2" && customer.gstin) throw new HttpError(400, "Bill preparation bills are limited to unregistered customers");
   const items = validateItems(input.items);
   const invoiceDate = input.invoiceDate ? isoDate(input.invoiceDate) : isoDate();
   const today = isoDate();
@@ -362,7 +362,7 @@ function updateBill(id, input, user) {
     pin: row.customer_pin, phone: row.customer_phone, email: row.customer_email,
     city: row.customer_city, shipping: row.ship_to
   };
-  if (user.role === "l2" && customer.gstin) throw new HttpError(400, "Login 2 bills are limited to unregistered customers");
+  if (user.role === "l2" && customer.gstin) throw new HttpError(400, "Bill preparation bills are limited to unregistered customers");
   const items = validateItems(input.items || parseJson(row.items));
   const discount = input.discount !== undefined ? Math.max(0, Number(input.discount) || 0) : row.discount;
   const computed = computeInvoice(items, {
@@ -410,7 +410,7 @@ function saveUpload(dataUrl, billId) {
 
 function submitBill(id, user) {
   const row = getBill(id);
-  if (user.role === "l2") throw new HttpError(400, "Approve this bill in Login 2; submission to Login 1 is not required");
+  if (user.role === "l2") throw new HttpError(400, "Approve this bill in Bill preparation; submission to Main records is not required");
   if (!["l1", "l2"].includes(user.role)) throw new HttpError(403, "Only main records or bill preparation can submit a draft");
   if (row.status !== "preparing") throw new HttpError(400, "Only a bill in preparation can be submitted");
   if (row.customer_gstin) {
@@ -456,7 +456,7 @@ function approveBill(id, note, user) {
 
 function returnBill(id, reason, user) {
   const row = getBill(id);
-  if (user.role !== "l1") throw new HttpError(403, "Only main records (Login 1) can return a bill");
+  if (user.role !== "l1") throw new HttpError(403, "Only main records can return a bill");
   if (!["awaiting", "approved"].includes(row.status)) throw new HttpError(400, "Only a bill in review can be returned");
   if (!String(reason || "").trim() || String(reason).trim().length < 5) {
     throw new HttpError(400, "A return reason of at least 5 characters is required");
@@ -471,7 +471,7 @@ async function generateIrnFor(id, user) {
   const row = getBill(id);
   if (user.role !== "l1" && !(user.role === "l2" && (row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role) === "l2")) throw new HttpError(403, "You cannot generate documents for this bill");
   if (!row.approved) throw new HttpError(400, "Approve the draft before generating an e-invoice");
-  if (user.role === "l2" && row.status !== "approved") throw new HttpError(400, "Login 2 can generate documents only for an approved, unposted bill");
+  if (user.role === "l2" && row.status !== "approved") throw new HttpError(400, "Bill preparation can generate documents only for an approved, unposted bill");
   if (row.irn && row.irn_status === "ACT") throw new HttpError(400, "An active IRN already exists for this invoice");
   const company = getCompany();
   const gst = getGst();
@@ -493,7 +493,7 @@ async function generateEwbFor(id, input, user) {
   if (user.role === "l2") assertLogin2Bill(row);
   if (user.role !== "l1" && !(user.role === "l2" && (row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role) === "l2")) throw new HttpError(403, "You cannot generate documents for this bill");
   if (!row.approved) throw new HttpError(400, "Approve the draft before generating an e-way bill");
-  if (user.role === "l2" && row.status !== "approved") throw new HttpError(400, "Login 2 can generate documents only for an approved, unposted bill");
+  if (user.role === "l2" && row.status !== "approved") throw new HttpError(400, "Bill preparation can generate documents only for an approved, unposted bill");
   if (row.ewb_no && row.ewb_status === "ACT" && new Date(row.ewb_valid_till) > new Date()) {
     throw new HttpError(400, "An active e-way bill already exists for this invoice");
   }
@@ -535,7 +535,7 @@ function validateTransporter(input) {
 
 async function cancelIrnFor(id, reason, user) {
   const row = getBill(id);
-  if (user.role !== "l1") throw new HttpError(403, "Only main records (Login 1) can cancel an IRN");
+  if (user.role !== "l1") throw new HttpError(403, "Only main records can cancel an IRN");
   if (!row.irn || row.irn_status !== "ACT") throw new HttpError(400, "No active IRN to cancel");
   const gst = getGst();
   const company = getCompany();
@@ -574,7 +574,7 @@ async function cancelEwbFor(id, reason, user) {
 
 async function extendEwbFor(id, input, user) {
   const row = getBill(id);
-  if (user.role !== "l1") throw new HttpError(403, "Only main records (Login 1) can extend an e-way bill");
+  if (user.role !== "l1") throw new HttpError(403, "Only main records can extend an e-way bill");
   if (!row.ewb_no || row.ewb_status !== "ACT") throw new HttpError(400, "No active e-way bill to extend");
   const hours = Math.round(Number(input.hours) || 0);
   if (hours < 1 || hours > 720) throw new HttpError(400, "Extension must be between 1 and 720 hours");
@@ -593,7 +593,7 @@ async function extendEwbFor(id, input, user) {
 
 async function updateTransporterFor(id, input, user) {
   const row = getBill(id);
-  if (user.role !== "l1") throw new HttpError(403, "Only main records (Login 1) can update a transporter");
+  if (user.role !== "l1") throw new HttpError(403, "Only main records can update a transporter");
   if (!row.ewb_no || row.ewb_status !== "ACT") throw new HttpError(400, "No active e-way bill to update");
   if (new Date(row.ewb_valid_till) < new Date()) throw new HttpError(400, "An expired e-way bill cannot be updated");
   const transporter = validateTransporter(input || {});
@@ -640,7 +640,7 @@ function addToSales(id, input, user) {
 
 function addCreditNote(id, input, user) {
   const row = getBill(id);
-  if (user.role !== "l1") throw new HttpError(403, "Only main records (Login 1) can link a credit note");
+  if (user.role !== "l1") throw new HttpError(403, "Only main records can link a credit note");
   if (row.status !== "posted") throw new HttpError(400, "Credit notes apply only to posted sales");
   const amount = round2(Number(input.amount));
   const reason = String(input.reason || "").trim();
@@ -660,7 +660,7 @@ function addCreditNote(id, input, user) {
 
 async function generateCreditNoteIrn(billId, cnId, user) {
   const row = getBill(billId);
-  if (user.role !== "l1") throw new HttpError(403, "Only main records (Login 1) can generate a credit note IRN");
+  if (user.role !== "l1") throw new HttpError(403, "Only main records can generate a credit note IRN");
   const cn = get("SELECT * FROM credit_notes WHERE id = ? AND bill_id = ?", cnId, billId);
   if (!cn) throw new HttpError(404, "Credit note not found");
   if (cn.irn && cn.irn_status === "ACT") throw new HttpError(400, "This credit note already has an active IRN");

@@ -11,6 +11,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "seed": "node src/seed.js",
+    "test:sessions": "node --test tests/workspace-session-test.mjs",
     "test": "node tests/api-test.mjs",
     "test:regeneration": "node --test tests/regeneration-test.mjs tests/einvoice-locality-test.mjs tests/presentation-test.mjs tests/eway-threshold-test.mjs tests/billing-desk-test.mjs tests/bill-history-test.mjs tests/login1-billing-test.mjs",
     "test:operations": "node --test tests/operations-test.mjs",

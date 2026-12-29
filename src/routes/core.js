@@ -2,7 +2,7 @@
 /* Auth, metadata, bill lifecycle, customers, products and AI-assist routes. */
 
 const { sendJson, HttpError } = require("../http");
-const { hashPassword, verifyPassword, createSession, destroySession, clearCookie } = require("../auth");
+const { hashPassword, verifyPassword, createSession, destroySession, clearCookie, workspaceCookie } = require("../auth");
 const { get, all, run, transaction } = require("../db");
 const { getCompany, getGst, publicSettings } = require("../settings");
 const { validateGstin, validatePan, isoNow } = require("../util");
@@ -65,8 +65,9 @@ function registerRoutes(router) {
   });
 
   router.post("/api/auth/logout", (req, res, ctx) => {
+    const cookies = clearCookie(req);
     destroySession(req);
-    sendJson(res, 200, { ok: true }, { "Set-Cookie": clearCookie() });
+    sendJson(res, 200, { ok: true }, { "Set-Cookie": cookies });
     return null;
   });
 
@@ -76,6 +77,7 @@ function registerRoutes(router) {
     if (!row || !row.active) throw new HttpError(401, "Session is no longer valid");
     return {
       status: 200,
+      headers: req.headers['x-sithee-user'] === undefined ? {} : { 'Set-Cookie': workspaceCookie(req, row.id) },
       body: {
         ok: true,
         user: publicUser(row),
@@ -327,7 +329,7 @@ function registerRoutes(router) {
 
   register(router, "POST", "/api/customers", ["l1", "l2"], (req, res, ctx) => {
     const c = validateCustomerInput(ctx.body);
-    if (ctx.user.role === "l2" && c.gstin) throw new HttpError(400, "Login 2 customers must be unregistered");
+    if (ctx.user.role === "l2" && c.gstin) throw new HttpError(400, "Bill preparation customers must be unregistered");
     if (get("SELECT id FROM customers WHERE lower(name) = lower(?)", c.name)) throw new HttpError(400, "A customer with this name already exists");
     const inserted = run(`INSERT INTO customers(name,legal_name,gstin,pan,billing_address,shipping_address,state_code,pin,phone,email,city,is_registered,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -339,7 +341,7 @@ function registerRoutes(router) {
     const existing = get("SELECT * FROM customers WHERE id = ?", ctx.params.id);
     if (!existing) throw new HttpError(404, "Customer not found");
     const c = validateCustomerInput({ ...existing, ...ctx.body });
-    if (ctx.user.role === "l2" && (existing.gstin || existing.is_registered || c.gstin)) throw new HttpError(403, "Login 2 can edit only unregistered customers");
+    if (ctx.user.role === "l2" && (existing.gstin || existing.is_registered || c.gstin)) throw new HttpError(403, "Bill preparation can edit only unregistered customers");
     run(`UPDATE customers SET name=?, legal_name=?, gstin=?, pan=?, billing_address=?, shipping_address=?,
       state_code=?, pin=?, phone=?, email=?, city=?, is_registered=? WHERE id=?`,
       c.name, c.legal_name, c.gstin, c.pan, c.billing_address, c.shipping_address,

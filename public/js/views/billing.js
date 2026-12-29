@@ -461,11 +461,11 @@ export async function render(root, ctx) {
     $("#bc-name").focus();
   }
   async function regenerationPanel() {
-    if (!isLogin2) throw new Error("Bill regeneration is available only in Login 2");
+    if (!isLogin2) throw new Error("Bill regeneration is available only in Bill preparation");
     if (selectedCustomer()?.gstin || bill?.customerGstin) throw new Error("AI regeneration is not available for GST-registered customers");
     if (!paymentInput(totals().total, true)) throw new Error("Choose a payment option before regeneration");
     await save();
-    if (!bill.canRegenerate) throw new Error("Regeneration requires an unregistered customer and a Login 2 draft of ₹1,00,000 or more including GST, without existing invoice documents");
+    if (!bill.canRegenerate) throw new Error("Regeneration requires an unregistered customer and a Bill preparation draft of ₹1,00,000 or more including GST, without existing invoice documents");
     const panel = $("#billing-revision"); proposal = null;
     panel.innerHTML = `<div class="billing-section-head"><b>AI regeneration <span class="tiny muted">· Original ${money(bill.total)}</span></b><button class="btn btn-sm" data-close-revision>Close</button></div><div class="billing-revision-grid"><label class="field"><span>Amount type</span><select class="select" id="br-mode"><option value="target">Final total</option><option value="reduction">Reduce by</option></select></label>
       ${field("Amount ₹ (incl. GST)", "br-target", "number", "", `min="1" max="${bill.total - 1}" step="1"`)}

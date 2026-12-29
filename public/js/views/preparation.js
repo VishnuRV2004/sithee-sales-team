@@ -1,4 +1,4 @@
-/* Login 2 — bill preparation workspace. */
+/* Bill preparation — bill preparation workspace. */
 
 import { get, post } from "../api.js";
 import { showRevisionDetails } from "../presentation.js";
@@ -30,7 +30,7 @@ export async function render(root, ctx) {
 
     <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
       <div class="kpi accent"><div class="kpi-label">In preparation</div><div class="kpi-value">${preparing.length}</div><div class="kpi-sub">editable drafts</div></div>
-      <div class="kpi"><div class="kpi-label">Needs approval</div><div class="kpi-value">${awaiting.length}</div><div class="kpi-sub">${ctx.state.user.role === "l2" ? "approve in this workspace" : "with Login 1"}</div></div>
+      <div class="kpi"><div class="kpi-label">Needs approval</div><div class="kpi-value">${awaiting.length}</div><div class="kpi-sub">${ctx.state.user.role === "l2" ? "approve in this workspace" : "with Main records"}</div></div>
       <div class="kpi gold"><div class="kpi-label">Posted</div><div class="kpi-value">${posted.length}</div><div class="kpi-sub">completed sales</div></div>
       ${showRevisions ? `<div class="kpi blue"><div class="kpi-label">AI-assisted</div><div class="kpi-value">${aiCount}</div><div class="kpi-sub">revised drafts</div></div>` : `<div class="kpi blue"><div class="kpi-label">Approved</div><div class="kpi-value">${all.filter(b => b.status === "approved").length}</div><div class="kpi-sub">ready for documents</div></div>`}
     </div>
@@ -82,15 +82,15 @@ export async function render(root, ctx) {
       if (ctx.state.user.role === "l2") { location.hash = billHref(btn.dataset.submit); return; }
       const ok = await confirmDialog({
         title: "Submit for review?",
-        message: "The bill will be locked for editing and sent to Login 1.",
+        message: "The bill will be locked for editing and sent to Main records.",
         confirmLabel: "Submit",
-        detail: "You can still view it, but changes require Login 1 to return it."
+        detail: "You can still view it, but changes require Main records to return it."
       });
       if (!ok) return;
       setBusy(btn, true, "Submitting…");
       try {
         const res = await post(`/api/bills/${btn.dataset.submit}/submit`);
-        toast("Submitted to Login 1", "ok", res.bill.id);
+        toast("Submitted to Main records", "ok", res.bill.id);
         location.hash = "#/bills/" + res.bill.id;
       } catch (err) { toast(err.message, "err"); setBusy(btn, false); }
     };

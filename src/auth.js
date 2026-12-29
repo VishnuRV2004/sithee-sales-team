@@ -38,17 +38,33 @@ function createSession(userId) {
     token, userId, now.toISOString(), expires.toISOString());
   return {
     token,
-    cookie: `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL_MS / 1000}`
+    cookie: [sessionCookie(COOKIE, token), sessionCookie(`${COOKIE}_${userId}`, token)]
   };
 }
 
+const sessionCookie = (name, token, maxAge = SESSION_TTL_MS / 1000) => `${name}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
+
+function selectedUser(req) {
+  const id = req.headers['x-sithee-user'];
+  return typeof id === 'string' && /^[1-9]\d{0,9}$/.test(id) ? id : null;
+}
+
+function sessionToken(req) {
+  const cookies = parseCookies(req);
+  if (req.headers['x-sithee-user'] === undefined) return cookies[COOKIE];
+  const id = selectedUser(req);
+  return id ? cookies[`${COOKIE}_${id}`] || cookies[COOKIE] : null;
+}
+
 function getSession(req) {
-  const token = parseCookies(req)[COOKIE];
+  const token = sessionToken(req);
   if (!token) return null;
   const row = get(
     `SELECT s.token, s.expires_at, u.id, u.username, u.name, u.role, u.active
      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`, token);
   if (!row) return null;
+  // An account selector chooses a cookie; it never grants that account's authority.
+  if (req.headers['x-sithee-user'] !== undefined && String(row.id) !== selectedUser(req)) return null;
   if (!row.active) return null;
   if (new Date(row.expires_at).getTime() < Date.now()) {
     run("DELETE FROM sessions WHERE token = ?", token);
@@ -58,12 +74,20 @@ function getSession(req) {
 }
 
 function destroySession(req) {
-  const token = parseCookies(req)[COOKIE];
+  if (!getSession(req)) return;
+  const token = sessionToken(req);
   if (token) run("DELETE FROM sessions WHERE token = ?", token);
 }
 
-function clearCookie() {
-  return `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`;
+function clearCookie(req) {
+  const user = getSession(req);
+  const id = selectedUser(req) || user?.id;
+  const clearDefault = req.headers['x-sithee-user'] === undefined || user && parseCookies(req)[COOKIE] === sessionToken(req);
+  return [...(clearDefault ? [sessionCookie(COOKIE, '', 0)] : []), ...(id ? [sessionCookie(`${COOKIE}_${id}`, '', 0)] : [])];
+}
+
+function workspaceCookie(req, userId) {
+  return sessionCookie(`${COOKIE}_${userId}`, sessionToken(req));
 }
 
 function requireAuth(handler) {
@@ -88,5 +112,5 @@ function requireRole(...roles) {
 
 module.exports = {
   COOKIE, hashPassword, verifyPassword, parseCookies, createSession, getSession,
-  destroySession, clearCookie, requireAuth, requireRole
+  destroySession, clearCookie, workspaceCookie, requireAuth, requireRole
 };

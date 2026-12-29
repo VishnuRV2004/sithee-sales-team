@@ -62,7 +62,7 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       await request(`/api/bills/${registered.id}/approve`, "POST", {}, 403);
       await request(`/api/bills/${registered.id}/post`, "POST", {}, 403);
       const denied = await request(`/api/bills/${registered.id}/regeneration/preview`, "POST", { targetTotal: 100000 }, 400);
-      assert.match(denied.error, /created in Login 2|GST-registered/);
+      assert.match(denied.error, /created in Bill preparation|GST-registered/);
       await request(`/api/bills/${registered.id}/regeneration/accept`, "POST", { targetTotal: 100000, expectedUpdatedAt: registered.updatedAt, reason: "Test reason", reviewer: "Test reviewer" }, 400);
       const converted = await create([line()]);
       const { preview: p } = await preview(converted, 100000);

@@ -17,7 +17,7 @@ export function openRegeneration(bill, ctx, onChanged) {
     <label class="field mt-2"><span>Reviewed by *</span><input class="input" name="reviewer" minlength="3" maxlength="80" value="${esc(ctx.state.user.name)}"></label>
     <div class="btn-row mt-2"><button class="btn" data-preview>Preview regenerated bill</button></div>
     <div data-result class="mt-2" aria-live="polite"></div>
-    <div class="alert-strip mt-2"><div>The original snapshot and every revision remain in the record. This applies a recorded invoice discount; quantities, selling rates and GST rates stay as entered. Login 1 must approve the revised bill before documents and posting.</div></div>`,
+    <div class="alert-strip mt-2"><div>The original snapshot and every revision remain in the record. This applies a recorded invoice discount; quantities, selling rates and GST rates stay as entered. Main records must approve the revised bill before documents and posting.</div></div>`,
     footer: `<button class="btn" data-cancel>Cancel</button><button class="btn" data-accept disabled>Accept &amp; keep draft</button><button class="btn btn-primary" data-submit disabled>Accept &amp; submit for review</button>`
   });
   const target = root.querySelector("[name=targetTotal]");
@@ -67,7 +67,7 @@ export function openRegeneration(bill, ctx, onChanged) {
         targetTotal: preview.targetTotal, expectedUpdatedAt: preview.expectedUpdatedAt, reason, reviewer, submit
       });
       close();
-      toast(submit ? "Regenerated bill submitted to Login 1" : "Regenerated draft accepted");
+      toast(submit ? "Regenerated bill submitted to Main records" : "Regenerated draft accepted");
       await ctx.refreshMeta();
       await onChanged(res.bill);
     } catch (error) {
