@@ -3,6 +3,7 @@
 import { get } from "../api.js";
 import { savesSaleOnPrint, missingInvoiceDocuments, saveSaleForInvoicePrint } from "../invoice-completion.js";
 import { printDocument, billingReturnUrl } from "../print-document.js";
+import { ewayBillMarkup } from "./eway-bill.js";
 import {
   esc, money, money2, fmtDate, fmtDateTime, icon, amountInWords
 } from "../ui.js";
@@ -44,14 +45,13 @@ export async function render(root, ctx) {
         <a class="btn btn-sm" href="#/bills/${b.id}">${icon("arrowRight")} Back to record</a>
         <div class="btn-row">
           ${!posted ? `<span class="pill warn">Draft — not an issued invoice</span>` : `<span class="pill ok">Posted invoice</span>`}
-          <button class="btn btn-primary" id="print-btn" ${autoSale && missing.length ? "disabled" : ""}>${icon("print")} ${autoSale ? "Print & save sale" : posted ? "Print / Save PDF" : "Print draft"}</button>
-          ${b.ewbNo ? `<a class="btn" href="#/eway-bill/${encodeURIComponent(b.id)}?print=1">${icon("truck")} Print E-way Bill</a>` : ""}
+          <button class="btn btn-primary" id="print-btn" ${autoSale && missing.length ? "disabled" : ""}>${icon("print")} ${b.ewbNo ? "Print invoice &amp; e-way bill" : autoSale || posted ? "Print invoice" : "Print draft"}</button>
         </div>
       </div>
       ${autoSale ? `<p class="no-print tiny muted mb-2">${missing.length ? `Generate ${missing.map(esc).join(" and ")} before printing the final invoice` : "Printing saves the sale before opening the browser dialog"}</p>` : ""}
       <p id="invoice-print-error" class="form-error no-print" role="alert" hidden></p>
 
-      <div class="invoice-sheet">
+      <div class="invoice-print-bundle"><div class="invoice-sheet">
         ${!posted ? `<div class="inv-watermark"><span>DRAFT</span></div>` : ""}
         <div class="inv-head">
           <div class="inv-brand">
@@ -139,7 +139,7 @@ export async function render(root, ctx) {
         </div>` : b.assessment.einvRequired ? `<div class="inv-note">This invoice is not yet registered with the IRP. IRN and signed QR are added after generation.</div>` : ""}
 
         ${b.creditNotes.length ? `<div class="inv-note"><b>Credit notes linked:</b> ${b.creditNotes.map(cn => `${esc(cn.cn_no)} (−${money(cn.amount)})`).join(", ")}</div>` : ""}
-      </div>
+      </div>${b.ewbNo ? ewayBillMarkup(b, states) : ""}</div>
     </div>`;
 
   root.querySelector("#print-btn").onclick = async event => {
@@ -148,10 +148,10 @@ export async function render(root, ctx) {
     try {
       const next = await saveSaleForInvoicePrint(b, ctx.state.user.role);
       if (next !== b) { await ctx.refreshMeta(); await render(root, ctx); }
-      if (!root.querySelector(".invoice-sheet")) return;
-      const sheet = root.querySelector(".invoice-sheet");
-      await printDocument(sheet);
-      if (sheet.isConnected && billingReturnUrl(next, ctx.state.user.role) === "#/new-bill") location.hash = "#/new-bill";
+      const documents = root.querySelector(".invoice-print-bundle");
+      if (!documents) return;
+      await printDocument(documents);
+      if (documents.isConnected && billingReturnUrl(next, ctx.state.user.role) === "#/new-bill") location.hash = "#/new-bill";
     } catch (error) {
       const message = root.querySelector("#invoice-print-error");
       if (message) { message.textContent = error.message; message.hidden = false; }
