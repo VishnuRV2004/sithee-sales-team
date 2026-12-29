@@ -17,3 +17,46 @@ td small{overflow-wrap:anywhere}
 body.accounts-page .view{max-width:none;padding:22px 24px 40px}
 .accounts-module.readonly [data-act="payment"],.accounts-module.readonly [data-act="party-payment"],.accounts-module.readonly [data-act="creditnote"],.accounts-module.readonly [data-act="clear"],.accounts-module.readonly [data-act="reverse"],.accounts-module.readonly [data-act="expense-cancel"],.accounts-module.readonly #record-action{display:none!important}
 @media(max-width:700px){body.accounts-page .view{padding:18px 14px 35px}}
+
+/* One Accounts heading and its actions in the existing application bar. */
+body.accounts-page .topbar {
+  min-height:72px;
+  height:auto;
+  padding:14px 24px;
+  background:var(--bg);
+}
+body.accounts-page .topbar-title {
+  font-size:27px;
+  line-height:1.3;
+  font-weight:650;
+  letter-spacing:-.03em;
+}
+body.accounts-page .topbar .header-logo { display:none; }
+body.accounts-page .view { padding-top:18px; }
+@media(min-width:701px) {
+  body.accounts-page #menu-btn { display:none; }
+}
+
+/* Stable column proportions keep money and status from crowding together. */
+@media(min-width:601px) {
+  .accounts-module .main-table {
+    table-layout:fixed;
+    --action-width:112px;
+    --col2:21%;--col3:18%;--col4:23%;
+  }
+  .accounts-module .main-table[data-layout=payments] { --col2:27%;--col3:19%;--col4:22%; }
+  .accounts-module .main-table[data-layout=accounts] { --col2:18%;--col3:23%;--col4:23%; }
+  .accounts-module .main-table[data-layout=expenses] { --col2:23%;--col3:19%;--col4:23%; }
+  .accounts-module .main-table :is(th,td) { padding-inline:16px; }
+  .accounts-module .main-table :is(th,td):nth-child(1) { width:auto; }
+  .accounts-module .main-table :is(th,td):nth-child(2) { width:var(--col2); }
+  .accounts-module .main-table :is(th,td):nth-child(3) { width:var(--col3);text-align:left; }
+  .accounts-module .main-table :is(th,td):nth-child(4) { width:var(--col4); }
+  .accounts-module .main-table :is(th,td):nth-child(5) { width:var(--action-width); }
+  .accounts-module .main-table .link { max-width:100%;overflow-wrap:anywhere; }
+}
+@media(max-width:700px) {
+  body.accounts-page .topbar { padding:12px 14px;gap:10px; }
+  body.accounts-page .topbar-title { font-size:23px; }
+  body.accounts-page .topbar-actions { gap:8px; }
+}
