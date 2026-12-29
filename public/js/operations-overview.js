@@ -18,6 +18,24 @@ const hasBill = purchase => Boolean(purchase.invoice_no?.trim());
 export const elapsedDays = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / dayMs);
 export const dueInWeek = (due, today) => Boolean(due) && due >= today && due <= addDays(today, 7);
 
+export function accountOverview(data, today) {
+  const open = data.documents.filter(bill => bill.outstanding > 0);
+  const groups = [
+    ['late', 'Overdue', open.filter(bill => bill.dueDate && bill.dueDate < today)],
+    ['soon', 'Due in 7 days', open.filter(bill => dueInWeek(bill.dueDate, today))],
+    ['undated', 'No due date', open.filter(bill => !bill.dueDate)]
+  ].map(([key, label, bills]) => ({ key, label, count: bills.length, amount: sum(bills, 'outstanding') }));
+  const largest = data.parties.filter(party => party.balance > 0)
+    .slice().sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name)).slice(0, 5);
+  const payments = data.documents.flatMap(bill => (bill.receipts || bill.payments || []).map(payment => ({
+    bill, date: payment.receipt_date || payment.payment_date, amount: payment.amount,
+    reference: payment.reference || 'No reference', id: String(payment.id)
+  }))).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id, undefined, { numeric: true })).slice(0, 5);
+  return { groups, largest, payments, openCount: open.length,
+    settledCount: data.documents.filter(bill => bill.outstanding === 0).length,
+    activeAccounts: data.parties.filter(party => party.balance > 0).length };
+}
+
 export function previousActivityRange(from, to) {
   if (!from || !to) return null;
   const gap = elapsedDays(from, to);

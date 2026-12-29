@@ -10,7 +10,48 @@ import { DatabaseSync } from 'node:sqlite';
 import gst from '../src/util.js';
 
 const overviewModule = await readFile(new URL('../public/js/operations-overview.js', import.meta.url), 'utf8');
-const { dueInWeek, previousActivityRange, purchaseMatches, purchaseOverview } = await import('data:text/javascript;base64,' + Buffer.from(overviewModule).toString('base64'));
+const { accountOverview, dueInWeek, previousActivityRange, purchaseMatches, purchaseOverview } = await import('data:text/javascript;base64,' + Buffer.from(overviewModule).toString('base64'));
+
+test('account priorities use unpaid amounts and correct due-date boundaries without offsetting account credit', () => {
+  const data = { parties: [{ id: 'a', name: 'A', balance: 90 }, { id: 'b', name: 'B', balance: -20 }], documents: [
+    { id: 'old', outstanding: 10.10, dueDate: '2026-12-28' },
+    { id: 'today', outstanding: 20.20, dueDate: '2026-12-29' },
+    { id: 'week', outstanding: 30.30, dueDate: '2027-01-05' },
+    { id: 'future', outstanding: 40, dueDate: '2027-01-06' },
+    { id: 'none', outstanding: 5, dueDate: '' },
+    { id: 'paid', outstanding: 0, dueDate: '2026-12-01' },
+    { id: 'credit', outstanding: -20, dueDate: '2026-12-01' }
+  ] };
+  const original = structuredClone(data);
+  const result = accountOverview(data, '2026-12-29');
+  assert.deepEqual(result.groups, [
+    { key: 'late', label: 'Overdue', count: 1, amount: 10.10 },
+    { key: 'soon', label: 'Due in 7 days', count: 2, amount: 50.50 },
+    { key: 'undated', label: 'No due date', count: 1, amount: 5 }
+  ]);
+  assert.equal(result.openCount, 5);
+  assert.equal(result.settledCount, 1);
+  assert.equal(result.activeAccounts, 1);
+  assert.deepEqual(result.largest.map(party => party.id), ['a']);
+  assert.deepEqual(data, original);
+});
+
+test('account overview lists recent confirmed customer receipts or supplier payments and handles empty accounts', () => {
+  const customer = { id: 'sale', outstanding: 0, receipts: [
+    { id: 'billing:sale:0', receipt_date: '2026-12-28', amount: 10, reference: 'Billing UPI' },
+    { id: 5, receipt_date: '2026-12-29', amount: 20, reference: 'Bank-5' }
+  ] };
+  const supplier = { id: 'purchase', outstanding: 10, payments: [
+    { id: 10, payment_date: '2026-12-29', amount: 50, reference: 'Bank-10' }
+  ] };
+  const result = accountOverview({ parties: [], documents: [customer, supplier] }, '2026-12-29');
+  assert.deepEqual(result.payments.map(payment => payment.amount), [50, 20, 10]);
+  assert.equal(result.payments[0].bill.id, 'purchase');
+  const empty = accountOverview({ parties: [], documents: [] }, '2026-12-29');
+  assert.deepEqual(empty.payments, []);
+  assert.deepEqual(empty.largest, []);
+  assert.ok(empty.groups.every(group => group.amount === 0 && group.count === 0));
+});
 
 test('purchase overview separates current balances from dated activity', () => {
   const today = '2026-11-11';

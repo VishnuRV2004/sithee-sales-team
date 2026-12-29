@@ -1,5 +1,5 @@
 import { get, put, downloadCsv } from '../api.js';
-import { dueInWeek } from '../operations-overview.js';
+import { accountOverview, dueInWeek } from '../operations-overview.js';
 import { fmtDate } from '../ui.js';
 import {
   bindSearch, canWrite, creditDialog, esc, exported, field, formModal, kpi, money2, option,
@@ -107,28 +107,62 @@ export async function render(root, ctx) {
     const basedOn = customer ? 'Customer accounts' : 'Supplier accounts';
     const moneyToSettle = data.parties.reduce((sum, party) => sum + Math.max(0, party.balance), 0);
     const credit = data.parties.reduce((sum, party) => sum + Math.max(0, -party.balance), 0);
-    return `<div class="kpi-grid ops-metrics no-print">
-      ${kpi(customer ? 'Money to collect' : 'Money to pay', money2(moneyToSettle), basedOn)}
-      ${kpi('Past due', money2(data.totals.overdue), 'Unpaid bills past their due date')}
-      ${kpi(customer ? 'Money received' : 'Payments recorded', money2(data.totals.paid), 'All dates')}
+    const insights = accountOverview(data, today);
+    const ageLabels = { Current: 'Due today or later', 'No due date': 'No due date' };
+    const ageKeys = ['Current', '1–30 days', '31–60 days', '61–90 days', '90+ days', 'No due date'];
+    const unpaidTotal = open.reduce((total, item) => total + item.outstanding, 0);
+    const ageColors = ['--accent', '--gold-ink', '--warn', '--danger', '--accent-2', '--ink-3'];
+    let arc = 0;
+    const ageSlices = ageKeys.map((age, index) => {
+      const amount = data.ageing[age] || 0, start = arc;
+      arc += unpaidTotal > 0 ? amount / unpaidTotal * 100 : 0;
+      return { label: ageLabels[age] || age + ' overdue', amount, color: `var(${ageColors[index]})`, start, end: Math.min(100, arc) };
+    });
+    return `<div class="kpi-grid ops-metrics accounts-metrics no-print">
+      ${kpi(customer ? 'Money to collect' : 'Money to pay', money2(moneyToSettle), `${insights.activeAccounts} accounts · ${insights.openCount} open bills`)}
+      ${kpi('Past due', money2(data.totals.overdue), `${insights.groups[0].count} overdue bills`)}
+      ${kpi(customer ? 'Money received' : 'Payments recorded', money2(data.totals.paid), `All dates · ${insights.settledCount} fully paid bills`)}
       ${kpi('Account credit', money2(credit), basedOn)}
     </div>
-    <div class="ops-panels">
+    <nav class="accounts-due-summary" aria-label="Payment priorities">${insights.groups.map(group => `<a href="${esc(accountUrl(type, 'bills', { due: group.key }))}">
+      <span>${group.label}<small>${group.count} ${group.count === 1 ? 'bill' : 'bills'}</small></span><strong>${money2(group.amount)}</strong>
+    </a>`).join('')}</nav>
+    <div class="ops-panels accounts-panels">
       <section class="ops-panel accounts-queue" aria-labelledby="account-queue-heading">
         <header class="ops-panel-head"><h2 id="account-queue-heading">${customer ? 'Collections queue' : 'Supplier payment queue'}</h2>
           <a class="ops-panel-link" href="${esc(billsUrl)}">View open bills</a></header>
-        <nav class="ops-attention-links" aria-label="Open bill groups">${dueGroups.slice(1, 4).map(([key, label, list]) =>
-          `<a class="ops-task" href="${esc(accountUrl(type, 'bills', { due: key }))}"><span>${label}</span><b class="pill ${key === 'late' && list.length ? 'danger' : ''}">${list.length}</b></a>`).join('')}</nav>
+        <p class="accounts-panel-note">Earliest due dates first · ${open.length} open bills</p>
         ${open.length ? `<ul class="ops-panel-list">${open.slice(0, 5).map(item => `<li class="purchase-queue-row">
           <div class="purchase-row-info"><h3><a href="${esc(billLink(item))}">${esc(item.invoiceNo || item.id)}</a></h3>
             <p>${esc(item.partyName)} · <span${item.overdue ? ' class="purchase-overdue"' : ''}>${esc(item.dueDate ? (item.overdue ? 'Overdue since ' : 'Due ') + dateLabel(item) : dateLabel(item))}</span></p>
           </div><strong>${money2(item.outstanding)}</strong></li>`).join('')}</ul>` : '<p class="ops-panel-empty">No open bills.</p>'}
+        ${open.length > 5 ? `<p class="accounts-panel-note">Showing 5 of ${open.length} open bills. View all for the full list.</p>` : ''}
       </section>
       <section class="ops-panel">
         <header class="ops-panel-head"><h2>Unpaid balances by age</h2><a class="ops-panel-link" href="${esc(accountListUrl)}">Browse accounts</a></header>
-        ${Object.keys(data.ageing).length ? `<ul class="ops-panel-list report-summary-list">${Object.entries(data.ageing).map(([age, amount]) =>
-          `<li><span>${esc(age === 'Current' ? 'Due today or later' : age === 'No due date' ? age : age + ' overdue')}</span><strong>${money2(amount)}</strong></li>`).join('')}</ul>`
+        ${unpaidTotal > 0 ? `<div class="accounts-age-chart">
+          <div class="accounts-age-ring" role="img" aria-label="Unpaid balance by age: ${esc(money2(unpaidTotal))}. Breakdown listed alongside." style="background:conic-gradient(${ageSlices.map(slice => `${slice.color} ${slice.start}% ${slice.end}%`).join(',')})">
+            <div aria-hidden="true"><strong>${open.length}</strong><span>open bills</span></div>
+          </div>
+          <ul class="accounts-age-legend">${ageSlices.map(slice => `<li><span><i aria-hidden="true" style="background:${slice.color}"></i>${esc(slice.label)}</span><strong>${money2(slice.amount)}</strong></li>`).join('')}</ul>
+        </div><p class="accounts-panel-note">Open bill amounts before account credits are offset.</p>`
           : '<p class="ops-panel-empty">No unpaid balances.</p>'}
+      </section>
+      <section class="ops-panel">
+        <header class="ops-panel-head"><h2>Largest outstanding accounts</h2><a class="ops-panel-link" href="${esc(accountUrl(type, 'directory', { balance: 'outstanding' }))}">View accounts</a></header>
+        ${insights.largest.length ? `<ol class="accounts-ranked">${insights.largest.map((party, index) => `<li>
+          <span class="accounts-rank" aria-hidden="true">${index + 1}</span>
+          <div><a href="${esc(accountLink(party.id))}">${esc(party.name)}</a>
+            <small>${party.documents} bills${party.overdue > 0 ? ' · ' + money2(party.overdue) + ' overdue' : ''}</small></div>
+          <strong>${money2(party.balance)}</strong>
+        </li>`).join('')}</ol>` : '<p class="ops-panel-empty">No outstanding accounts.</p>'}
+      </section>
+      <section class="ops-panel">
+        <header class="ops-panel-head"><h2>${customer ? 'Recent customer receipts' : 'Recent supplier payments'}</h2><span class="accounts-panel-meta">Latest 5 · all dates</span></header>
+        ${insights.payments.length ? `<ul class="ops-panel-list">${insights.payments.map(payment => `<li class="purchase-queue-row">
+          <div class="purchase-row-info"><h3><a href="${esc(billLink(payment.bill))}">${esc(payment.bill.partyName)}</a></h3>
+            <p>${esc(fmtDate(payment.date))} · ${esc(payment.bill.invoiceNo || payment.bill.id)}</p><p>${esc(payment.reference)}</p></div>
+          <strong>${money2(payment.amount)}</strong></li>`).join('')}</ul>` : '<p class="ops-panel-empty">No payments recorded yet.</p>'}
       </section>
     </div>`;
   }
