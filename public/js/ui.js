@@ -82,6 +82,7 @@ const ICONS = {
   building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M16 6h.01M8 10h.01M16 10h.01M8 14h.01M16 14h.01"/>',
   arrowUp: '<path d="M12 19V5M5 12l7-7 7 7"/>',
   arrowDown: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
+  sliders: '<path d="M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M9 3v6m9 0v6M6 15v6"/>',
   bank: '<path d="M3 21h18"/><path d="M5 21V10h14v11"/><path d="M3 10 12 3l9 7"/><path d="M9 21v-6h6v6"/>',
   rupee: '<path d="M6 3h12M6 8h12M6 13l8.5 8"/><path d="M6 13a3 3 0 0 0 0-6h12"/>',
   filter: '<path d="M22 3H2l8 9.5V19l4 2v-8.5z"/>',

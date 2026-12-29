@@ -91,6 +91,7 @@ const viewModules = {
 };
 
 const $ = id => document.getElementById(id);
+const sidebarEditor = $("sidebar-editor");
 
 /* ---------------- theme ---------------- */
 function applyTheme() {
@@ -111,6 +112,7 @@ document.addEventListener("keydown", event => {
 
 /* ---------------- auth ---------------- */
 async function showLogin(message = "") {
+  sidebarEditor.close();
   document.body.classList.remove("billing-focus", "nav-open");
   state.user = null;
   $("app").hidden = true;
@@ -165,14 +167,95 @@ function renderShell() {
   });
   $("menu-btn").onclick = () => document.body.classList.toggle("nav-open");
   document.addEventListener("click", e => {
-    if (document.body.classList.contains("nav-open") && !e.target.closest("#sidebar") && !e.target.closest("#menu-btn")) {
+    if (document.body.classList.contains("nav-open") && !e.target.closest("#sidebar, #menu-btn, #sidebar-editor")) {
       document.body.classList.remove("nav-open");
     }
   });
 }
 
+function defaultSidebarItems() {
+  return (navFor[state.user.role] || []).map(item => ({ ...item, visible: true }));
+}
+
+function sidebarKey() {
+  return `sithee-sidebar-modules:${state.user.role}:${state.user.id}`;
+}
+
+function sidebarItems() {
+  const remaining = new Map(defaultSidebarItems().map(item => [item.href, item]));
+  const ordered = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(sidebarKey()));
+    if (Array.isArray(saved)) {
+      for (const preference of saved) {
+        const item = remaining.get(preference?.href);
+        if (!item) continue;
+        ordered.push({ ...item, visible: preference.visible !== false });
+        remaining.delete(item.href);
+      }
+    }
+  } catch (_) { /* Start with role defaults when preferences cannot be read. */ }
+  return [...ordered, ...remaining.values()];
+}
+
+$("sidebar-customize").innerHTML = `${icon("sliders", 17)}<span class="nav-text">Customize sidebar</span>`;
+$("sidebar-customize").onclick = () => {
+  const list = $("sidebar-editor-list");
+  const error = $("sidebar-editor-error");
+  let draft = sidebarItems();
+
+  function renderOptions() {
+    list.innerHTML = draft.map(({ label, icon: itemIcon, visible }, index) => `
+      <li class="sidebar-editor-item">
+        <label><input type="checkbox" ${visible ? "checked" : ""}>${icon(itemIcon)}<span>${esc(label)}</span></label>
+        <div class="sidebar-editor-order">
+          <button type="button" class="btn icon-btn" data-move="-1" aria-label="Move ${esc(label)} up" ${index === 0 ? "disabled" : ""}>${icon("arrowUp")}</button>
+          <button type="button" class="btn icon-btn" data-move="1" aria-label="Move ${esc(label)} down" ${index === draft.length - 1 ? "disabled" : ""}>${icon("arrowDown")}</button>
+        </div>
+      </li>`).join("");
+  }
+
+  list.onchange = event => {
+    const index = Array.from(list.children).indexOf(event.target.closest("li"));
+    draft[index].visible = event.target.checked;
+  };
+  list.onclick = event => {
+    const button = event.target.closest("[data-move]");
+    if (!button || button.disabled) return;
+    const index = Array.from(list.children).indexOf(button.closest("li"));
+    const next = index + Number(button.dataset.move);
+    [draft[index], draft[next]] = [draft[next], draft[index]];
+    renderOptions();
+    const row = list.children[next];
+    const sameDirection = row.querySelector(`[data-move="${button.dataset.move}"]:enabled`);
+    (sameDirection || row.querySelector("button:enabled")).focus();
+  };
+  $("sidebar-editor-reset").onclick = () => {
+    draft = defaultSidebarItems();
+    renderOptions();
+  };
+  $("sidebar-editor-cancel").onclick = () => sidebarEditor.close();
+  sidebarEditor.querySelector("form").onsubmit = event => {
+    event.preventDefault();
+    const preferences = draft.map(({ href, visible }) => ({ href, visible }));
+    try {
+      localStorage.setItem(sidebarKey(), JSON.stringify(preferences));
+    } catch (_) {
+      error.textContent = "The browser couldn't save your sidebar preferences.";
+      error.hidden = false;
+      return;
+    }
+    sidebarEditor.close();
+    renderNav();
+    toast("Sidebar preferences saved.", "ok");
+  };
+  error.hidden = true;
+  renderOptions();
+  sidebarEditor.showModal();
+};
+
 function renderNav() {
-  const items = navFor[state.user.role] || [];
+  const items = sidebarItems().filter(item => item.visible);
   const counts = state.meta?.counts || {};
   $("nav").innerHTML = items.map(it => `
     <button type="button" class="nav-item" data-href="${it.href}">

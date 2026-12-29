@@ -71,7 +71,8 @@
       <img class="site-logo sidebar-logo" src="/assets/sithee-logo.webp" alt="Sithee Noodles" width="660" height="386">
       <div class="sb-sub">GST sales & compliance</div>
     </div>
-    <nav id="nav" class="nav"></nav>
+    <nav id="nav" class="nav" aria-label="Main navigation"></nav>
+    <button type="button" class="btn sidebar-customize" id="sidebar-customize" aria-label="Customize sidebar" title="Customize sidebar" aria-haspopup="dialog"></button>
     <div class="sidebar-foot">
       <div class="gst-mode" id="gst-mode"></div>
       <div class="sb-version">Phase I · v2.0</div>
@@ -103,6 +104,25 @@
     </header>
     <main id="view" class="view"></main>
   </div>
+  <dialog class="modal sidebar-editor" id="sidebar-editor" aria-labelledby="sidebar-editor-title" aria-describedby="sidebar-editor-description">
+    <form>
+      <div class="modal-head">
+        <div>
+          <h3 id="sidebar-editor-title">Customize sidebar</h3>
+          <p id="sidebar-editor-description">Choose which modules appear and arrange them in the order you use them.</p>
+        </div>
+      </div>
+      <div class="modal-body sidebar-editor-body">
+        <p class="form-error" id="sidebar-editor-error" role="alert" hidden></p>
+        <ul class="sidebar-editor-list" id="sidebar-editor-list"></ul>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost left" id="sidebar-editor-reset">Reset to default</button>
+        <button type="button" class="btn" id="sidebar-editor-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save changes</button>
+      </div>
+    </form>
+  </dialog>
 </div>
 
 <div id="modal-root"></div>
