@@ -26,6 +26,10 @@ function documentLock(row) {
   if (row.ewb_no && row.ewb_status !== "CNL") return "Cancel the existing e-way bill before editing or deleting this bill";
   if (get("SELECT id FROM credit_notes WHERE bill_id=? LIMIT 1", row.id)) return "This bill has linked credit notes; use the recorded adjustment workflow";
   if (get("SELECT id FROM customer_receipts WHERE bill_id=? LIMIT 1", row.id)) return "This bill has recorded account receipts; use the recorded adjustment workflow";
+  if (get(`SELECT p.id FROM account_allocations a JOIN account_payments p ON p.id=a.payment_id
+    WHERE a.bill_id=? AND p.party_type='customer' AND p.state IN ('confirmed','pending') LIMIT 1`, row.id)) {
+    return "This bill has account payments or pending cheques; reverse them before changing the bill";
+  }
   return null;
 }
 
