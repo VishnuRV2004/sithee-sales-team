@@ -3,7 +3,6 @@ import { get, post, put } from "../api.js";
 import { calculateBill } from "../billing-calculations.js";
 import { esc, icon, money, money2, todayISO, statusPill, fmtDateTime, stateOptions, toast, confirmDialog } from "../ui.js";
 import * as invoice from "./invoice.js";
-import * as ewayBill from "./eway-bill.js";
 import { savesSaleOnPrint, missingInvoiceDocuments, saveSaleForInvoicePrint } from "../invoice-completion.js";
 import { printDocument } from "../print-document.js";
 import { createBillHistory } from "./billing-history.js";
@@ -20,7 +19,6 @@ export async function render(root, ctx) {
   let paymentDirty = false;
   let paymentPlan = null, paymentChoice = "", productMatches = [], productIndex = 0;
   let messageTimer;
-  let printKind = "invoice";
   const $ = selector => root.querySelector(selector);
   const field = (label, id, type = "text", value = "", extra = "") => `<label class="field"><span>${label}</span><input class="input" id="${id}" type="${type}" value="${esc(value)}" ${extra}></label>`;
 
@@ -56,7 +54,7 @@ export async function render(root, ctx) {
     </footer></div>
     <section id="billing-extras" class="billing-overlay" aria-label="Notes and attachment" hidden><div class="billing-section-head"><b>Notes / file</b><button type="button" class="btn" data-close-extras>Close</button></div><label class="field"><span>Notes</span><textarea class="textarea" id="billing-notes" rows="2" maxlength="300"></textarea></label><label class="field"><span>Attachment</span><input class="input" id="billing-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp"><span class="tiny muted" id="billing-file-name">PDF / image · up to 4 MB</span></label></section>
     <section id="billing-customer-editor" class="billing-overlay" aria-label="Customer details" hidden></section>
-    <dialog id="billing-print-area" class="billing-print-dialog" aria-labelledby="billing-preview-title"><div class="billing-preview-toolbar no-print"><div class="billing-section-head"><h2 id="billing-preview-title">Print preview</h2><button class="btn" id="billing-preview-close" type="button">Close preview</button></div><p id="billing-preview-status" class="tiny muted"></p><div class="billing-preview-actions"><button class="btn" id="billing-preview-invoice" data-work hidden>Back to invoice</button>${!isLogin2 ? `<button class="btn" id="billing-irn" data-work>${icon("shield")} Generate e-invoice</button>` : ""}<button class="btn" id="billing-eway" data-work>${icon("truck")} Generate e-way</button><button class="btn" id="billing-preview-eway" data-work hidden>${icon("print")} Print E-way Bill</button><button class="btn btn-primary" id="billing-preview-print" data-work>${icon("print")} Print / Save PDF</button></div><p id="billing-preview-error" class="form-error" role="alert" hidden></p></div><div id="billing-print-content"></div></dialog>
+    <dialog id="billing-print-area" class="billing-print-dialog" aria-labelledby="billing-preview-title"><div class="billing-preview-toolbar no-print"><div class="billing-section-head"><h2 id="billing-preview-title">Print preview</h2><button class="btn" id="billing-preview-close" type="button">Close preview</button></div><p id="billing-preview-status" class="tiny muted"></p><div class="billing-preview-actions">${!isLogin2 ? `<button class="btn" id="billing-irn" data-work>${icon("shield")} Generate e-invoice</button>` : ""}<button class="btn" id="billing-eway" data-work>${icon("truck")} Generate e-way</button><button class="btn btn-primary" id="billing-preview-print" data-work>${icon("print")} Print / Save PDF</button></div><p id="billing-preview-error" class="form-error" role="alert" hidden></p></div><div id="billing-print-content"></div></dialog>
     <dialog id="billing-payment-dialog" class="billing-payment-dialog" aria-labelledby="billing-payment-title"><div class="billing-section-head"><h2 id="billing-payment-title">Payment</h2><button class="btn" id="billing-payment-close" aria-label="Close payment">${icon("x")}</button></div><div class="billing-payment-total"><span>Bill total</span><b id="billing-payment-total"></b></div>
       <div class="billing-payment-choices">${["cash", "card", "upi", "split", "credit"].map(method => `<button class="btn" type="button" data-payment-choice="${method}" aria-pressed="false">${method === "upi" ? "UPI" : method[0].toUpperCase() + method.slice(1)}</button>`).join("")}</div><div id="billing-payment-entry" hidden></div><div id="billing-payment-error" role="alert"></div><div class="billing-payment-footer"><span class="tiny muted">Payment allocation</span><button class="btn btn-primary" id="billing-payment-confirm" disabled>Confirm payment</button></div>
     </dialog>
@@ -104,14 +102,11 @@ export async function render(root, ctx) {
     $("#billing-save").disabled = busy || readOnly();
     $("#billing-clear-cart").disabled = busy || readOnly() || !items.length;
     const autoSale = bill && savesSaleOnPrint(bill, ctx.state.user.role), missing = bill ? missingInvoiceDocuments(bill) : [];
-    $("#billing-preview-print").disabled = busy || printKind === "invoice" && autoSale && missing.length > 0;
-    $("#billing-preview-print").title = printKind === "invoice" && autoSale ? missing.length ? `Generate ${missing.join(" and ")} first` : "Saves the sale before opening the browser print dialog" : "Print or save this document";
+    $("#billing-preview-print").disabled = busy || autoSale && missing.length > 0;
+    $("#billing-preview-print").title = autoSale ? missing.length ? `Generate ${missing.join(" and ")} first` : "Saves the sale before opening the browser print dialog" : "Print or save this document";
     $("#billing-eway").hidden = !bill?.ewbNo && !ewayAssessment().required;
     $("#billing-eway").innerHTML = `${icon("truck")} ${bill?.ewbActive || bill?.status === "posted" && bill?.ewbNo ? "View e-way" : "Generate e-way"}`;
     $("#billing-eway").disabled = busy || (!bill?.ewbNo && (!ownBill() || !items.length || !selectedCustomer() || !ewayAssessment().required || bill?.status === "posted"));
-    $("#billing-preview-eway").hidden = !bill?.ewbNo || printKind === "eway";
-    $("#billing-preview-invoice").hidden = printKind !== "eway";
-    $("#billing-preview-print").hidden = printKind === "eway";
     if (isLogin2) {
       const registered = registeredBuyer();
       $("#billing-regenerate").disabled = busy || readOnly() || registered || totals().total < 100000 || (bill && bill.createdRole !== "l2");
@@ -370,7 +365,7 @@ export async function render(root, ctx) {
     $("#billing-documents").hidden = !bill?.ewbNo && !(!isLogin2 && bill?.irn);
   }
   function hydrate(next, nextHistory = []) {
-    if (!next || next.id !== bill?.id) { $("#billing-print-area").close(); printKind = "invoice"; }
+    if (!next || next.id !== bill?.id) $("#billing-print-area").close();
     bill = next; history = nextHistory; dirty = false; paymentDirty = false; fileData = null; proposal = null;
     items = (next?.items || []).map(i => ({ ...(i.productId ? { productId: i.productId } : {}), description: i.description, hsn: i.hsn, unit: i.unit, qty: i.qty, rate: i.rate, gstRate: i.gstRate }));
     customerOptions(next?.customerId || "");
@@ -509,11 +504,7 @@ export async function render(root, ctx) {
   function showEwayResult() {
     $("#billing-eway-form").hidden = true;
     const result = $("#billing-eway-result"); result.hidden = false;
-    result.innerHTML = `<div class="billing-irn-result-layout"><dl class="billing-customer-details"><div><dt>E-way bill number</dt><dd>${esc(bill.ewbNo)}</dd></div><div><dt>Status</dt><dd>${bill.ewbStatus === "CNL" ? "Cancelled" : bill.ewbExpired ? "Expired" : esc(bill.ewbStatus)}</dd></div><div><dt>Generated (IST)</dt><dd>${fmtDateTime(bill.ewbDt, true)}</dd></div><div><dt>Valid until (IST)</dt><dd>${fmtDateTime(bill.ewbValidTill, true)}</dd></div><div><dt>Vehicle</dt><dd>${esc(bill.transporter?.vehicle || "—")}</dd></div></dl><figure class="billing-irn-qr"><img src="/api/bills/${encodeURIComponent(bill.id)}/eway-qr.svg" alt="ERP e-way bill details QR" width="224" height="224"><figcaption class="tiny muted">ERP QR · saved e-way details</figcaption></figure></div><p class="tiny muted mt-2">${bill.ewbSimulated ? "Simulated sandbox document" : "Saved e-way bill record"}${bill.status !== "posted" ? " · Print the invoice to save the sale" : ""}</p><button class="btn mt-2" type="button" data-print-eway>${icon("print")} Print E-way Bill</button>`;
-    result.querySelector("[data-print-eway]").onclick = () => work(async () => {
-      $("#billing-eway-dialog").close();
-      await openEwayPrintPreview();
-    });
+    result.innerHTML = `<div class="billing-irn-result-layout"><dl class="billing-customer-details"><div><dt>E-way bill number</dt><dd>${esc(bill.ewbNo)}</dd></div><div><dt>Status</dt><dd>${bill.ewbStatus === "CNL" ? "Cancelled" : bill.ewbExpired ? "Expired" : esc(bill.ewbStatus)}</dd></div><div><dt>Generated (IST)</dt><dd>${fmtDateTime(bill.ewbDt, true)}</dd></div><div><dt>Valid until (IST)</dt><dd>${fmtDateTime(bill.ewbValidTill, true)}</dd></div><div><dt>Vehicle</dt><dd>${esc(bill.transporter?.vehicle || "—")}</dd></div></dl><figure class="billing-irn-qr"><img src="/api/bills/${encodeURIComponent(bill.id)}/eway-qr.svg" alt="ERP e-way bill details QR" width="224" height="224"><figcaption class="tiny muted">ERP QR · saved e-way details</figcaption></figure></div><p class="tiny muted mt-2">${bill.ewbSimulated ? "Simulated sandbox document" : "Saved e-way bill record"}${bill.status !== "posted" ? " · Print the invoice to save the sale" : ""}</p>`;
   }
   function showIrnResult() {
     const result = $("#billing-irn-result"); result.hidden = false;
@@ -599,57 +590,35 @@ export async function render(root, ctx) {
   });
   async function renderPrintPreview() {
     const content = $("#billing-print-content");
-    await (printKind === "eway" ? ewayBill : invoice).render(content, { ...ctx, params: { id: bill.id }, query: {} });
-    if (!content.querySelector(".invoice-sheet")) throw new Error("The document preview could not load. Reload it before printing");
+    await invoice.render(content, { ...ctx, params: { id: bill.id }, query: {} });
+    if (!content.querySelector(".invoice-print-bundle")) throw new Error("The document preview could not load. Reload it before printing");
     content.querySelector(".print-toolbar")?.remove();
     content.querySelectorAll(".no-print").forEach(element => element.remove());
-    $("#billing-preview-title").textContent = printKind === "eway" ? "E-way bill preview" : "Print preview";
+    $("#billing-preview-title").textContent = "Print preview";
     const autoSale = savesSaleOnPrint(bill, ctx.state.user.role), missing = missingInvoiceDocuments(bill);
-    $("#billing-preview-status").textContent = printKind === "eway" ? `E-way bill ${bill.ewbNo} · Optional transport copy` : bill.status === "posted" ? `Bill number ${bill.invoiceNo || bill.id} · Sale saved` : autoSale ? missing.length ? `Generate ${missing.join(" and ")}, then print to save the sale` : "Printing saves the sale before opening the browser dialog" : "Draft — confirm payment to enable automatic sales recording";
-    $("#billing-preview-print").innerHTML = `${icon("print")} ${printKind === "eway" ? "Print E-way Bill / Save PDF" : autoSale ? "Print & save sale" : bill.status === "posted" ? "Print / Save PDF" : "Print draft"}`;
+    $("#billing-preview-status").textContent = bill.status === "posted" ? `Bill number ${bill.invoiceNo || bill.id} · Sale saved` : autoSale ? missing.length ? `Generate ${missing.join(" and ")}, then print to save the sale` : "Printing saves the sale before opening the browser dialog" : "Draft — confirm payment to enable automatic sales recording";
+    $("#billing-preview-print").innerHTML = `${icon("print")} ${bill.ewbNo ? "Print invoice &amp; e-way bill" : autoSale || bill.status === "posted" ? "Print invoice" : "Print draft"}`;
   }
   async function openPrintPreview() {
-    printKind = "invoice";
     await save(); if (paymentDirty) await savePayment();
     await renderPrintPreview();
     message(""); closeProductSearch();
     if (!$("#billing-print-area").open) $("#billing-print-area").showModal();
     $("#billing-preview-print").focus({ preventScroll: true });
   }
-  async function openEwayPrintPreview() {
-    if (!bill?.ewbNo) throw new Error("Generate an e-way bill before printing it");
-    const desk = $(".billing-desk");
-    printKind = "eway";
-    try {
-      await renderPrintPreview();
-      refreshButtons();
-      if (!$("#billing-print-area").open) $("#billing-print-area").showModal();
-      await printDocument($("#billing-print-content"));
-      if (!desk.isConnected) return;
-      if (bill?.status === "posted") freshBill();
-      else { printKind = "invoice"; await renderPrintPreview(); }
-    } catch (error) {
-      printKind = "invoice";
-      await renderPrintPreview().catch(() => {});
-      throw error;
-    }
-  }
   $("#billing-print").onclick = () => work(openPrintPreview);
-  $("#billing-preview-eway").onclick = () => work(openEwayPrintPreview);
-  $("#billing-preview-invoice").onclick = () => work(async () => { printKind = "invoice"; await renderPrintPreview(); });
   $("#billing-preview-print").onclick = () => work(async () => {
     const desk = $(".billing-desk");
-    if (printKind === "invoice") {
-      try {
-        const next = await saveSaleForInvoicePrint(bill, ctx.state.user.role);
-        if (next !== bill) { bill = next; await reloadRecord(next); message("Sale saved automatically"); }
-      } catch (error) {
-        await reloadRecord(bill).catch(() => {});
-        throw error;
-      }
+    try {
+      const next = await saveSaleForInvoicePrint(bill, ctx.state.user.role);
+      if (next !== bill) { bill = next; await reloadRecord(next); message("Sale saved automatically"); }
+    } catch (error) {
+      await reloadRecord(bill).catch(() => {});
+      throw error;
     }
-    if (!$("#billing-print-content .invoice-sheet")) throw new Error("Reload the document preview before printing");
-    await printDocument($("#billing-print-content"));
+    const documents = $("#billing-print-content .invoice-print-bundle");
+    if (!documents) throw new Error("Reload the document preview before printing");
+    await printDocument(documents);
     if (desk.isConnected && bill?.status === "posted") freshBill();
   });
   function freshBill() {
