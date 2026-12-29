@@ -1,15 +1,20 @@
 /* Customer master with GSTIN validation. */
 
 import { get, post, put } from "../api.js";
+import { kpi } from "../operations-ui.js";
 import {
-  esc, money, icon, openModal, toast, setBusy, emptyState, stateOptions, validateGstin
+  esc, money, money2, icon, openModal, toast, setBusy, emptyState, stateOptions, validateGstin
 } from "../ui.js";
 
 export async function render(root, ctx) {
-  const data = await get("/api/customers");
+  const { customers } = await get("/api/customers");
   const states = ctx.state.meta?.states || {};
   const role = ctx.state.user.role;
   const canEdit = ["l1", "l2", "admin"].includes(role);
+  const registered = customers.filter(customer => customer.is_registered).length;
+  const withBills = customers.filter(customer => customer.bill_count > 0).length;
+  const postedSales = customers.reduce((total, customer) => total + Number(customer.posted_value || 0), 0);
+  const count = value => value.toLocaleString("en-IN");
 
   root.innerHTML = `
     <div class="page-head">
@@ -22,10 +27,20 @@ export async function render(root, ctx) {
       </div>
     </div>
 
+    <section class="kpi-grid ops-metrics customer-metrics" aria-label="Customer overview">
+      ${kpi("Total customers", count(customers.length), role === "l2" ? "Unregistered customer records" : "Customer records")}
+      ${role === "l2"
+        ? kpi("Customers with bills", count(withBills), "Includes draft bills") +
+          kpi("Customers without bills", count(customers.length - withBills))
+        : kpi("Registered buyers", count(registered), "GST registered") +
+          kpi("Unregistered buyers", count(customers.length - registered))}
+      ${kpi("Posted sales", money2(postedSales), "All dates · Before credit notes")}
+    </section>
+
     <div class="card">
-      ${data.customers.length ? `<div class="table-wrap"><table class="table">
+      ${customers.length ? `<div class="table-wrap"><table class="table">
         <thead><tr><th>Customer</th><th>GSTIN</th><th>State</th><th>PIN</th><th>Phone</th><th class="num">Bills</th><th class="num">Posted value</th><th></th></tr></thead>
-        <tbody>${data.customers.map(c => `<tr class="table-click" data-id="${c.id}">
+        <tbody>${customers.map(c => `<tr class="table-click" data-id="${c.id}">
           <td class="customer"><b>${esc(c.name)}</b><small>${c.legal_name && c.legal_name !== c.name ? esc(c.legal_name) : (c.is_registered ? "Registered buyer" : "Unregistered buyer")}</small></td>
           <td>${c.gstin ? `<span class="mono">${esc(c.gstin)}</span>` : '<span class="muted">—</span>'}</td>
           <td>${esc(states[c.state_code] || c.state_code)}</td>
@@ -41,12 +56,12 @@ export async function render(root, ctx) {
     <p class="help-note mt-2">${role === "l2" ? "Login 2 bills unregistered customers. The customer state determines the place of supply." : "GSTIN is validated against the official checksum. Place of supply is taken from the buyer state and drives CGST/SGST versus IGST on the invoice."}</p>`;
 
   root.querySelectorAll("[data-edit]").forEach(btn => {
-    btn.onclick = e => { e.stopPropagation(); openForm(data.customers.find(c => c.id === Number(btn.dataset.edit))); };
+    btn.onclick = e => { e.stopPropagation(); openForm(customers.find(c => c.id === Number(btn.dataset.edit))); };
   });
   root.querySelectorAll("tr[data-id]").forEach(tr => {
     tr.onclick = e => {
       if (e.target.closest("button")) return;
-      const c = data.customers.find(x => x.id === Number(tr.dataset.id));
+      const c = customers.find(x => x.id === Number(tr.dataset.id));
       if (c) openForm(c, true);
     };
   });
