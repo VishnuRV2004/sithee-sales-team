@@ -199,6 +199,12 @@ if (!db.prepare("PRAGMA table_info(customers)").all().some(c => c.name === "city
   db.exec("ALTER TABLE customers ADD COLUMN city TEXT NOT NULL DEFAULT ''");
 }
 const billColumns = new Set(db.prepare("PRAGMA table_info(bills)").all().map(c => c.name));
+const productColumns = new Set(db.prepare("PRAGMA table_info(products)").all().map(c => c.name));
+for (const column of ['barcode', 'item_code']) {
+  if (!productColumns.has(column)) db.exec(`ALTER TABLE products ADD COLUMN ${column} TEXT`);
+}
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode) WHERE barcode IS NOT NULL AND barcode <> ''");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_products_item_code ON products(item_code COLLATE NOCASE) WHERE item_code IS NOT NULL AND item_code <> ''");
 for (const [column, type] of Object.entries({ created_role: "TEXT", original_snapshot: "TEXT", active_regeneration_id: "INTEGER", payment_plan: "TEXT", edit_session: "INTEGER NOT NULL DEFAULT 0", deleted_at: "TEXT", deleted_by: "TEXT", deletion_reason: "TEXT", deleted_stock_ref: "TEXT" })) {
   if (!billColumns.has(column)) db.exec(`ALTER TABLE bills ADD COLUMN ${column} ${type}`);
 }

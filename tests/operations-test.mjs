@@ -102,6 +102,36 @@ test('overview date shortcuts handle boundary days and exclude received deliveri
   assert.equal(purchaseMatches({ ...draft, status: 'received' }, 'waiting-week', today), false);
 });
 
+test('product code migration preserves existing products and can run again', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sithee-barcode-migration-'));
+  const dbPath = join(dir, 'legacy.db');
+  try {
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT, hsn TEXT NOT NULL,
+      unit TEXT NOT NULL DEFAULT 'PCS', rate REAL NOT NULL, gst_rate REAL NOT NULL, active INTEGER NOT NULL DEFAULT 1);
+      INSERT INTO products VALUES(1,'Existing product','Keep this description','1902','PCS',25,12,1)`);
+    legacy.close();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const migration = spawn(process.execPath, ['-e', "require('./src/db').db.close()"], { cwd: new URL('../', import.meta.url), windowsHide: true,
+        env: { ...process.env, SITHEE_DB: dbPath }, stdio: ['ignore', 'pipe', 'pipe'] });
+      let output = '';
+      migration.stderr.on('data', chunk => { output += chunk; });
+      const [code] = await once(migration, 'exit');
+      assert.equal(code, 0, output);
+    }
+    const saved = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const row = saved.prepare('SELECT * FROM products WHERE id=1').get();
+      assert.equal(row.name, 'Existing product');
+      assert.equal(row.description, 'Keep this description');
+      assert.equal(row.rate, 25);
+      assert.equal(row.barcode, null);
+      assert.equal(row.item_code, null);
+      assert.equal(saved.prepare('SELECT COUNT(*) AS count FROM products').get().count, 1);
+    } finally { saved.close(); }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('operations: purchases, stock, sales, accounts, reports and persistence', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'sithee-operations-'));
   const dbPath = join(dir, 'test.db');
@@ -129,7 +159,7 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
   const login = user => request('/api/auth/login', 'POST', { username: user, password: user + '123' });
   const stock = async id => (await request('/api/inventory')).products.find(p => p.id === id);
   const approve = async bill => { await request(`/api/bills/${bill.id}/submit`, 'POST'); await request(`/api/bills/${bill.id}/approve`, 'POST', {}); };
-  let product, other, supplier, purchase, sale, customer, today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  let product, other, barcodeProduct, supplier, purchase, sale, customer, today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   try {
     await start();
     await t.test('permissions protect every financial mutation', async () => {
@@ -163,6 +193,96 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
       await request(`/api/products/${product.id}`, 'PUT', { ...product, description: 'Product edit checked' });
       await request(`/api/inventory/${other.id}/settings`, 'PUT', { reorderLevel: 2 });
       assert.equal((await stock(other.id)).low_stock, true);
+    });
+    await t.test('product creation includes optional opening stock and warning in one save', async () => {
+      const base = { name: 'New catalog product', description: 'Created with an opening count', hsn: '19023090', unit: 'PCS', rate: 0, gst_rate: 0 };
+      const created = (await request('/api/inventory/products', 'POST', { ...base, openingStock: 12.125, unitCost: 8, reorderLevel: 15 }, 201)).product;
+      const saved = await stock(created.id);
+      assert.equal(saved.quantity, 12.125);
+      assert.equal(saved.average_cost, 8);
+      assert.equal(saved.stock_value, 97);
+      assert.equal(saved.reorder_level, 15);
+      assert.equal(saved.low_stock, true);
+      assert.equal(saved.description, base.description);
+      assert.equal(saved.rate, 0);
+      assert.equal(saved.gst_rate, 0);
+      const entries = (await request('/api/inventory/movements?productId=' + created.id)).movements;
+      assert.equal(entries.length, 1);
+      assert.equal(entries[0].kind, 'opening');
+      assert.equal(entries[0].balance, 12.125);
+      for (const [index, openingStock] of ['', 0].entries()) {
+        const uncounted = (await request('/api/inventory/products', 'POST', { ...base, name: `Uncounted catalog product ${index}`, openingStock }, 201)).product;
+        assert.equal((await stock(uncounted.id)).tracked, 0);
+        assert.equal((await request('/api/inventory/movements?productId=' + uncounted.id)).movements.length, 0);
+      }
+      const before = (await request('/api/inventory')).products.length;
+      for (const invalid of [
+        { openingStock: -1 }, { openingStock: 'bad' }, { openingStock: 1000001 }, { openingStock: 0.0001 },
+        { openingStock: 1 }, { openingStock: 1, unitCost: -1 }, { openingStock: 1, unitCost: 2, reorderLevel: -1 },
+        { openingStock: 1, unitCost: 2, reorderLevel: 0.0001 }, { openingStock: 0, reorderLevel: 5 }
+      ]) await request('/api/inventory/products', 'POST', { ...base, name: 'Invalid opening product', ...invalid }, 400);
+      await request('/api/inventory/products', 'POST', { ...base, openingStock: 1, unitCost: 2 }, 409);
+      assert.equal((await request('/api/inventory')).products.length, before);
+      assert.equal((await stock(created.id)).quantity, 12.125);
+    });
+    await t.test('optional barcodes and item codes remain distinct, unique and editable', async () => {
+      const base = { name: 'Barcode product', hsn: '1902', unit: 'PCS', rate: 20, gst_rate: 12 };
+      barcodeProduct = (await request('/api/inventory/products', 'POST', { ...base, barcode: ' 0012345678905 ', item_code: ' 000NDL-01 ' }, 201)).product;
+      assert.equal(barcodeProduct.barcode, '0012345678905');
+      assert.equal(barcodeProduct.item_code, '000NDL-01');
+      assert.equal((await stock(barcodeProduct.id)).barcode, '0012345678905');
+      const blank = (await request('/api/inventory/products', 'POST', { ...base, name: 'Blank barcode product', barcode: '  ' }, 201)).product;
+      assert.equal(blank.barcode, null);
+      assert.equal(blank.item_code, null);
+      await request('/api/inventory/products', 'POST', { ...base, name: 'Duplicate barcode product', barcode: '0012345678905' }, 409);
+      await request(`/api/products/${blank.id}`, 'PUT', { ...blank, barcode: '0012345678905' }, 409);
+      await request('/api/inventory/products', 'POST', { ...base, name: 'Duplicate item code', item_code: '000ndl-01' }, 409);
+      await request(`/api/products/${blank.id}`, 'PUT', { ...blank, item_code: '000ndl-01' }, 409);
+      for (const barcode of ['x'.repeat(65), 'bad\nbarcode']) {
+        await request('/api/inventory/products', 'POST', { ...base, name: 'Invalid barcode product', barcode }, 400);
+        await request(`/api/products/${blank.id}`, 'PUT', { ...blank, barcode }, 400);
+        await request('/api/inventory/products', 'POST', { ...base, name: 'Invalid item code', item_code: barcode }, 400);
+        await request(`/api/products/${blank.id}`, 'PUT', { ...blank, item_code: barcode }, 400);
+      }
+      const edited = (await request(`/api/products/${barcodeProduct.id}`, 'PUT', { ...barcodeProduct, barcode: 'SITHEE-001', item_code: 'NDL-002' })).product;
+      assert.equal(edited.barcode, 'SITHEE-001');
+      assert.equal(edited.item_code, 'NDL-002');
+      const { barcode, item_code, ...legacyEdit } = edited;
+      const legacySaved = (await request(`/api/products/${edited.id}`, 'PUT', legacyEdit)).product;
+      assert.equal(legacySaved.barcode, 'SITHEE-001');
+      assert.equal(legacySaved.item_code, 'NDL-002');
+      assert.equal((await request(`/api/products/${blank.id}`, 'PUT', { ...blank, barcode: '0012345678905' })).product.barcode, '0012345678905');
+      assert.equal((await request(`/api/products/${blank.id}`, 'PUT', { ...blank, barcode: '0012345678905', item_code: '000ndl-01' })).product.item_code, '000ndl-01');
+      const cleared = (await request(`/api/products/${blank.id}`, 'PUT', { ...blank, barcode: '', item_code: '' })).product;
+      assert.equal(cleared.barcode, null);
+      assert.equal(cleared.item_code, null);
+      assert.equal((await request('/api/products')).products.find(p => p.id === barcodeProduct.id).barcode, 'SITHEE-001');
+    });
+    await t.test('stock changes accept blank or short reasons and retain movement descriptions', async () => {
+      const created = (await request('/api/inventory/products', 'POST', { name: 'Optional reason product', hsn: '1902', unit: 'PCS', rate: 20, gst_rate: 12 }, 201)).product;
+      await request(`/api/inventory/${created.id}/adjust`, 'POST', { mode: 'opening', quantity: 10, unitCost: 8 }, 201);
+      await request(`/api/inventory/${created.id}/adjust`, 'POST', { mode: 'add', quantity: 5, unitCost: 8, reason: '' }, 201);
+      await request(`/api/inventory/${created.id}/adjust`, 'POST', { mode: 'remove', quantity: 3, reason: '  ' }, 201);
+      await request(`/api/inventory/${created.id}/adjust`, 'POST', { mode: 'remove', quantity: 1, reason: 'QA' }, 201);
+      await request(`/api/inventory/${created.id}/adjust`, 'POST', { mode: 'remove', quantity: 1, reason: 'x'.repeat(301) }, 400);
+      assert.equal((await stock(created.id)).quantity, 11);
+      const movements = (await request('/api/inventory/movements?productId=' + created.id)).movements;
+      assert.deepEqual(movements.map(m => m.reason), ['QA', 'Stock removed', 'Stock added', 'Opening stock']);
+    });
+    await t.test('failed opening stock rolls back the product and its audit event', async () => {
+      const fixtureDb = new DatabaseSync(dbPath);
+      try {
+        fixtureDb.exec(`CREATE TRIGGER reject_preview_opening BEFORE INSERT ON inventory_accounts
+          WHEN (SELECT name FROM products WHERE id=NEW.product_id)='Rollback opening product'
+          BEGIN SELECT RAISE(ABORT, 'Opening stock write failed'); END`);
+        const before = fixtureDb.prepare('SELECT COUNT(*) AS count FROM audit').get().count;
+        await request('/api/inventory/products', 'POST', { name: 'Rollback opening product', hsn: '1902', unit: 'PCS', rate: 10, gst_rate: 12, openingStock: 5, unitCost: 8 }, 500);
+        assert.equal(fixtureDb.prepare('SELECT id FROM products WHERE name=?').get('Rollback opening product'), undefined);
+        assert.equal(fixtureDb.prepare('SELECT COUNT(*) AS count FROM audit').get().count, before);
+      } finally {
+        fixtureDb.exec('DROP TRIGGER IF EXISTS reject_preview_opening');
+        fixtureDb.close();
+      }
     });
     await t.test('drafts do not affect stock; receipt is atomic and unique', async () => {
       const input = { supplierId: supplier.id, invoiceNo: 'SUP-100', purchaseDate: today, dueDate: today, items: [{ productId: product.id, qty: 10, rate: 20 }] };
@@ -271,6 +391,8 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
     await t.test('balances and inventory survive a restart', async () => {
       await stop(); await start();
       assert.equal((await stock(product.id)).quantity, 11);
+      assert.equal((await stock(barcodeProduct.id)).barcode, 'SITHEE-001');
+      assert.equal((await stock(barcodeProduct.id)).item_code, 'NDL-002');
       assert.equal((await request(`/api/accounts/statement?type=customer&id=${customer.id}`)).closing, 100);
       const db = new DatabaseSync(dbPath, { readOnly: true });
       assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stock_movements WHERE product_id=? AND kind=?').get(product.id, 'sale').count, 1);

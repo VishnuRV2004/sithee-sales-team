@@ -53,13 +53,13 @@ function adjust(id, input, user) {
   if (!['opening', 'add', 'remove'].includes(mode)) throw new HttpError(400, 'Choose opening, add or remove');
   const cost = mode === 'remove' ? 0 : number(input.unitCost, 'Unit cost');
   const reason = String(input.reason || '').trim();
-  if (reason.length < 5 || reason.length > 300) throw new HttpError(400, 'Enter a reason between 5 and 300 characters');
+  if (reason.length > 300) throw new HttpError(400, 'Reason must be 300 characters or fewer');
   return transaction(() => {
     if (mode === 'opening' && get('SELECT id FROM stock_movements WHERE product_id=? LIMIT 1', id)) {
       throw new HttpError(409, 'Opening stock is already recorded; use a stock adjustment');
     }
     movement(id, mode === 'remove' ? -qty : qty, cost, mode === 'opening' ? 'opening' : 'adjustment',
-      randomUUID(), reason, user);
+      randomUUID(), reason || ({ opening: 'Opening stock', add: 'Stock added', remove: 'Stock removed' })[mode], user);
     audit(user, `Stock ${mode}`, { productId: id, quantity: qty, reason });
     return list().find(p => p.id === Number(id));
   });
@@ -78,22 +78,42 @@ function validateProduct(input) {
   const name = String(input.name || '').trim();
   const hsn = String(input.hsn || '').trim();
   const unit = String(input.unit || 'PCS').toUpperCase().trim();
+  const barcode = String(input.barcode ?? '').trim() || null;
+  const itemCode = String(input.item_code ?? '').trim() || null;
+  if (barcode && (barcode.length > 64 || !/^[\x20-\x7E]+$/.test(barcode))) throw new HttpError(400, 'Barcode must contain up to 64 printable characters');
+  if (itemCode && (itemCode.length > 64 || !/^[\x20-\x7E]+$/.test(itemCode))) throw new HttpError(400, 'Item code must contain up to 64 printable characters');
   if (name.length < 3 || name.length > 100) throw new HttpError(400, 'Product name must be 3–100 characters');
   if (!/^\d{4,8}$/.test(hsn)) throw new HttpError(400, 'HSN must be 4–8 digits');
   if (!/^[A-Z]{2,5}$/.test(unit)) throw new HttpError(400, 'Unit must contain 2–5 letters');
   const rate = number(input.rate, 'Selling price', { max: 10000000 });
   const gstRate = number(input.gst_rate, 'GST rate');
   if (![0, 0.1, 0.25, 1, 1.5, 3, 5, 7.5, 12, 18, 28].includes(gstRate)) throw new HttpError(400, 'Unsupported GST rate');
-  return { name, hsn, unit, rate, gstRate, description: String(input.description || '').slice(0, 300) };
+  return { name, hsn, unit, rate, gstRate, barcode, itemCode, description: String(input.description || '').slice(0, 300) };
 }
 function createProduct(input, user) {
   const p = validateProduct(input);
+  const openingStock = input.openingStock == null || input.openingStock === '' ? 0
+    : number(input.openingStock, 'Opening stock', { max: 1000000 });
+  if (quantity(openingStock) !== openingStock) throw new HttpError(400, 'Opening stock supports up to three decimal places');
+  const unitCost = openingStock > 0 ? number(input.unitCost, 'Opening cost per unit') : 0;
+  const reorderLevel = input.reorderLevel == null || input.reorderLevel === '' ? 0
+    : number(input.reorderLevel, 'Low-stock warning level', { max: 1000000 });
+  if (quantity(reorderLevel) !== reorderLevel) throw new HttpError(400, 'Low-stock warning supports up to three decimal places');
+  if (!openingStock && reorderLevel > 0) throw new HttpError(400, 'Enter opening stock to set a low-stock warning, or set the warning after counting stock');
   if (get('SELECT id FROM products WHERE lower(name)=lower(?)', p.name)) throw new HttpError(409, 'A product with this name already exists');
+  if (p.barcode && get('SELECT id FROM products WHERE barcode=?', p.barcode)) throw new HttpError(409, 'This barcode is already assigned to another product');
+  if (p.itemCode && get('SELECT id FROM products WHERE item_code=? COLLATE NOCASE', p.itemCode)) throw new HttpError(409, 'This item code is already assigned to another product');
   return transaction(() => {
-    const result = run('INSERT INTO products(name,description,hsn,unit,rate,gst_rate) VALUES(?,?,?,?,?,?)',
-      p.name, p.description, p.hsn, p.unit, p.rate, p.gstRate);
+    const result = run('INSERT INTO products(name,description,hsn,unit,rate,gst_rate,barcode,item_code) VALUES(?,?,?,?,?,?,?,?)',
+      p.name, p.description, p.hsn, p.unit, p.rate, p.gstRate, p.barcode, p.itemCode);
     audit(user, 'Product added', { name: p.name });
-    return product(Number(result.lastInsertRowid));
+    const id = Number(result.lastInsertRowid);
+    if (openingStock > 0) {
+      movement(id, openingStock, unitCost, 'opening', randomUUID(), 'Opening stock (new product)', user);
+      run('UPDATE inventory_accounts SET reorder_level=? WHERE product_id=?', reorderLevel, id);
+      audit(user, 'Stock opening', { productId: id, quantity: openingStock, unitCost, reorderLevel });
+    }
+    return product(id);
   });
 }
 function saleMovements(bill, user) {

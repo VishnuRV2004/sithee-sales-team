@@ -359,11 +359,14 @@ function registerRoutes(router) {
     const existing = get("SELECT * FROM products WHERE id = ?", ctx.params.id);
     if (!existing) throw new HttpError(404, "Product not found");
     const stock = require('../inventory');
-    const p = stock.validateProduct(ctx.body);
+    const p = stock.validateProduct({ ...ctx.body, barcode: ctx.body.barcode === undefined ? existing.barcode : ctx.body.barcode,
+      item_code: ctx.body.item_code === undefined ? existing.item_code : ctx.body.item_code });
     if (p.unit !== existing.unit && get('SELECT product_id FROM inventory_accounts WHERE product_id=?', existing.id)) throw new HttpError(409, 'A tracked product’s stock unit cannot be changed');
     if (get('SELECT id FROM products WHERE lower(name)=lower(?) AND id<>?', p.name, existing.id)) throw new HttpError(409, 'A product with this name already exists');
-    run(`UPDATE products SET name=?, description=?, hsn=?, unit=?, rate=?, gst_rate=? WHERE id=?`,
-      p.name, p.description, p.hsn, p.unit, p.rate, p.gstRate, ctx.params.id);
+    if (p.barcode && get('SELECT id FROM products WHERE barcode=? AND id<>?', p.barcode, existing.id)) throw new HttpError(409, 'This barcode is already assigned to another product');
+    if (p.itemCode && get('SELECT id FROM products WHERE item_code=? COLLATE NOCASE AND id<>?', p.itemCode, existing.id)) throw new HttpError(409, 'This item code is already assigned to another product');
+    run(`UPDATE products SET name=?, description=?, hsn=?, unit=?, rate=?, gst_rate=?, barcode=?, item_code=? WHERE id=?`,
+      p.name, p.description, p.hsn, p.unit, p.rate, p.gstRate, p.barcode, p.itemCode, ctx.params.id);
     stock.audit(ctx.user, 'Product updated', { productId: existing.id, name: p.name });
     return { status: 200, body: { ok: true, product: get("SELECT * FROM products WHERE id = ?", ctx.params.id) } };
   });
