@@ -54,8 +54,6 @@ const navFor = {
   l1: [
     { label: "Dashboard", icon: "dashboard", href: "#/dashboard" },
     { label: "New bill", icon: "plus", href: "#/new-bill" },
-    { label: "Bill preparation", icon: "preparation", href: "#/preparation", count: "preparing" },
-    { label: "Review queue", icon: "review", href: "#/bills?status=awaiting", count: "pending" },
     { label: "Sales register", icon: "register", href: "#/bills" },
     { label: "Documents", icon: "documents", href: "#/documents" },
     { label: "Customers", icon: "customers", href: "#/customers" },
