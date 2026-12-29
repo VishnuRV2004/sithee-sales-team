@@ -1,69 +1,17 @@
-import { esc, kpi, money2 } from '../operations-ui.js';
-import { icon } from '../ui.js';
+import { esc, money2 } from '../ui.js';
 import { elapsedDays } from '../operations-overview.js';
 
-const billsUrl = filter => '#/purchases?tab=bills&period=all&status=' + filter;
-const viewLimit = 5;
-const count = (number, label) => number + ' ' + label + (number === 1 ? '' : 's');
-const displayDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const date = value => displayDate.format(new Date(value));
-
-export function purchaseDashboard(summary, suppliers) {
-  const names = new Map(suppliers.map(supplier => [supplier.id, supplier.name]));
-  const displayRow = (purchase, status, amount, overdue = false) => {
-    const name = esc(purchase.supplier_name), id = esc(purchase.id);
-    const reference = purchase.invoice_no ? esc(purchase.invoice_no) : id + ' · Bill number missing';
-    return `<li class="purchase-queue-row">
-      <div class="purchase-row-info">
-        <h3><a class="purchase-row-name" href="#/purchases?id=${encodeURIComponent(purchase.id)}" aria-label="View purchase ${id} for ${name}">${name}</a></h3>
-        <p>${reference} <span aria-hidden="true">·</span> <span${overdue ? ' class="purchase-overdue"' : ''}>${status}</span></p>
-      </div>
-      <div class="purchase-row-end"><strong>${money2(amount)}</strong></div>
-    </li>`;
+export function purchaseDashboard(summary, suppliers, detailUrl) {
+  const billsUrl = filter => '#/purchases?tab=bills&period=all&status=' + filter;
+  const date = value => new Date(value + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const count = n => `${n} ${n === 1 ? 'bill' : 'bills'}`;
+  const queueRow = (p, unpaid = false) => {
+    const age = elapsedDays(p.purchase_date, summary.to), overdue = unpaid && p.due_date && p.due_date < summary.to;
+    const text = unpaid ? p.due_date ? (overdue ? 'Overdue since ' : 'Due ') + date(p.due_date) : 'No due date' : !p.invoice_no ? 'Bill number required' : `Pending for ${age} days`;
+    return `<a class="summary-row row-button" href="${detailUrl(p.id)}"><div><strong>${esc(p.supplier_name)}</strong><div class="meta">${esc(p.invoice_no || p.id)} · <span class="${overdue || !unpaid && age >= 7 ? 'red' : ''}">${text}</span></div></div><span class="money">${money2(unpaid ? p.outstanding : p.total)}</span></a>`;
   };
-  const incoming = summary.incoming.slice(0, viewLimit).map(purchase => {
-    const days = elapsedDays(purchase.purchase_date, summary.to);
-    const timing = days > 0 ? 'Waiting ' + count(days, 'day') : 'Added ' + date(purchase.purchase_date);
-    return displayRow(purchase, timing, purchase.total, days >= 7);
-  }).join('');
-  const unpaid = summary.unpaid.slice(0, viewLimit).map(purchase => {
-    const overdue = purchase.due_date && purchase.due_date < summary.to;
-    const status = purchase.due_date ? (overdue ? 'Overdue ' : 'Due ') + date(purchase.due_date) : 'No due date';
-    return displayRow(purchase, status, purchase.outstanding, overdue);
-  }).join('');
-  const detailRow = (label, notes, amount) => `<li class="purchase-detail-row"><span>${label}</span><small>${notes}</small><strong>${money2(amount)}</strong></li>`;
-  const balances = summary.supplierBalances.slice(0, viewLimit).map(supplier => detailRow(
-    `<a href="#/accounts?type=supplier&amp;id=${encodeURIComponent(supplier.id)}">${esc(names.get(supplier.id) || supplier.name)}</a>`,
-    count(supplier.count, 'bill'), supplier.amount
-  )).join('');
-  const aging = summary.aging.map(group => detailRow(group.name, count(group.count, 'bill'), group.amount)).join('');
-  const section = (title, link, linkText, rows, empty) => `<section class="ops-panel">
-    <header class="ops-panel-head"><h2>${title}</h2><a class="ops-panel-link" href="${link}">${linkText} ${icon('chevron')}</a></header>
-    ${rows ? `<ul class="ops-panel-list">${rows}</ul>` : `<p class="ops-panel-empty">${empty}</p>`}
-  </section>`;
-  const attention = [
-    ['missing-bill', 'Missing bill number', summary.missingBillCount, 'warn'],
-    ['ready', 'Ready to receive', summary.incoming.length - summary.missingBillCount, 'accent'],
-    ['waiting-week', 'Waiting 7+ days', summary.waitingWeek, 'warn'],
-    ['overdue', 'Overdue payments', summary.late.length, 'danger'],
-    ['due-soon', 'Due in 7 days', summary.dueSoon.length, 'warn']
-  ];
-
-  return `<div class="kpi-grid ops-metrics">
-    ${kpi('Purchase bills', money2(summary.purchaseTotal), count(summary.purchaseCount, 'received bill'))}
-    ${kpi('Payments made', money2(summary.paymentTotal), count(summary.paymentCount, 'payment'))}
-    ${kpi('Outstanding', money2(summary.outstanding), money2(summary.overdueAmount) + ' overdue · All dates')}
-  </div>
-  <section class="ops-attention" aria-labelledby="ops-attention-title">
-    <h2 id="ops-attention-title">Needs attention</h2>
-    <div class="ops-attention-links">${attention.map(([filter, label, total, tone]) =>
-      `<a class="ops-task" href="${billsUrl(filter)}"><span>${label}</span><b class="pill ${total ? tone : ''}">${total}</b></a>`
-    ).join('')}</div>
-  </section>
-  <div class="ops-panels">
-    ${section('Incoming purchases', billsUrl('draft'), 'All incoming', incoming, 'No purchases waiting for goods')}
-    ${section('Unpaid supplier bills', billsUrl('unpaid'), 'All unpaid', unpaid, 'No unpaid supplier bills')}
-    ${section('Payable aging', '#/accounts?type=supplier', 'Supplier accounts', aging)}
-    ${section('Unpaid by supplier', '#/purchases?tab=suppliers&period=' + summary.period, 'View suppliers', balances, 'No suppliers with unpaid bills')}
-  </div>`;
+  const panel = (title, link, action, body) => `<article class="ops-panel"><div class="panel-title ops-panel-head"><h2>${title}</h2><a class="link" href="${link}">${action}</a></div><div class="panel-body">${body}</div></article>`;
+  const metric = (label, value, sub) => `<div class="stat kpi"><div class="kpi-label">${label}</div><div class="kpi-value">${money2(value)}</div><small class="kpi-sub">${sub}</small></div>`;
+  const attention = [['Bill number missing', summary.missingBillCount, 'missing-bill'], ['Ready to receive', summary.incoming.length - summary.missingBillCount, 'ready'], ['Pending over 7 days', summary.waitingWeek, 'waiting-week'], ['Overdue payments', summary.late.length, 'overdue'], ['Due in 7 days', summary.dueSoon.length, 'due-soon']];
+  return `<div class="kpi-grid ops-metrics">${metric('Purchase bills', summary.purchaseTotal, `${summary.purchaseCount} received bills · Selected period`)}${metric('Payments', summary.paymentTotal, `${summary.paymentCount} payments · Selected period`)}${metric('Outstanding', summary.outstanding, `<span class="${summary.overdueAmount ? 'red' : ''}">${money2(summary.overdueAmount)} overdue</span> · All dates`)}</div><div class="ops-attention"><strong class="attention-title">Needs attention</strong><div class="ops-attention-links">${attention.map(([label, total, filter]) => `<a class="ops-task ${filter === 'overdue' ? 'overdue' : ''}" data-filter="${filter === 'ready' ? 'ready' : ''}" href="${billsUrl(filter)}">${label}<span>${total}</span></a>`).join('')}</div></div><div class="ops-panels">${panel('Pending receipts', billsUrl('draft'), 'View all', summary.incoming.slice(0, 5).map(p => queueRow(p)).join('') || '<div class="empty">All goods have been received.</div>')}${panel('Unpaid supplier bills', billsUrl('unpaid'), 'View all', summary.unpaid.slice(0, 5).map(p => queueRow(p, true)).join('') || '<div class="empty">No unpaid bills.</div>')}${panel('Payable aging', billsUrl('unpaid'), 'View bills', summary.aging.map(group => `<div class="aging-row"><span>${group.name}</span><span class="muted">${count(group.count)}</span><span class="money">${money2(group.amount)}</span></div>`).join(''))}${panel('Outstanding by supplier', '#/purchases?tab=suppliers&period=' + summary.period, 'View suppliers', summary.supplierBalances.map(s => `<button class="summary-row row-button" data-account="${s.id}"><div><strong>${esc(suppliers.find(v => v.id === s.id)?.name || s.name)}</strong><div class="meta">${count(s.count)} unpaid</div></div><span class="money">${money2(s.amount)}</span></button>`).join('') || '<div class="empty">All supplier balances are settled.</div>')}</div>`;
 }

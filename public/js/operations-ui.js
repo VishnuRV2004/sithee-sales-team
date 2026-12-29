@@ -43,13 +43,13 @@ export function renderWorkspace(root, markup) {
   if (tabWasFocused) active?.focus({ preventScroll: true });
 }
 
-export function formModal({ title, body, submit = 'Save', onSubmit, size = '' }) {
+export function formModal({ title, body, submit = 'Save', onSubmit, size = '', onClose }) {
   const previousFocus = document.activeElement;
   const id = 'ops-form-' + Math.random().toString(36).slice(2);
   const modal = openModal({ title, size: `${size} simple-dialog`,
     body: `<form id="${id}"><div class="form-error" role="alert" data-error hidden></div>${body}</form>`,
     footer: `<button class="btn" data-close>Cancel</button><button class="btn btn-primary" type="submit" form="${id}">${esc(submit)}</button>`,
-    onClose: () => { if (previousFocus?.isConnected) previousFocus.focus(); } });
+    onClose: () => { if (previousFocus?.isConnected) previousFocus.focus(); onClose?.(); } });
   const form = modal.root.querySelector('form');
   modal.root.addEventListener('keydown', e => {
     if (e.key !== 'Tab') return;

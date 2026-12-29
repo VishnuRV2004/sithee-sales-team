@@ -112,6 +112,8 @@ document.addEventListener("keydown", event => {
 
 /* ---------------- auth ---------------- */
 async function showLogin(message = "") {
+  purchases.closeDialogs();
+  document.body.classList.remove("purchase-module");
   selectSessionUser(null);
   sidebarEditor.close();
   document.body.classList.remove("billing-focus", "nav-open");
@@ -377,8 +379,13 @@ function parseHash() {
 
 async function route() {
   if (!state.user) return;
+  purchases.closeDialogs();
   const { path, query } = parseHash();
   const match = routes.find(r => r.pattern.test(path));
+  const purchasePage = match?.view === "purchases" && match.roles.includes(state.user.role);
+  document.body.classList.toggle("purchase-module", purchasePage);
+  if (purchasePage) { $("crumb").setAttribute("role", "heading"); $("crumb").setAttribute("aria-level", "1"); }
+  else { $("crumb").removeAttribute("role"); $("crumb").removeAttribute("aria-level"); }
   const billingDesk = ["l1", "l2"].includes(state.user.role) && (match?.view === "new-bill" || state.user.role === "l2" && match?.view === "bill");
   document.body.classList.toggle("billing-focus", billingDesk);
   document.body.classList.remove("nav-open");

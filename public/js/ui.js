@@ -140,7 +140,10 @@ export function openModal({ title, subtitle, body, footer = "", size = "", onMou
     </div>`;
   root.appendChild(backdrop);
   document.body.style.overflow = "hidden";
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     document.body.style.overflow = "";
     backdrop.remove();
     document.removeEventListener("keydown", onKey);
