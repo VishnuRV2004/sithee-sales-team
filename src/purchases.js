@@ -6,6 +6,7 @@ const { isoNow, isoDate, round2, validateGstin, STATES } = require('./util');
 const { computeInvoice } = require('./gst/tax');
 const { getCompany } = require('./settings');
 const stock = require('./inventory');
+const accountPayments = require('./account-payment-rows');
 
 function date(value, label = 'Date') {
   const s = String(value || '');
@@ -38,16 +39,19 @@ function saveSupplier(input, user, id) {
 }
 function suppliers() {
   return all(`SELECT s.*, COALESCE((SELECT SUM(total) FROM purchases WHERE supplier_id=s.id AND status='received'),0) AS purchased,
-    COALESCE((SELECT SUM(pp.amount) FROM purchase_payments pp JOIN purchases p ON pp.purchase_id=p.id WHERE p.supplier_id=s.id),0) AS paid,
+    (COALESCE((SELECT SUM(pp.amount) FROM purchase_payments pp JOIN purchases p ON pp.purchase_id=p.id WHERE p.supplier_id=s.id),0)
+      + COALESCE((SELECT SUM(a.amount) FROM account_allocations a JOIN account_payments ap ON ap.id=a.payment_id
+        JOIN purchases p ON p.id=a.bill_id WHERE ap.party_type='supplier' AND ap.state='confirmed' AND p.supplier_id=s.id),0)) AS paid,
     COALESCE((SELECT SUM(pc.amount) FROM purchase_credits pc JOIN purchases p ON pc.purchase_id=p.id WHERE p.supplier_id=s.id),0) AS credits
     FROM suppliers s ORDER BY s.name`).map(s => ({ ...s, outstanding: round2(s.purchased - s.paid - s.credits) }));
 }
 function serialize(p) {
-  const payments = all('SELECT * FROM purchase_payments WHERE purchase_id=? ORDER BY payment_date,id', p.id);
+  const payments = [...all('SELECT * FROM purchase_payments WHERE purchase_id=? ORDER BY payment_date,id', p.id), ...accountPayments.rows('supplier', p.id)];
+  const pendingPayments = accountPayments.rows('supplier', p.id, 'pending');
   const credits = all('SELECT * FROM purchase_credits WHERE purchase_id=? ORDER BY credit_date,id', p.id);
   const paid = round2(payments.reduce((sum, payment) => sum + payment.amount, 0));
   const creditTotal = round2(credits.reduce((sum, credit) => sum + credit.amount, 0));
-  return { ...p, items: JSON.parse(p.items), payments, credits, creditTotal, paid, outstanding: p.status === 'received' ? round2(p.total - paid - creditTotal) : 0 };
+  return { ...p, items: JSON.parse(p.items), payments, pendingPayments, credits, creditTotal, paid, outstanding: p.status === 'received' ? round2(p.total - paid - creditTotal) : 0 };
 }
 function find(id) {
   const p = get('SELECT * FROM purchases WHERE id=?', id);
@@ -128,14 +132,15 @@ function pay(id, input, user) {
   const amount = round2(stock.number(input.amount, 'Payment amount', { positive: true }));
   if (amount <= 0) throw new HttpError(400, 'Payment must be at least 0.01');
   const paymentDate = date(input.paymentDate || isoDate(), 'Payment date');
-  const reference = String(input.reference || '').trim();
+  const reference = String(input.reference || '').trim() || 'PAY-' + require('node:crypto').randomUUID();
   if (reference.length < 3 || reference.length > 100) throw new HttpError(400, 'Enter a payment reference of 3–100 characters');
   return transaction(() => {
     const p = serialize(find(id));
     if (p.status !== 'received') throw new HttpError(409, 'Receive the purchase before recording payment');
     if (paymentDate < p.purchase_date || paymentDate > isoDate()) throw new HttpError(400, 'Payment date must be between purchase date and today');
-    if (amount > p.outstanding) throw new HttpError(400, 'Payment exceeds the outstanding amount');
-    if (get('SELECT id FROM purchase_payments WHERE purchase_id=? AND reference=? COLLATE NOCASE', id, reference)) {
+    const reserved = round2(p.pendingPayments.reduce((sum, payment) => sum + payment.amount, 0));
+    if (amount > round2(p.outstanding - reserved)) throw new HttpError(400, 'Payment exceeds the available outstanding amount');
+    if ([...p.payments, ...p.pendingPayments].some(payment => accountPayments.references(payment).includes(accountPayments.referenceKey(reference)))) {
       throw new HttpError(409, 'This payment reference is already recorded for this purchase');
     }
     run('INSERT INTO purchase_payments(purchase_id,amount,payment_date,reference,actor,created_at) VALUES(?,?,?,?,?,?)',

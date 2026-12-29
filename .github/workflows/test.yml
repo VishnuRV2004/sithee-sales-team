@@ -14,6 +14,11 @@ jobs:
         with:
           node-version: '24'
       - run: npm run test:operations
+      - run: npm run test:accounts
+      - name: Check Accounts browser modules
+        run: |
+          node --input-type=module --check < public/js/views/accounts.js
+          node --input-type=module --check < public/js/views/accounts-markup.js
       - run: npm run test:purchases
       - run: npm run test:sessions
       - run: npm run test:billing

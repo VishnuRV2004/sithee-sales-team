@@ -300,6 +300,55 @@ CREATE TABLE IF NOT EXISTS purchase_credits (
   created_at TEXT NOT NULL,
   UNIQUE(purchase_id,reference)
 );
+CREATE TABLE IF NOT EXISTS account_payments (
+  id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL UNIQUE,
+  request_body TEXT NOT NULL,
+  party_type TEXT NOT NULL CHECK(party_type IN ('customer','supplier')),
+  party_id TEXT NOT NULL,
+  amount REAL NOT NULL CHECK(amount > 0),
+  payment_date TEXT NOT NULL,
+  method TEXT NOT NULL,
+  reference TEXT NOT NULL DEFAULT '',
+  account TEXT NOT NULL,
+  parts TEXT NOT NULL DEFAULT '[]',
+  state TEXT NOT NULL CHECK(state IN ('confirmed','pending','reversed')),
+  settled_date TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  reversal_reason TEXT NOT NULL DEFAULT '',
+  reversed_at TEXT,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS account_payment_reference
+  ON account_payments(party_type,party_id,reference COLLATE NOCASE)
+  WHERE reference<>'' AND state<>'reversed';
+CREATE TABLE IF NOT EXISTS account_allocations (
+  payment_id TEXT NOT NULL REFERENCES account_payments(id),
+  bill_id TEXT NOT NULL,
+  amount REAL NOT NULL CHECK(amount > 0),
+  PRIMARY KEY(payment_id,bill_id)
+);
+CREATE INDEX IF NOT EXISTS account_allocation_bill ON account_allocations(bill_id);
+CREATE TABLE IF NOT EXISTS account_expenses (
+  id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL UNIQUE,
+  request_body TEXT NOT NULL,
+  expense_date TEXT NOT NULL,
+  category TEXT NOT NULL,
+  amount REAL NOT NULL CHECK(amount > 0),
+  method TEXT NOT NULL,
+  reference TEXT NOT NULL DEFAULT '',
+  payee TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'paid' CHECK(state IN ('paid','cancelled')),
+  reason TEXT NOT NULL DEFAULT '',
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  cancelled_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS account_expense_reference
+  ON account_expenses(reference COLLATE NOCASE) WHERE reference<>'' AND state='paid';
 `);
 
 function prepare(sql) { return db.prepare(sql); }

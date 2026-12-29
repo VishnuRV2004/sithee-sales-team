@@ -40,7 +40,7 @@ function report(query = {}) {
     salesCredits: sum(all('SELECT amount,created_at FROM credit_notes').filter(c => within(c.created_at)), 'amount'),
     supplierCredits: sum(all('SELECT amount,credit_date FROM purchase_credits').filter(c => within(c.credit_date)), 'amount'),
     receipts: sum(customerAccounts.documents.flatMap(d => d.receipts).filter(c => within(c.receipt_date)), 'amount'),
-    payments: sum(all('SELECT amount,payment_date FROM purchase_payments').filter(c => within(c.payment_date)), 'amount'),
+    payments: sum(supplierAccounts.documents.flatMap(d => d.payments).filter(c => within(c.payment_date)), 'amount'),
     stockValue: sum(inventory, 'stock_value'), trackedProducts: inventory.filter(p => p.tracked).length,
     lowStock: inventory.filter(p => p.low_stock).length,
     receivables: customerAccounts.totals.balance, payables: supplierAccounts.totals.balance,

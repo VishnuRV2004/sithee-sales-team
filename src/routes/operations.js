@@ -32,6 +32,14 @@ function registerRoutes(router) {
   route('POST', '/api/purchases/:id/payments', write, ctx => ({ purchase: purchases.pay(ctx.params.id, ctx.body, ctx.user) }));
   route('POST', '/api/purchases/:id/credits', write, ctx => ({ purchase: purchases.credit(ctx.params.id, ctx.body, ctx.user) }));
   route('GET', '/api/accounts', read, ctx => accounts.overview(ctx.query.type || 'customer'));
+  route('GET', '/api/accounts/workspace', read, () => accounts.workspace());
+  route('POST', '/api/accounts/payments', write, ctx => ({ payment: accounts.recordPayment(ctx.body, ctx.user) }));
+  route('POST', '/api/accounts/payments/:id/clear', write, ctx => ({ payment: accounts.clearPayment(ctx.params.id, ctx.body, ctx.user) }));
+  route('POST', '/api/accounts/payments/:id/reverse', write, ctx => ({ payment: accounts.reversePayment(ctx.params.id, ctx.body, ctx.user) }));
+  route('PUT', '/api/accounts/bills/:type/:id/due-date', write, ctx => ({ invoice: accounts.changeDueDate(ctx.params.type, ctx.params.id, ctx.body, ctx.user) }));
+  route('POST', '/api/accounts/credits', write, ctx => ({ credit: accounts.creditBill(ctx.body, ctx.user) }));
+  route('POST', '/api/accounts/expenses', write, ctx => ({ expense: accounts.saveExpense(ctx.body, ctx.user) }));
+  route('POST', '/api/accounts/expenses/:id/cancel', write, ctx => ({ expense: accounts.cancelExpense(ctx.params.id, ctx.body, ctx.user) }));
   route('GET', '/api/accounts/statement', read, ctx => accounts.statement(ctx.query.type || 'customer', ctx.query.id, ctx.query.from, ctx.query.to));
   route('POST', '/api/accounts/receipts/:id', write, ctx => ({ invoice: accounts.receipt(ctx.params.id, ctx.body, ctx.user) }));
   route('PUT', '/api/accounts/due-date/:id', write, ctx => ({ invoice: accounts.setDueDate(ctx.params.id, ctx.body, ctx.user) }));

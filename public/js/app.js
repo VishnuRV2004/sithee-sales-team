@@ -111,7 +111,8 @@ document.addEventListener("keydown", event => {
 /* ---------------- auth ---------------- */
 async function showLogin(message = "") {
   purchases.closeDialogs();
-  document.body.classList.remove("purchase-module");
+  accounts.closeDialogs();
+  document.body.classList.remove("purchase-module", "accounts-page");
   selectSessionUser(null);
   sidebarEditor.close();
   document.body.classList.remove("billing-focus", "nav-open");
@@ -378,8 +379,10 @@ function parseHash() {
 async function route() {
   if (!state.user) return;
   purchases.closeDialogs();
+  accounts.closeDialogs();
   const { path, query } = parseHash();
   const match = routes.find(r => r.pattern.test(path));
+  document.body.classList.toggle("accounts-page", match?.view === "accounts");
   const purchasePage = match?.view === "purchases" && match.roles.includes(state.user.role);
   document.body.classList.toggle("purchase-module", purchasePage);
   if (purchasePage) { $("crumb").setAttribute("role", "heading"); $("crumb").setAttribute("aria-level", "1"); }
