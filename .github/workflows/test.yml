@@ -14,6 +14,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm run test:operations
+      - run: npm run test:purchases
       - run: npm run test:sessions
       - run: npm run test:billing
       - run: npm run test:regeneration
