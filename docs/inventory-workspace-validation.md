@@ -1,6 +1,6 @@
 # Inventory workspace validation
 
-Base: `e6f09bfa5aa6213cd07be51367eb607024dbd220` (main after Accounts header/table polish).
+Base: `d5706c621a82b19315f694f0a65c1d8f8bff374f` (main including the combined invoice/e-way print change).
 
 ## Included changes
 
@@ -25,10 +25,10 @@ All required suites passed locally on the complete change set based on current m
 | `npm run test:accounts` | 10 |
 | `npm run test:purchases` | 3 |
 | `npm run test:sessions` | 2 |
-| `npm run test:billing` | 16 |
+| `npm run test:billing` | 21 |
 | `npm run test:regeneration` | 40 |
 | `npm run test:api:isolated` | 60 |
-| Total | 150 |
+| Total | 155 |
 
 Browser-module syntax checks and `git diff --check` also passed. Added operations coverage verifies migration preservation/repeated startup, optional opening stock and valuation, invalid input, uniqueness, edit/clear behavior, older edit payloads, identifier persistence after restart, blank/short stock reasons and transaction rollback.
 
