@@ -1,6 +1,6 @@
 /* App bootstrap, authentication, navigation and hash router. */
 
-import { api, get, post } from "./api.js";
+import { api, get, post, selectSessionUser } from "./api.js";
 import {
   esc, icon, toast, openModal, confirmDialog, roleLabel, fmtDate, todayISO, statusPill
 } from "./ui.js";
@@ -112,6 +112,7 @@ document.addEventListener("keydown", event => {
 
 /* ---------------- auth ---------------- */
 async function showLogin(message = "") {
+  selectSessionUser(null);
   sidebarEditor.close();
   document.body.classList.remove("billing-focus", "nav-open");
   state.user = null;
@@ -124,16 +125,18 @@ async function showLogin(message = "") {
 }
 
 async function bootApp(user) {
+  selectSessionUser(user.id);
   state.user = user;
   $("login").style.display = "none";
   $("app").hidden = false;
   const me = await api("/api/auth/me");
+  state.user = me.user;
   state.company = me.company;
   state.gstMode = me.gstMode;
   await refreshMeta();
   renderShell();
   if (!location.hash || location.hash === "#/") {
-    const home = { l1: "#/dashboard", l2: "#/preparation", l3: "#/owner", admin: "#/dashboard" }[user.role] || "#/dashboard";
+    const home = { l1: "#/dashboard", l2: "#/preparation", l3: "#/owner", admin: "#/dashboard" }[state.user.role] || "#/dashboard";
     location.hash = home;
   } else {
     route();

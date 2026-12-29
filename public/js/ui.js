@@ -105,7 +105,7 @@ export function statusPill(status) {
   return `<span class="pill ${s.cls}"><span class="dot ${s.dot}"></span>${s.label}</span>`;
 }
 export function roleLabel(role) {
-  return { l1: "Login 1 · Main records", l2: "Login 2 · Bill preparation", l3: "Login 3 · Owner", admin: "Administrator" }[role] || role;
+  return { l1: "Main records", l2: "Bill preparation", l3: "Owner", admin: "Administrator" }[role] || role;
 }
 
 export function docChip(kind, doc) {

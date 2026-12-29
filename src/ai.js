@@ -83,7 +83,7 @@ function analyze(id) {
 }
 
 function apply(id, input, user) {
-  if (user.role !== "l2") throw new HttpError(403, "Only bill preparation (Login 2) can accept an AI-assisted draft");
+  if (user.role !== "l2") throw new HttpError(403, "Only bill preparation can accept an AI-assisted draft");
   const row = getBill(id);
   if (row.status !== "preparing") throw new HttpError(400, "Only a bill in preparation can be revised");
   if (row.active_regeneration_id) throw new HttpError(400, "Discard the regenerated draft before applying other corrections");

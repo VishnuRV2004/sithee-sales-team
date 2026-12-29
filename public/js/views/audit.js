@@ -1,7 +1,7 @@
 /* Audit trail and GST API call log. */
 
 import { get } from "../api.js";
-import { historyForRole } from "../presentation.js";
+import { historyForRole, workspaceText } from "../presentation.js";
 import { esc, fmtDateTime, icon, emptyState } from "../ui.js";
 
 export async function render(root, ctx) {
@@ -63,7 +63,7 @@ export async function render(root, ctx) {
 }
 
 function actorLabel(a) {
-  const roles = { l1: "Login 1", l2: "Login 2", l3: "Owner", ai: "AI assist", system: "System" };
+  const roles = { l1: "Main records", l2: "Bill preparation", l3: "Owner", ai: "AI assist", system: "System" };
   if (a.actor === "system" || a.actor === "ai-assist") return roles[a.role] || "System";
   return esc(a.actor) + (a.role && roles[a.role] ? " (" + roles[a.role] + ")" : "");
 }
@@ -72,5 +72,6 @@ function truncate(value) {
   if (!value) return "";
   let text = typeof value === "string" ? value : JSON.stringify(value);
   try { text = JSON.stringify(JSON.parse(text), null, 2); } catch (_) { /* keep */ }
+  text = workspaceText(text);
   return text.length > 3000 ? text.slice(0, 3000) + "\n…" : text;
 }

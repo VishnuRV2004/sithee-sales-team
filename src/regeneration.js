@@ -11,9 +11,9 @@ const { repricePaymentPlan } = require("./payment-plan");
 const valueFields = ["items", "discount", "subtotal", "taxable", "cgst", "sgst", "igst", "cess", "round_off", "total", "ai_revised", "ai_reason", "ai_reviewer", "ai_analysis", "payment_plan"];
 
 function eligible(row, user) {
-  if (user.role !== "l2") throw new HttpError(403, "Only Login 2 can regenerate bills");
+  if (user.role !== "l2") throw new HttpError(403, "Only Bill preparation can regenerate bills");
   const origin = row.created_role || get("SELECT role FROM users WHERE username = ?", row.created_by)?.role;
-  if (origin !== "l2") throw new HttpError(400, "Regeneration is available only for bills created in Login 2");
+  if (origin !== "l2") throw new HttpError(400, "Regeneration is available only for bills created in Bill preparation");
   if (row.customer_gstin || get("SELECT gstin FROM customers WHERE id=?", row.customer_id)?.gstin) throw new HttpError(400, "AI regeneration is not available for GST-registered customers");
   if (row.status !== "preparing") throw new HttpError(400, "Only a bill in preparation can be regenerated");
   if (row.invoice_no || row.irn || row.ewb_no) throw new HttpError(400, "An already numbered or documented invoice cannot be regenerated");
@@ -82,7 +82,7 @@ function accept(id, input, user) {
 }
 
 function discard(id, user) {
-  if (user.role !== "l2") throw new HttpError(403, "Only Login 2 can discard a regenerated draft");
+  if (user.role !== "l2") throw new HttpError(403, "Only Bill preparation can discard a regenerated draft");
   return transaction(() => {
     const row = getBill(id);
     if (row.status !== "preparing") throw new HttpError(400, "Return the bill to preparation before discarding its regeneration");
