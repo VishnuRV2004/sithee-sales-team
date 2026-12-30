@@ -74,6 +74,7 @@ const navFor = {
   l3: [
     { label: "Owner dashboard", icon: "owner", href: "#/owner" },
     { label: "Sales register", icon: "register", href: "#/bills" },
+    { label: "Customers", icon: "customers", href: "#/customers" },
     { label: "Inventory", icon: "building", href: "#/inventory" },
     { label: "Purchases", icon: "truck", href: "#/purchases" },
     { label: "Accounts", icon: "bank", href: "#/accounts" },

@@ -1,12 +1,13 @@
 import { get, post, put } from '../api.js';
 import { accountsMarkup } from './accounts-markup.js';
+import { accountsOverview, accountsUrl } from './accounts-overview.js';
 let active, activeExport;
 export function closeDialogs(){if(active){active.querySelector('dialog[open]')?.close();active=null}activeExport?.remove();activeExport=null}
 export async function render(root,ctx){
- const requestedHash=location.hash;
+ const requestedHash=location.hash, viewer=ctx.state.user;
  const writable=['l1','admin'].includes(ctx.state.user.role);
  const container=document.createElement('div');container.className='accounts-module'+(writable?'':' readonly');container.dataset.workspace='accounts';
- container.innerHTML=accountsMarkup;let db;
+ container.innerHTML=accountsMarkup;let db, workspace;
 let TODAY=(()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`})();
 const day=(offset)=>{const d=new Date(TODAY+'T12:00:00');d.setDate(d.getDate()+offset);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 const cents=value=>{if(!/^(?:\d+)(?:\.\d{1,2})?$/.test(String(value).trim()))throw Error('Enter a positive amount with up to two decimals.');const n=Math.round(Number(value)*100);if(!Number.isSafeInteger(n)||n>1e12)throw Error('Amount is too large.');return n};
@@ -22,8 +23,10 @@ function allocate(db,partyId,amount,billId){let left=amount;return db.bills.filt
 
 let busy=false, expenseRequestId='';
 async function reloadData(){
-  const data=await get('/api/accounts/workspace');TODAY=data.today;
-  if(location.hash!==requestedHash||active===container&&!container.isConnected)throw Error('This account page is no longer open.');
+  const data=await get('/api/accounts/workspace');
+  if(location.hash!==requestedHash||ctx.state.user!==viewer||active===container&&!container.isConnected)return false;
+  TODAY=data.today;
+  workspace=data;
   db={parties:[],bills:[],events:[],expenses:[],audit:[]};
   for(const [type,group] of [['customer',data.customers],['supplier',data.suppliers]]){
     for(const p of group.parties)db.parties.push({id:type+':'+p.id,sourceId:p.id,type,name:p.name,phone:p.phone||'',city:p.address||''});
@@ -35,12 +38,17 @@ async function reloadData(){
   db.events=data.payments.map(e=>({...e,partyId:e.partyType+':'+e.partyId,amount:Math.round(e.amount*100),
     createdAt:e.createdAt||e.date,parts:e.parts.map(p=>({...p,amount:Math.round(p.amount*100)})),allocations:e.allocations.map(a=>({billId:e.partyType+':'+a.billId,amount:Math.round(a.amount*100)}))}));
   db.expenses=data.expenses.map(e=>({...e,amount:Math.round(e.amount*100)}));
+  return true;
 }
 async function mutate(action){
   if(!writable)throw Error('This workspace has read-only access.');
   if(busy)throw Error('Please wait for the current payment to finish saving.');
   busy=true;const buttons=[...container.querySelectorAll('#modal [form]')];buttons.forEach(b=>b.disabled=true);
-  try{const result=await action();await reloadData();return result}finally{busy=false;buttons.forEach(b=>b.disabled=false)}
+  try{
+    const result=await action();
+    if(!await reloadData())throw Error('This account page is no longer open.');
+    return result;
+  }finally{busy=false;buttons.forEach(b=>b.disabled=false)}
 }
 async function addEvent(_db,input){
   const p=party(input.partyId);
@@ -72,20 +80,30 @@ function total(rows,key='balance'){return rows.reduce((s,r)=>s+r[key],0)}
 function badge(text){return `<span class="badge ${esc(text.toLowerCase().replaceAll(' ','-'))}">${esc(text)}</span>`}
 function matchesText(...values){return !ui.search||values.join(' ').toLowerCase().includes(ui.search.toLowerCase())}
 function dateMatch(d){return (!ui.from||d>=ui.from)&&(!ui.to||d<=ui.to)}
-function visibleBills(){return bAll(ui.tab).filter(b=>{const p=party(b.partyId);return matchesText(p.name,p.phone,p.id,p.city,b.id,b.no,...db.events.filter(e=>e.allocations.some(a=>a.billId===b.id)).map(e=>e.reference))&&dateMatch(b.date)&&(!ui.closedFrom||b.closed&&b.closed>=ui.closedFrom)&&(!ui.closedTo||b.closed&&b.closed<=ui.closedTo)&&(!ui.method||db.events.some(e=>e.state!=='reversed'&&e.method===ui.method&&e.allocations.some(a=>a.billId===b.id)))&&(ui.status==='all'||ui.status==='open'&&b.balance>0||ui.status==='overdue'&&b.balance>0&&daysLate(b.due)>0||ui.status==='partial'&&b.balance>0&&(b.paid>0||b.adjusted>0)||ui.status==='closed'&&b.balance===0||ui.status==='soon'&&b.balance>0&&b.due>=TODAY&&b.due<=day(7)||ui.status==='pending'&&b.pending>0)}).sort((a,b)=>(a.balance===0)-(b.balance===0)||a.due.localeCompare(b.due))}
+function visibleBills(){return bAll(ui.tab).filter(b=>{const p=party(b.partyId);return matchesText(p.name,p.phone,p.id,p.city,b.id,b.no,...db.events.filter(e=>e.allocations.some(a=>a.billId===b.id)).map(e=>e.reference))&&dateMatch(b.date)&&(!ui.closedFrom||b.closed&&b.closed>=ui.closedFrom)&&(!ui.closedTo||b.closed&&b.closed<=ui.closedTo)&&(!ui.method||db.events.some(e=>e.state!=='reversed'&&e.method===ui.method&&e.allocations.some(a=>a.billId===b.id)))&&(ui.status==='all'||ui.status==='open'&&b.balance>0||ui.status==='overdue'&&b.balance>0&&daysLate(b.due)>0||ui.status==='partial'&&b.balance>0&&(b.paid>0||b.adjusted>0)||ui.status==='closed'&&b.balance===0||ui.status==='soon'&&b.balance>0&&b.due>=TODAY&&b.due<=day(7)||ui.status==='undated'&&b.balance>0&&!b.due||ui.status==='pending'&&b.pending>0)}).sort((a,b)=>(a.balance===0)-(b.balance===0)||a.due.localeCompare(b.due))}
 function visibleEvents(){return db.events.filter(e=>matchesText(party(e.partyId).name,party(e.partyId).phone,e.id,e.reference,e.method,...e.allocations.map(a=>info(a.billId).no))&&dateMatch(e.date)&&(!ui.method||e.method===ui.method)&&(ui.status==='all'||e.state===ui.status)&&(!ui.closedFrom||e.settledDate&&e.settledDate>=ui.closedFrom)&&(!ui.closedTo||e.settledDate&&e.settledDate<=ui.closedTo)).sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt.localeCompare(a.createdAt))}
 function render(){
+ const overview=ui.tab==='overview';
+ container.querySelectorAll('[data-tab]').forEach(el=>{const on=el.dataset.tab===ui.tab;el.setAttribute('aria-selected',on);el.tabIndex=on?0:-1});$('#tab-content').setAttribute('aria-labelledby','tab-'+ui.tab);
+ for(const selector of ['#metrics','#attention','.toolbar','#filter-box','#account-list-view']) $(selector).hidden=overview;
+ $('#account-overview').hidden=!overview;
+ activeExport.hidden=overview;
+ if(overview){
+   const type=ctx.query.type==='supplier'?'supplier':'customer';
+   $('#account-overview').innerHTML=accountsOverview(workspace,type);
+   $('[name="overview-account-type"]').onchange=event=>{location.hash=accountsUrl(event.target.value,'overview')};
+   return;
+ }
  const c=bAll('customer').filter(b=>b.balance>0),s=bAll('supplier').filter(b=>b.balance>0);
  const ex=db.expenses.filter(e=>e.state==='paid'&&e.date.slice(0,7)===TODAY.slice(0,7));
  $('#metrics').innerHTML=`<article class="metric"><div class="metric-label">To receive</div><div class="metric-value num">${money(total(c))}</div><div class="metric-sub">${c.length} customer bills</div></article><article class="metric"><div class="metric-label">To pay</div><div class="metric-value num">${money(total(s))}</div><div class="metric-sub">${s.length} supplier bills</div></article><article class="metric"><div class="metric-label">Expenses this month</div><div class="metric-value num">${money(total(ex,'amount'))}</div><div class="metric-sub">${ex.length} paid expenses</div></article>`;
  const pend=db.events.filter(e=>e.state==='pending');$('#attention').innerHTML=pend.length?`<div class="attention"><span>${pend.length} cheque pending · <strong>${money(total(pend,'amount'))}</strong></span><button class="link" style="margin-left:auto" data-act="pending">View</button></div>`:'';
- container.querySelectorAll('[data-tab]').forEach(el=>{const on=el.dataset.tab===ui.tab;el.setAttribute('aria-selected',on);el.tabIndex=on?0:-1});$('#tab-content').setAttribute('aria-labelledby','tab-'+ui.tab);
  const isExpense=ui.tab==='expenses',isHistory=ui.tab==='payments';
  $('#view-toggle').hidden=isExpense||isHistory;$('#expense-category-filter').hidden=!isExpense;
  $('#closed-from').closest('label').hidden=isExpense;$('#closed-to').closest('label').hidden=isExpense;
  $('#closed-from').closest('label').querySelector('span').textContent=isHistory?'Cleared from':'Closed from';$('#closed-to').closest('label').querySelector('span').textContent=isHistory?'Cleared to':'Closed to';
  container.querySelectorAll('[data-view]').forEach(el=>{el.classList.toggle('on',el.dataset.view===ui.view);el.setAttribute('aria-pressed',el.dataset.view===ui.view)});
- const options=isExpense?[['all','All expenses'],['paid','Paid'],['cancelled','Cancelled']]:isHistory?[['all','All payments'],['confirmed','Confirmed'],['pending','Pending'],['reversed','Reversed']]:[['open','Open bills'],['all','All bills'],['overdue','Overdue'],['soon','Due in 7 days'],['partial','Part paid'],['closed','Closed'],['pending','Pending cheque']];
+ const options=isExpense?[['all','All expenses'],['paid','Paid'],['cancelled','Cancelled']]:isHistory?[['all','All payments'],['confirmed','Confirmed'],['pending','Pending'],['reversed','Reversed']]:[['open','Open bills'],['all','All bills'],['overdue','Overdue'],['soon','Due in 7 days'],['undated','No due date'],['partial','Part paid'],['closed','Closed'],['pending','Pending cheque']];
  $('#status').innerHTML=options.map(([v,l])=>`<option value="${v}" ${ui.status===v?'selected':''}>${l}</option>`).join('');
  $('#record-action').hidden=isHistory||!writable;$('#record-action').dataset.act=isExpense?'expense':ui.tab==='customer'?'receive':'pay';$('#record-action').textContent=isExpense?'+ Add expense':ui.tab==='customer'?'Receive money':'Pay supplier';
  $('#search').placeholder=isExpense?'Search expense or payee':isHistory?'Search name or reference':'Search name or bill number';renderList();
@@ -156,15 +174,22 @@ container.querySelector('[role=tablist]').addEventListener('keydown',e=>{if(!['A
 container.addEventListener('keydown',e=>{if(e.key==='/'&&!modal.open&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();$('#search').focus()}});
 $('#filter-category').innerHTML='<option value="">All categories</option>'+EXPENSE_CATEGORIES.map(c=>`<option>${c}</option>`).join('');$('#filter-category').onchange=()=>{ui.category=$('#filter-category').value;renderList()};
 
-await reloadData();if(location.hash!==requestedHash)return;
+if(!await reloadData())return;
 closeDialogs();root.replaceChildren(container);active=container;
 const heading=document.getElementById('crumb');heading.setAttribute('role','heading');heading.setAttribute('aria-level','1');
 activeExport=document.createElement('button');activeExport.id='accounts-export';activeExport.className='btn no-print';activeExport.textContent='Export';activeExport.onclick=exportCurrent;
 document.querySelector('.topbar-actions').prepend(activeExport);
-ui.tab=ctx.query.type==='supplier'?'supplier':'customer';
-if(ctx.query.due)ui.status=({late:'overdue',soon:'soon',all:'all'})[ctx.query.due]||'open';
-save();render();
 const initialParty=ctx.query.account||ctx.query.id;
+const accountType=ctx.query.type==='supplier'?'supplier':'customer';
+const { tab, due, bill }=ctx.query;
+if(tab==='payments'){
+ ui.tab='payments';ui.status='all';
+}else if(tab==='bills'||tab==='directory'||due||bill||initialParty||(!tab&&ctx.query.type)){
+ ui.tab=accountType;
+ if(tab==='directory'){ui.view='accounts';ui.status='all'}
+ if(due)ui.status=({late:'overdue',soon:'soon',undated:'undated',all:'all'})[due]||'open';
+}else ui.tab='overview';
+save();render();
 if(ctx.query.bill&&db.bills.some(b=>b.id===ui.tab+':'+ctx.query.bill))showBill(ui.tab+':'+ctx.query.bill);
 else if(initialParty&&db.parties.some(p=>p.id===ui.tab+':'+initialParty))openLedger(ui.tab+':'+initialParty);
 }

@@ -58,7 +58,7 @@ export function purchaseMatches(purchase, filter, today) {
 export function activityPeriod(today, selectedPeriod) {
   const period = activityPeriods.some(([key]) => key === selectedPeriod) ? selectedPeriod : 'month';
   const weekDay = new Date(today).getUTCDay() || 7;
-  const from = { today, week: addDays(today, 1 - weekDay), month: today.slice(0, 7) + '-01', year: today.slice(0, 4) + '-01' }[period] || '';
+  const from = { today, week: addDays(today, 1 - weekDay), month: today.slice(0, 7) + '-01', year: today.slice(0, 4) + '-01-01' }[period] || '';
   return { period, from, to: today };
 }
 

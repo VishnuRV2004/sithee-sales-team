@@ -37,6 +37,10 @@ body.accounts-page .view { padding-top:18px; }
   body.accounts-page #menu-btn { display:none; }
 }
 
+.accounts-module #account-overview { max-width: none; padding: 14px; }
+.accounts-overview-type { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+.accounts-overview-type .field { max-width: 100%; width: 160px; }
+
 /* Stable column proportions keep money and status from crowding together. */
 @media(min-width:601px) {
   .accounts-module .main-table {
