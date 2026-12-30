@@ -1203,3 +1203,24 @@ body.billing-focus .view { flex: 1; min-height: 0; max-width: none; width: 100%;
 .card .table td:first-child, .settings-card .table td:first-child { border-left: 0; }
 .item-edit-row > * { min-width: 0; }
 .item-edit-row .input, .item-edit-row .select { min-width: 0; width: 100%; }
+
+/* Sales register: essential invoice information and direct actions. */
+.sales-register-toolbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+.sales-register-toolbar .search { flex: 1; min-width: 220px; max-width: 440px; }
+.sales-register-toolbar .search input { width: 100%; }
+.sales-register-filter { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.sales-register-filter .select { width: 180px; }
+.sales-register-toolbar #result-count { margin-left: auto; font-size: 13px; }
+.sales-register .table { font-size: 14px; }
+.sales-register .table td { padding: 16px 14px; }
+.sales-register .table th { padding: 12px 14px; }
+.sales-register .table .btn-row { justify-content: flex-end; }
+.sales-register-invoice { font-weight: 650; text-underline-offset: 3px; }
+.sales-register-invoice:hover { text-decoration: underline; }
+.sales-register-empty { padding: 24px; text-align: center; color: var(--ink-3); }
+@media (max-width: 640px) {
+  .sales-register-toolbar .search { flex-basis: 100%; max-width: none; min-width: 0; }
+  .sales-register-filter { flex: 1; }
+  .sales-register-filter .select { flex: 1; min-width: 0; }
+  .sales-register .table { min-width: 720px; }
+}
