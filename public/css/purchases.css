@@ -78,7 +78,6 @@ body.purchase-module {
 .ops-record-totals dd {font-weight:600;}.ops-record .meta.overdue {color:var(--danger);}
 .badge {display:inline-flex;font-size:11px;font-weight:600;line-height:16.5px;padding:3px 9px;border-radius:20px;white-space:nowrap;}
 .badge.received {color:var(--ok);background:var(--ok-soft);}.badge.pending{color:var(--warn);background:var(--warn-soft);}.badge.cancelled{color:var(--ink-2);background:var(--surface-3);}
-.supplier-more {font-size:12px;}.supplier-more p {margin-top:3px;}.supplier-more .ops-record-totals {margin-top:8px;}
 .modal-backdrop {position:fixed;inset:0;background:rgba(8,18,16,.5);backdrop-filter:blur(3px);z-index:100;display:flex;align-items:center;justify-content:center;padding:40px 18px;}
 .purchase-dialog {width:100%;max-width:780px;max-height:calc(100dvh - 80px);background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow-lg);display:flex;flex-direction:column;overflow:hidden;margin:0;}
 .purchase-dialog:not(.modal-lg) {max-width:560px;}.modal-head {padding:18px 24px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px;}

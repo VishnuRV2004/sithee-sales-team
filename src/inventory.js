@@ -85,10 +85,13 @@ function validateProduct(input) {
   if (name.length < 3 || name.length > 100) throw new HttpError(400, 'Product name must be 3–100 characters');
   if (!/^\d{4,8}$/.test(hsn)) throw new HttpError(400, 'HSN must be 4–8 digits');
   if (!/^[A-Z]{2,5}$/.test(unit)) throw new HttpError(400, 'Unit must contain 2–5 letters');
-  const rate = number(input.rate, 'Selling price', { max: 10000000 });
+  const enteredRate = number(input.rate, 'Selling price', { max: 10000000 });
   const gstRate = number(input.gst_rate, 'GST rate');
   if (![0, 0.1, 0.25, 1, 1.5, 3, 5, 7.5, 12, 18, 28].includes(gstRate)) throw new HttpError(400, 'Unsupported GST rate');
-  return { name, hsn, unit, rate, gstRate, barcode, itemCode, description: String(input.description || '').slice(0, 300) };
+  const inclusiveRate = input.priceIncludesGst === true ? enteredRate : null;
+  if (inclusiveRate !== null && round2(inclusiveRate) !== inclusiveRate) throw new HttpError(400, 'Selling price supports up to two decimal places');
+  const rate = inclusiveRate === null ? enteredRate : inclusiveRate / (1 + gstRate / 100);
+  return { name, hsn, unit, rate, inclusiveRate, gstRate, barcode, itemCode, description: String(input.description || '').slice(0, 300) };
 }
 function createProduct(input, user) {
   const p = validateProduct(input);
@@ -104,8 +107,8 @@ function createProduct(input, user) {
   if (p.barcode && get('SELECT id FROM products WHERE barcode=?', p.barcode)) throw new HttpError(409, 'This barcode is already assigned to another product');
   if (p.itemCode && get('SELECT id FROM products WHERE item_code=? COLLATE NOCASE', p.itemCode)) throw new HttpError(409, 'This item code is already assigned to another product');
   return transaction(() => {
-    const result = run('INSERT INTO products(name,description,hsn,unit,rate,gst_rate,barcode,item_code) VALUES(?,?,?,?,?,?,?,?)',
-      p.name, p.description, p.hsn, p.unit, p.rate, p.gstRate, p.barcode, p.itemCode);
+    const result = run('INSERT INTO products(name,description,hsn,unit,rate,gst_rate,barcode,item_code,inclusive_rate) VALUES(?,?,?,?,?,?,?,?,?)',
+      p.name, p.description, p.hsn, p.unit, p.rate, p.gstRate, p.barcode, p.itemCode, p.inclusiveRate);
     audit(user, 'Product added', { name: p.name });
     const id = Number(result.lastInsertRowid);
     if (openingStock > 0) {

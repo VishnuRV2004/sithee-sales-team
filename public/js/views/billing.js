@@ -22,9 +22,10 @@ export async function render(root, ctx) {
   const $ = selector => root.querySelector(selector);
   const field = (label, id, type = "text", value = "", extra = "") => `<label class="field"><span>${label}</span><input class="input" id="${id}" type="${type}" value="${esc(value)}" ${extra}></label>`;
 
+  const undoPaymentButton = '<button class="btn btn-outline-danger" type="button" data-undo-payment data-work hidden>Undo payment</button>';
   root.innerHTML = `<section class="billing-desk">
     <header class="billing-heading"><div class="billing-title"><h1>Billing</h1><div id="billing-identity" class="tiny muted"></div></div>
-      <div class="billing-header-actions"><span class="billing-mode">${esc(meta.gstMode === "sandbox" ? "Sandbox" : "Live")}</span><span class="billing-header-date">${esc(new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Calcutta", weekday: "short", day: "2-digit", month: "short", year: "numeric" }).format(new Date()))}</span><div class="btn-row"><button class="btn btn-sm" id="billing-recent">History</button><button class="btn btn-sm" id="billing-new">${icon("plus")} New bill</button><a class="btn btn-sm" href="#/preparation">Exit</a></div></div></header>
+      <div class="billing-header-actions"><span class="billing-mode">${esc(meta.gstMode === "sandbox" ? "Sandbox" : "Live")}</span><span class="billing-header-date">${esc(new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Calcutta", weekday: "short", day: "2-digit", month: "short", year: "numeric" }).format(new Date()))}</span><div class="btn-row"><button class="btn btn-sm" id="billing-recent">History</button><button class="btn btn-sm" id="billing-new">${icon("plus")} New bill</button><a class="btn btn-sm btn-outline-danger billing-action-icon" href="#/preparation" aria-label="Exit billing" title="Exit billing">${icon("power")}</a></div></div></header>
     <dialog id="billing-list" class="billing-history-dialog" aria-label="Bill history"></dialog>
     <div id="billing-message" class="billing-message" role="status" aria-live="polite"></div>
     <div class="billing-layout"><div class="billing-main">
@@ -47,14 +48,14 @@ export async function render(root, ctx) {
       <section id="billing-payment-panel"><h3>Payment</h3><div id="billing-payment-status"></div></section>
       <section id="billing-documents"><h3>Documents</h3><div id="billing-document-status" class="tiny muted"></div></section>
       </div>
-      <div class="billing-summary-footer"><button class="btn btn-primary" id="billing-payment-open" data-work>Payment</button></div>
+      <div class="billing-summary-footer"><button class="btn btn-primary" id="billing-payment-open" data-work>Payment</button>${undoPaymentButton}</div>
     </aside>
     <footer class="billing-action-bar" aria-label="Billing actions"><div class="billing-tool-actions"><button class="btn" id="billing-print" data-work>${icon("print")} Print</button>${isLogin2 ? `<button class="btn billing-regenerate" id="billing-regenerate" data-work>AI regenerate</button><button class="btn btn-outline-danger" id="billing-discard" data-work hidden>Undo revision</button>` : ""}</div>
       <div class="billing-primary-actions"><button class="btn" id="billing-save" data-work>Save draft</button></div>
     </footer></div>
     <section id="billing-extras" class="billing-overlay" aria-label="Notes and attachment" hidden><div class="billing-section-head"><b>Notes / file</b><button type="button" class="btn" data-close-extras>Close</button></div><label class="field"><span>Notes</span><textarea class="textarea" id="billing-notes" rows="2" maxlength="300"></textarea></label><label class="field"><span>Attachment</span><input class="input" id="billing-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp"><span class="tiny muted" id="billing-file-name">PDF / image · up to 4 MB</span></label></section>
     <section id="billing-customer-editor" class="billing-overlay" aria-label="Customer details" hidden></section>
-    <dialog id="billing-print-area" class="billing-print-dialog" aria-labelledby="billing-preview-title"><div class="billing-preview-toolbar no-print"><div class="billing-section-head"><h2 id="billing-preview-title">Print preview</h2><button class="btn" id="billing-preview-close" type="button">Close preview</button></div><p id="billing-preview-status" class="tiny muted"></p><div class="billing-preview-actions">${!isLogin2 ? `<button class="btn" id="billing-irn" data-work>${icon("shield")} Generate e-invoice</button>` : ""}<button class="btn" id="billing-eway" data-work>${icon("truck")} Generate e-way</button><button class="btn btn-primary" id="billing-preview-print" data-work>${icon("print")} Print / Save PDF</button></div><p id="billing-preview-error" class="form-error" role="alert" hidden></p></div><div id="billing-print-content"></div></dialog>
+    <dialog id="billing-print-area" class="billing-print-dialog" aria-labelledby="billing-preview-title"><div class="billing-preview-toolbar no-print"><div class="billing-section-head"><h2 id="billing-preview-title">Print preview</h2><button class="btn" id="billing-preview-close" type="button">Close preview</button></div><p id="billing-preview-status" class="tiny muted"></p><div class="billing-preview-actions">${!isLogin2 ? `<button class="btn" id="billing-irn" data-work>${icon("shield")} Generate e-invoice</button>` : ""}<button class="btn" id="billing-eway" data-work>${icon("truck")} Generate e-way</button>${undoPaymentButton}<button class="btn btn-primary" id="billing-preview-print" data-work>${icon("print")} Print / Save PDF</button></div><p id="billing-preview-error" class="form-error" role="alert" hidden></p></div><div id="billing-print-content"></div></dialog>
     <dialog id="billing-payment-dialog" class="billing-payment-dialog" aria-labelledby="billing-payment-title"><div class="billing-section-head"><h2 id="billing-payment-title">Payment</h2><button class="btn" id="billing-payment-close" aria-label="Close payment">${icon("x")}</button></div><div class="billing-payment-total"><span>Bill total</span><b id="billing-payment-total"></b></div>
       <div class="billing-payment-choices">${["cash", "card", "upi", "split", "credit"].map(method => `<button class="btn" type="button" data-payment-choice="${method}" aria-pressed="false">${method === "upi" ? "UPI" : method[0].toUpperCase() + method.slice(1)}</button>`).join("")}</div><div id="billing-payment-entry" hidden></div><div id="billing-payment-error" role="alert"></div><div class="billing-payment-footer"><span class="tiny muted">Payment allocation</span><button class="btn btn-primary" id="billing-payment-confirm" disabled>Confirm payment</button></div>
     </dialog>
@@ -68,6 +69,7 @@ export async function render(root, ctx) {
   </section>`;
 
   const ownBill = () => !bill || bill.createdRole === ctx.state.user.role && (!isLogin2 || !bill.customerGstin);
+  const canAllocatePayment = () => ownBill() && !bill?.deletedAt && bill?.status !== "posted";
   const registeredBuyer = () => !!(readOnly() ? bill?.customerGstin : selectedCustomer()?.gstin);
   const irnRequired = () => readOnly() ? bill.assessment.einvRequired : registeredBuyer() && company.turnoverOver5Cr !== false;
   const readOnly = () => !!bill && (!ownBill() || bill.status !== "preparing" || !!bill.deletedAt || !!bill.editBlockedReason);
@@ -123,8 +125,12 @@ export async function render(root, ctx) {
     $("#billing-recent").disabled = busy;
     $("#billing-notes").disabled = busy || readOnly();
     $("#billing-file").disabled = busy || readOnly();
-    const canAllocate = ownBill() && !bill?.deletedAt && (!bill || bill.status !== "posted");
-    $("#billing-payment-open").disabled = busy || !canAllocate;
+    const canAllocate = canAllocatePayment();
+    const paymentButton = $("#billing-payment-open");
+    const confirmed = Boolean(paymentInput(totals().total));
+    paymentButton.textContent = paymentPlan && !confirmed ? "Review payment" : "Payment";
+    paymentButton.hidden = !canAllocate || confirmed;
+    root.querySelectorAll("[data-undo-payment]").forEach(button => { button.hidden = !canAllocate || !confirmed; });
     root.querySelectorAll("#billing-payment-dialog input, #billing-payment-dialog button").forEach(input => { input.disabled = busy; });
     $("#billing-payment-confirm").disabled = busy || !paymentChoice;
     root.querySelectorAll("#billing-eway-dialog input, #billing-eway-dialog select, #billing-eway-dialog button").forEach(control => { control.disabled = busy; });
@@ -152,7 +158,10 @@ export async function render(root, ctx) {
   }
   function paymentInput(total, required = false) {
     if (!paymentPlan) return null;
-    if (required && paymentPlan.needsReview) throw new Error("Review and confirm the payment for the current bill total");
+    if (paymentPlan.needsReview) {
+      if (required) throw new Error("Review and confirm the payment for the current bill");
+      return null;
+    }
     if (Math.round(paymentPlan.total * 100) !== Math.round(total * 100)) {
       if (required) throw new Error("The total changed. Review Payment first");
       return null;
@@ -162,15 +171,24 @@ export async function render(root, ctx) {
   function paintPaymentBalance() {
     const status = $("#billing-payment-status");
     if (!paymentPlan) { status.textContent = "Not selected"; return; }
-    const review = paymentPlan.needsReview || Math.round(paymentPlan.total * 100) !== Math.round(totals().total * 100);
-    status.innerHTML = paymentPlan.parts.map(p => `<div class="line-total"><span>${esc(p.method.toUpperCase())}</span><b>${money2(p.amount)}</b></div>`).join("") +
+    const review = !paymentInput(totals().total);
+    status.innerHTML = (!review ? '<span class="pill ok">Payment confirmed</span>' : '') +
+      paymentPlan.parts.map(p => `<div class="line-total"><span>${esc(p.method.toUpperCase())}</span><b>${money2(p.amount)}</b></div>`).join("") +
       (paymentPlan.cashReceived !== undefined ? `<p class="tiny">Received ${money2(paymentPlan.cashReceived)} · Change ${money2(paymentPlan.cashChange)}</p>` : "") + (review ? '<p class="billing-payment-review">Review payment</p>' : "");
   }
   async function savePayment(plan = paymentInput(totals().total, true)) {
     if (!plan) throw new Error("Choose a payment option first");
-    if (!bill || (dirty && !readOnly())) await save();
-    const result = await put(`/api/bills/${bill.id}/payment`, plan);
-    await reloadRecord(result.bill);
+    if (!bill || (dirty && !readOnly())) return save(plan);
+    await updatePayment(plan);
+  }
+  async function updatePayment(change) {
+    const { bill: updated } = await put(`/api/bills/${bill.id}/payment`, { ...change, expectedUpdatedAt: bill.updatedAt });
+    bill = updated;
+    paymentPlan = updated.paymentPlan;
+    paymentDirty = false;
+    proposal = null;
+    $("#billing-revision").hidden = true;
+    paintPaymentBalance();
   }
   function cashPart() {
     if (paymentChoice === "credit") {
@@ -309,12 +327,19 @@ export async function render(root, ctx) {
   }
   function paintItems() {
     $("#billing-lines").innerHTML = items.map((item, index) => `<tr data-line="${index}"><td>${index + 1}</td><td class="billing-product-cell"><input class="input" data-item="description" aria-label="Description line ${index + 1}" value="${esc(item.description)}" maxlength="100"></td>
-      <td><input class="input num" data-item="qty" aria-label="Quantity line ${index + 1}" type="number" min="0.01" step="0.01" value="${esc(item.qty)}"></td><td><input class="input num" data-item="rate" aria-label="Rate line ${index + 1}" type="number" min="0" step="0.01" value="${esc(item.rate)}"></td>
+      <td><input class="input num" data-item="qty" aria-label="Quantity line ${index + 1}" type="number" min="0.01" step="0.01" value="${esc(item.qty)}"></td>
+      <td><input class="input num" data-item="rate" aria-label="Rate line ${index + 1}" ${item.inclusiveRate != null ? `aria-describedby="billing-rate-basis-${index}"` : ""} type="number" min="0" step="0.01" value="${esc(item.inclusiveRate ?? item.rate)}">
+        ${item.inclusiveRate != null ? `<small class="billing-rate-basis" id="billing-rate-basis-${index}">Incl. GST</small>` : ""}</td>
       <td><span class="billing-fixed-gst" aria-label="GST line ${index + 1}: ${esc(item.gstRate)} percent" title="Set in the product record">${esc(item.gstRate)}%</span></td><td class="num"><div class="billing-line-amount"><span data-line-total></span><button class="btn btn-ghost icon-btn" type="button" data-remove aria-label="Remove line ${index + 1}">${icon("x")}</button></div></td></tr>`).join("");
     root.querySelectorAll("[data-line]").forEach(row => {
       const index = Number(row.dataset.line);
       row.querySelectorAll("[data-item]").forEach(input => {
-        input.oninput = () => { const key = input.dataset.item; items[index][key] = ["qty", "rate"].includes(key) ? Number(input.value) : input.value; changed(); };
+        input.oninput = () => {
+          const item = items[index];
+          const key = input.dataset.item === "rate" && item.inclusiveRate != null ? "inclusiveRate" : input.dataset.item;
+          item[key] = key === "description" ? input.value : Number(input.value);
+          changed();
+        };
       });
       row.querySelector("[data-remove]").onclick = () => {
         items.splice(index, 1); paintItems(); changed();
@@ -334,7 +359,7 @@ export async function render(root, ctx) {
     if (reset) productIndex = 0;
     productIndex = Math.max(0, Math.min(productIndex, productMatches.length - 1));
     const list = $("#billing-product-results");
-    list.innerHTML = productMatches.length ? productMatches.map((p, index) => `<button type="button" role="option" id="product-result-${index}" data-product-id="${p.id}" aria-selected="${index === productIndex}"><span><b>${esc(p.name)}</b></span><b>${money2(p.rate)}</b></button>`).join("") : '<p>No matching products</p>';
+    list.innerHTML = productMatches.length ? productMatches.map((p, index) => `<button type="button" role="option" id="product-result-${index}" data-product-id="${p.id}" aria-selected="${index === productIndex}"><span><b>${esc(p.name)}</b></span><b>${money2(p.inclusive_rate ?? p.rate)}${p.inclusive_rate != null ? ' <small class="billing-rate-basis">incl. GST</small>' : ''}</b></button>`).join("") : '<p>No matching products</p>';
     list.hidden = false;
     $("#billing-product-search").setAttribute("aria-expanded", "true");
     if (productMatches.length) $("#billing-product-search").setAttribute("aria-activedescendant", `product-result-${productIndex}`);
@@ -345,11 +370,11 @@ export async function render(root, ctx) {
     if (readOnly() || busy) return;
     const p = products.find(p => p.id === id);
     if (!p) return;
-    let index = items.findIndex(i => i.description === p.name && i.hsn === p.hsn && i.unit === p.unit && i.rate === p.rate && i.gstRate === p.gst_rate);
+    let index = items.findIndex(i => i.productId === p.id || (!i.productId && i.description === p.name && i.hsn === p.hsn && i.unit === p.unit && i.rate === p.rate && i.gstRate === p.gst_rate));
     if (index >= 0) items[index].qty = Math.round((items[index].qty + 1) * 100) / 100;
     else {
       if (items.length >= 50) return toast("A bill can contain at most 50 lines", "warn");
-      items.push({ productId: p.id, description: p.name, hsn: p.hsn, unit: p.unit, qty: 1, rate: p.rate, gstRate: p.gst_rate });
+      items.push({ productId: p.id, description: p.name, hsn: p.hsn, unit: p.unit, qty: 1, rate: p.rate, gstRate: p.gst_rate, inclusiveRate: p.inclusive_rate });
       index = items.length - 1;
     }
     $("#billing-product-search").value = ""; closeProductSearch();
@@ -367,7 +392,7 @@ export async function render(root, ctx) {
   function hydrate(next, nextHistory = []) {
     if (!next || next.id !== bill?.id) $("#billing-print-area").close();
     bill = next; history = nextHistory; dirty = false; paymentDirty = false; fileData = null; proposal = null;
-    items = (next?.items || []).map(i => ({ ...(i.productId ? { productId: i.productId } : {}), description: i.description, hsn: i.hsn, unit: i.unit, qty: i.qty, rate: i.rate, gstRate: i.gstRate }));
+    items = (next?.items || []).map(i => ({ ...(i.productId ? { productId: i.productId } : {}), description: i.description, hsn: i.hsn, unit: i.unit, qty: i.qty, rate: i.rate, gstRate: i.gstRate, inclusiveRate: i.inclusiveRate }));
     customerOptions(next?.customerId || "");
     $("#billing-discount").value = next?.discount || 0;
     $("#billing-date").value = next?.invoiceDate || todayISO();
@@ -388,22 +413,21 @@ export async function render(root, ctx) {
     await ctx.refreshMeta();
     if ($("#billing-print-area").open) await renderPrintPreview();
   }
-  function payload() {
+  function payload(plan) {
     if (!selectedCustomer()) throw new Error("Select a customer first");
     if (!items.length) throw new Error("Search and add a product first");
     if (readingFile) throw new Error("Wait for the attachment to finish loading");
     if (!$("#billing-date").value || $("#billing-date").value > todayISO()) throw new Error("Choose an invoice date that is not in the future");
     const discount = Number($("#billing-discount").value);
     if (!Number.isFinite(discount) || discount < 0 || discount >= totals().subtotal) throw new Error("Discount must be less than the subtotal");
-    return { expectedUpdatedAt: bill?.updatedAt, customerId: selectedCustomer().id, invoiceDate: $("#billing-date").value, paymentTerms: bill?.paymentTerms || "", notes: $("#billing-notes").value.trim(), discount, originalFile: fileData, items, paymentPlan: paymentInput(totals().total) };
+    return { expectedUpdatedAt: bill?.updatedAt, customerId: selectedCustomer().id, invoiceDate: $("#billing-date").value, paymentTerms: bill?.paymentTerms || "", notes: $("#billing-notes").value.trim(), discount, originalFile: fileData, items, paymentPlan: plan };
   }
-  async function save() {
+  async function save(plan = paymentInput(totals().total)) {
     if (bill && (!dirty || readOnly())) return bill;
-    const body = payload();
+    const body = payload(plan);
     const result = bill ? await put(`/api/bills/${bill.id}`, body) : await post("/api/bills", body);
-    // Retain the returned ID immediately, even if a later reload fails, to avoid duplicate creation.
-    bill = result.bill; dirty = false;
-    await reloadRecord(bill);
+    hydrate(result.bill);
+    await ctx.refreshMeta();
     return bill;
   }
   async function mayReplace() {
@@ -458,7 +482,6 @@ export async function render(root, ctx) {
   async function regenerationPanel() {
     if (!isLogin2) throw new Error("Bill regeneration is available only in Bill preparation");
     if (selectedCustomer()?.gstin || bill?.customerGstin) throw new Error("AI regeneration is not available for GST-registered customers");
-    if (!paymentInput(totals().total, true)) throw new Error("Choose a payment option before regeneration");
     await save();
     if (!bill.canRegenerate) throw new Error("Regeneration requires an unregistered customer and a Bill preparation draft of ₹1,00,000 or more including GST, without existing invoice documents");
     const panel = $("#billing-revision"); proposal = null;
@@ -484,7 +507,8 @@ export async function render(root, ctx) {
       if (!proposal) throw new Error("Preview the reduced amount first");
       if (paymentDirty) throw new Error("Save the payment option, then preview regeneration again");
       const result = await post(`/api/bills/${bill.id}/regeneration/accept`, { targetTotal: proposal.targetTotal, expectedUpdatedAt: proposal.expectedUpdatedAt, reason: $("#br-reason").value.trim(), reviewer: $("#br-reviewer").value.trim() });
-      await reloadRecord(result.bill); message("Regenerated bill saved. Review Payment, then print to save the sale.");
+      await reloadRecord(result.bill);
+      message(paymentPlan ? "Regenerated bill saved. Review payment for the new total." : "Regenerated bill saved. Confirm payment for the final total.");
     }); });
     $("#br-target").focus({ preventScroll: true });
   }
@@ -561,24 +585,32 @@ export async function render(root, ctx) {
     });
   };
   $("#billing-payment-open").onclick = openPayment;
+  root.querySelectorAll("[data-undo-payment]").forEach(button => {
+    button.onclick = async () => {
+      if (busy || !canAllocatePayment() || !paymentInput(totals().total)) return;
+      await work(async () => {
+        await updatePayment({ clear: true });
+        $("#billing-print-area").close();
+        message("Payment cleared from this draft");
+      });
+      if (!paymentPlan) $("#billing-payment-open").focus({ preventScroll: true });
+    };
+  });
   $("#billing-payment-close").onclick = () => $("#billing-payment-dialog").close();
   root.querySelectorAll("[data-payment-choice]").forEach(button => { button.onclick = () => {
     paymentChoice = button.dataset.paymentChoice;
     paintPaymentEntry(paymentPlan?.method === paymentChoice ? paymentPlan : null);
   }; });
   $("#billing-payment-confirm").onclick = () => work(async () => {
-    const before = paymentPlan;
     try {
-      const plan = popupPaymentInput(); paymentPlan = plan; paymentDirty = true;
-      if (!readOnly()) dirty = true;
-      await savePayment(plan); $("#billing-payment-dialog").close(); message("Payment saved");
+      await savePayment(popupPaymentInput());
+      $("#billing-payment-dialog").close();
+      message("Payment saved");
     } catch (error) {
-      paymentPlan = bill?.paymentPlan || before;
       $("#billing-payment-error").textContent = error.message;
-      paintPaymentBalance();
       return;
     }
-    await openPrintPreview();
+    if (!isLogin2) await openPrintPreview();
   });
   $("#billing-payment-dialog").onkeydown = event => {
     if (event.key === "Enter" && event.target.matches("input")) { event.preventDefault(); $("#billing-payment-confirm").click(); }
@@ -672,7 +704,10 @@ export async function render(root, ctx) {
     }
   };
   $(".billing-desk").addEventListener("click", event => { if (!event.target.closest(".billing-product-search")) closeProductSearch(); });
-  $("#billing-customer").onchange = changed;
+  $("#billing-customer").onchange = () => {
+    if (paymentPlan) paymentPlan = { ...paymentPlan, needsReview: true };
+    changed();
+  };
   for (const id of ["billing-discount", "billing-date", "billing-notes"]) $("#" + id).oninput = changed;
   $("#billing-file").onchange = async event => {
     const file = event.target.files[0]; if (!file) return;

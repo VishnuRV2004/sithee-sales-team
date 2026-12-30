@@ -19,12 +19,27 @@ function stockMatches(product, filter) {
   }
 }
 
+function productCell(product) {
+  return `<td><button type="button" class="inventory-product-name" data-product="${esc(product.id)}" aria-haspopup="dialog" title="View product details">${esc(product.name)}</button>
+    <p class="inventory-product-code">${product.item_code ? `Item code: ${esc(product.item_code)} · ` : ''}HSN: ${esc(product.hsn)}${product.barcode ? ` · Barcode: ${esc(product.barcode)}` : ''}</p></td>`;
+}
+
+function catalogRecord(product, writable) {
+  return `<tr data-search-card>
+    ${productCell(product)}
+    <td>${esc(product.unit)}</td>
+    <td class="inventory-stock-number">${esc(product.gst_rate)}%</td>
+    <td class="inventory-stock-number">${money2(product.inclusive_rate ?? product.rate)}
+      <small class="inventory-price-basis">${product.inclusive_rate == null ? 'Before GST' : 'Incl. GST'}</small></td>
+    ${writable ? `<td><button class="btn" type="button" data-edit-product="${esc(product.id)}" aria-label="Edit ${esc(product.name)}">Edit</button></td>` : ''}
+  </tr>`;
+}
+
 function stockRecord(product, writable, purchaseLink = '') {
   const id = esc(product.id);
   const [status, tone] = stockStatus(product);
   return `<tr data-search-card>
-    <td><button type="button" class="inventory-product-name" data-product="${id}" aria-haspopup="dialog" title="View product details">${esc(product.name)}</button>
-      <p class="inventory-product-code">${product.item_code ? `Item code: ${esc(product.item_code)} · ` : ''}HSN: ${esc(product.hsn)}${product.barcode ? ` · Barcode: ${esc(product.barcode)}` : ''}</p></td>
+    ${productCell(product)}
     <td class="inventory-stock-status"><span class="pill ${tone}">${status}</span></td>
     <td class="inventory-stock-number">${product.tracked ? qty(product.quantity) : '—'} ${esc(product.unit)}</td>
     <td class="inventory-stock-number">${money2(product.rate)}</td>
@@ -45,7 +60,8 @@ export async function render(root, ctx) {
   const requestedHash = location.hash;
   const writable = canWrite(ctx);
   const history = ctx.query.tab === 'movements';
-  const view = history ? 'movements' : ctx.query.tab === 'stock' ? 'stock' : 'overview';
+  const catalogView = ctx.query.tab === 'products';
+  const view = history ? 'movements' : catalogView ? 'products' : ctx.query.tab === 'stock' ? 'stock' : 'overview';
   const { period, from, to } = activityPeriod(todayISO(), ctx.query.period ?? (history ? 'all' : 'month'));
   const range = from ? { from, to } : {};
   const productId = view === 'overview' ? '' : ctx.query.productId || '';
@@ -73,30 +89,35 @@ export async function render(root, ctx) {
   const refresh = async () => { await ctx.refreshMeta(); await render(root, ctx); };
   const navigation = tabs([
     { key: 'overview', label: 'Overview', href: inventoryUrl('overview', { period }) },
+    { key: 'products', label: 'Products', href: inventoryUrl('products', { period }) },
     { key: 'stock', label: 'Stock levels', href: inventoryUrl('stock', { period }) },
     { key: 'movements', label: 'Stock history', href: inventoryUrl('movements', { period }) }
   ], view);
   const report = new URLSearchParams({ tab: 'inventory', ...range });
   const reportAllowed = ctx.state.user.role !== 'l2';
   const stockProducts = products.filter(product => (!productId || String(product.id) === productId) && stockMatches(product, status));
+  const catalogTable = products.length ? `<div class="inventory-stock-scroll" role="region" aria-label="Product catalog" tabindex="0"><table class="inventory-stock-table inventory-catalog-table">
+    <thead><tr><th scope="col">Product</th><th scope="col">Unit</th><th scope="col">GST</th><th scope="col">Selling price</th>${writable ? '<th scope="col"><span class="sr-only">Actions</span></th>' : ''}</tr></thead>
+    <tbody>${products.map(product => catalogRecord(product, writable)).join('')}</tbody>
+  </table></div>` : simpleEmpty('No products yet', writable ? 'Use Add product to create the first product.' : 'Products will appear here when they are added.');
 
   renderWorkspace(root, `<div class="simple-page ops-workspace" data-workspace="inventory">
     <h1 class="sr-only inventory-print-title">Inventory</h1>
-    ${workspaceToolbar(navigation, activityPeriodSelect(period) + (reportAllowed
+    ${workspaceToolbar(navigation, (catalogView ? '' : activityPeriodSelect(period)) + (reportAllowed && !catalogView
       ? `<a class="btn btn-sm" href="#/reports?${esc(report.toString())}">Stock report ${icon('arrowRight')}</a>` : '')
-      + (writable && view === 'stock' ? '<button type="button" class="btn btn-primary" data-add>Add product</button>' : ''))}
+      + (writable && catalogView ? '<button type="button" class="btn btn-primary" data-add>Add product</button>' : ''))}
     ${view === 'overview' ? inventoryDashboard(products, data, period, incoming?.purchases) : `<section class="simple-section ops-records">
       <div class="simple-section-head">
-        <h2>${history ? 'Stock history' : 'Current stock'}</h2>
+        <h2>${history ? 'Stock history' : catalogView ? 'Products' : 'Current stock'}</h2>
         <div class="ops-record-filters">
           <label class="field"><span>Find a product</span><input class="input" id="stock-search" type="search" placeholder="${history ? 'Product name' : 'Name, item code or barcode'}"></label>
           ${history
             ? select('Show history for', 'productId', option('', 'All products', productId) + products.map(product => option(product.id, product.name, productId)).join(''))
-            : select('Show', 'status', stockFilters.map(([key, label]) => option(key, label, status)).join(''))}
+            : catalogView ? '' : select('Show', 'status', stockFilters.map(([key, label]) => option(key, label, status)).join(''))}
         </div>
       </div>
       ${focusProduct ? `<div class="ops-filter-summary"><span>Product: <strong>${esc(focusProduct.name)}</strong></span><a href="${esc(inventoryUrl('stock', { period }))}">Show all products</a></div>` : ''}
-      ${history
+      ${catalogView ? catalogTable : history
         ? data.movements.length ? `<div class="inventory-stock-scroll" role="region" aria-label="Stock history" tabindex="0"><table class="inventory-stock-table inventory-history-table">
             <thead><tr><th scope="col">Product</th><th scope="col">Date</th><th scope="col">Change</th><th scope="col">Stock balance</th></tr></thead>
             <tbody>${data.movements.map(movementRecord).join('')}</tbody>
@@ -105,10 +126,10 @@ export async function render(root, ctx) {
             <thead><tr><th scope="col">Product</th><th scope="col">Status</th><th scope="col">In stock</th><th scope="col">Selling price (before GST)</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>${stockProducts.map(product => stockRecord(product, writable, purchaseLink)).join('')}</tbody>
           </table></div>`
-          : (status ? simpleEmpty('No products match this filter', 'Choose another stock status.') : simpleEmpty('No products yet', writable ? 'Use Add product to start your stock list.' : 'Products will appear here when they are added.'))}
+          : (status ? simpleEmpty('No products match this filter', 'Choose another stock status.') : simpleEmpty('No products yet', writable ? 'Add products from the Products tab.' : 'Products will appear here when they are added.'))}
       ${history && data.movements.length === 1000 ? '<p class="simple-help">Showing the latest 1,000 matching changes.</p>' : ''}
     </section>`}
-    ${view === 'overview' ? '' : `<details class="simple-tools"><summary>More options</summary>${reportAllowed ? '<button class="btn" data-export>Download spreadsheet (CSV)</button>' : ''}<p class="simple-help">Stock value uses the average cost before GST. Goods returned under a credit note need a separate stock change.</p></details>`}
+    ${view === 'overview' || catalogView ? '' : `<details class="simple-tools"><summary>More options</summary><div class="ops-disclosure-body">${reportAllowed ? '<button class="btn" data-export>Download spreadsheet (CSV)</button>' : ''}<p class="simple-help">Stock value uses the average cost before GST. Goods returned under a credit note need a separate stock change.</p></div></details>`}
     </div>`);
   bindSearch(root, '#stock-search', '[data-search-card]');
   root.querySelector('[name=period]')?.addEventListener('change', event => { location.hash = inventoryUrl(view, { period: event.target.value, productId, status }); });
@@ -118,12 +139,15 @@ export async function render(root, ctx) {
   root.querySelector('[data-export]')?.addEventListener('click', () => exported(() => downloadCsv('/api/reports/operations/export?' + exportQuery, 'sithee-stock.csv')));
   root.querySelector('[data-add]')?.addEventListener('click', () => productForm());
   root.querySelectorAll('[data-product]').forEach(button => button.onclick = () => productDetails(products.find(product => product.id === Number(button.dataset.product))));
+  root.querySelectorAll('[data-edit-product]').forEach(button => button.onclick = () => productForm(products.find(product => product.id === Number(button.dataset.editProduct))));
   function productDetails(product) {
     const [status, tone] = stockStatus(product);
     const previousFocus = document.activeElement;
     const values = [
       ['In stock', product.tracked ? `${qty(product.quantity)} ${esc(product.unit)}` : 'Not counted'],
-      ['Selling price (before GST)', money2(product.rate)], ['Unit', esc(product.unit)], ['GST rate', `${esc(product.gst_rate)}%`],
+      ['Selling price (before GST)', money2(product.rate)],
+      ...(product.inclusive_rate == null ? [] : [['Selling price (includes GST)', money2(product.inclusive_rate)]]),
+      ['Unit', esc(product.unit)], ['GST rate', `${esc(product.gst_rate)}%`],
       ['HSN code', esc(product.hsn)], ['Item code', esc(product.item_code || 'Not set')], ['Barcode', esc(product.barcode || 'Not set')],
       ['Average unit cost', product.tracked ? money2(product.average_cost) : 'Not counted'], ['Stock value', money2(product.stock_value)],
       ['Low-stock level', `${qty(product.reorder_level)} ${esc(product.unit)}`]
@@ -162,7 +186,11 @@ export async function render(root, ctx) {
         <div class="inventory-product-grid inventory-product-three">
           ${field('HSN code *', 'hsn', product.hsn, 'text', 'required pattern="[0-9]{4,8}" inputmode="numeric" maxlength="8" placeholder="e.g. 19023090" title="Enter a 4 to 8 digit HSN code"')}
           ${select('GST rate *', 'gst_rate', (ctx.state.meta?.gstRates || [0, 5, 12, 18, 28]).map(rate => option(rate, rate + '%', product.gst_rate ?? 12)).join(''))}
-          ${field('Selling price before GST (₹) *', 'rate', product.rate ?? '', 'number', 'min="0" max="10000000" step="0.01" required placeholder="0.00"')}
+          <div>
+            ${field('Selling unit price (₹) *', 'rate', product.inclusive_rate ?? product.rate ?? '', 'number', 'min="0" max="10000000" step="0.01" required placeholder="0.00" aria-describedby="product-price-breakdown"')}
+            <label class="inventory-price-check"><input type="checkbox" name="priceIncludesGst" ${product.inclusive_rate != null ? 'checked' : ''}> Price includes GST</label>
+            <p class="inventory-product-help" id="product-price-breakdown" aria-live="polite"></p>
+          </div>
         </div>
       </fieldset>
       ${!product.id ? `<fieldset class="inventory-product-section"><legend>Opening stock <span>Optional</span></legend>
@@ -173,7 +201,25 @@ export async function render(root, ctx) {
         </div>
         <p class="inventory-product-value" data-opening-value aria-live="polite" hidden></p>
       </fieldset>` : ''}`,
-      onSubmit: async values => { if (product.id) await put('/api/products/' + product.id, { ...values, unit: product.tracked ? product.unit : values.unit }); else await post('/api/inventory/products', values); toast(product.id ? 'Product updated' : 'Product created'); await refresh(); } });
+      onSubmit: async (values, submittedForm) => {
+        const price = { ...values, priceIncludesGst: submittedForm.elements.priceIncludesGst.checked };
+        if (product.id) await put('/api/products/' + product.id, { ...price, unit: product.tracked ? product.unit : values.unit });
+        else await post('/api/inventory/products', price);
+        toast(product.id ? 'Product updated' : 'Product created');
+        await refresh();
+      } });
+    const { rate, gst_rate: gstRate, priceIncludesGst } = form.elements;
+    const breakdown = form.querySelector('#product-price-breakdown');
+    const updateBreakdown = () => {
+      const price = Number(rate.value), factor = 1 + Number(gstRate.value) / 100;
+      breakdown.textContent = rate.value === '' ? '' : priceIncludesGst.checked
+        ? `${money2(price / factor)} before GST per unit`
+        : `${money2(price * factor)} including GST per unit`;
+    };
+    rate.addEventListener('input', updateBreakdown);
+    gstRate.addEventListener('change', updateBreakdown);
+    priceIncludesGst.addEventListener('change', updateBreakdown);
+    updateBreakdown();
     if (!product.id) {
       const opening = form.elements.openingStock;
       const cost = form.elements.unitCost;

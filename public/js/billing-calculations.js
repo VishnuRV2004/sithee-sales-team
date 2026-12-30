@@ -2,7 +2,10 @@ const round = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 
 // Match the server's line rounding and proportional invoice discount allocation.
 export function calculateBill(items, discount, supplierState, placeOfSupply) {
-  const gross = items.map(item => round((Number(item.qty) || 0) * (Number(item.rate) || 0)));
+  const inclusive = items.map(item => item.inclusiveRate == null ? null : round(item.qty * item.inclusiveRate));
+  const gross = items.map((item, index) => round(inclusive[index] === null
+    ? (Number(item.qty) || 0) * (Number(item.rate) || 0)
+    : inclusive[index] / (1 + (Number(item.gstRate) || 0) / 100)));
   const subtotal = round(gross.reduce((sum, value) => sum + value, 0));
   const appliedDiscount = Math.min(subtotal, round(Math.max(0, Number(discount) || 0)));
   const allocated = gross.map(value => subtotal > 0 ? round(appliedDiscount * value / subtotal) : 0);
@@ -14,7 +17,9 @@ export function calculateBill(items, discount, supplierState, placeOfSupply) {
   const intra = String(supplierState) === String(placeOfSupply);
   const lines = items.map((item, index) => {
     const taxable = round(gross[index] - allocated[index]);
-    const tax = round(taxable * (Number(item.gstRate) || 0) / 100);
+    const tax = inclusive[index] === null || allocated[index]
+      ? round(taxable * (Number(item.gstRate) || 0) / 100)
+      : round(inclusive[index] - taxable);
     const cgst = intra ? round(tax / 2) : 0;
     const sgst = intra ? round(tax - cgst) : 0;
     const igst = intra ? 0 : tax;

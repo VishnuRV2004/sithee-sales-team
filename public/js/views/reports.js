@@ -30,7 +30,7 @@ function reportFacts(facts) {
     `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`;
 }
 
-function reportRow(name, { meta = '', status = '', facts, actions = '', searchable = false }) {
+function reportRow(name, { meta = '', status = '', facts, actions = '', details = '', searchable = false }) {
   return `<article class="ops-record report-row"${searchable ? ' data-report-card' : ''}>
     <div class="ops-record-info">
       <div class="ops-record-name"><h3>${esc(name)}</h3>${status}</div>
@@ -38,11 +38,12 @@ function reportRow(name, { meta = '', status = '', facts, actions = '', searchab
     </div>
     ${reportFacts(facts)}
     ${actions ? `<div class="ops-record-actions">${actions}</div>` : ''}
+    ${details}
   </article>`;
 }
 
 function rowDetails(label, body) {
-  return `<details class="ops-record-more"><summary>${label}</summary>${body}</details>`;
+  return `<details class="ops-record-more"><summary>${label}</summary><div class="ops-disclosure-body">${body}</div></details>`;
 }
 
 function reportSection(title, help, rows, empty, searchLabel) {
@@ -169,7 +170,7 @@ function purchaseReport({ suppliers, purchases }) {
     reportRow(supplier.name, {
       searchable: true,
       facts: [['Purchase bills', qty(supplier.count)], ['Total including GST', money2(supplier.total)]],
-      actions: rowDetails('More details', `<p>Before tax: ${money2(supplier.taxable)}</p>`)
+      details: rowDetails('More details', reportFacts([['Before tax', money2(supplier.taxable)]]))
     })
   ), 'No received purchases in these dates', 'Find a supplier') +
   reportDisclosure('See each purchase bill', bills.join('') || '<p class="ops-panel-empty">No purchase bills in these dates.</p>');
@@ -191,7 +192,7 @@ function inventoryReport({ inventory, movements }) {
         ['In stock', product.tracked ? quantity(product.quantity, product.unit) : '— ' + esc(product.unit)],
         ['Stock value', product.tracked ? money2(product.stock_value) : 'Not counted yet']
       ],
-      actions: rowDetails('More details', reportFacts([
+      details: rowDetails('More details', reportFacts([
         ['Average cost each before tax', money2(product.average_cost)],
         ['Low-stock warning at', quantity(product.reorder_level, product.unit)]
       ]))
@@ -209,7 +210,7 @@ function gstReport(months) {
   const rows = months.map(month => reportRow(month.label, {
     meta: count(month.invoices, 'posted bill'),
     facts: [['Bill total', money2(month.total)], ['Tax on the bills', money2(month.cgst + month.sgst + month.igst)]],
-    actions: rowDetails('See tax details', reportFacts([
+    details: rowDetails('See tax details', reportFacts([
       ['Value before tax', money2(month.taxable)], ['CGST', money2(month.cgst)], ['SGST', money2(month.sgst)],
       ['IGST', money2(month.igst)], ['Cess', money2(month.cess)], ['Credit notes', money2(month.creditNotes)],
       ['Bill value after credit notes', money2(month.net)],

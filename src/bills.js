@@ -243,11 +243,15 @@ function validateItems(inputItems) {
     const hsn = String(it.hsn || "").replace(/\D/g, "");
     if (!/^\d{4,8}$/.test(hsn)) throw new HttpError(400, `Item ${i + 1}: HSN code must be 4-8 digits`);
     const qty = Number(it.qty);
-    const rate = Number(it.rate);
     const gstRate = Number(it.gstRate);
+    const inclusiveRate = it.inclusiveRate == null ? null : Number(it.inclusiveRate);
+    const rate = inclusiveRate === null ? Number(it.rate) : inclusiveRate / (1 + gstRate / 100);
     if (!(qty > 0) || qty > 1000000) throw new HttpError(400, `Item ${i + 1}: quantity must be between 0 and 10,00,000`);
     if (!(rate >= 0) || rate > 10000000) throw new HttpError(400, `Item ${i + 1}: rate is invalid`);
     if (!allowedGst.includes(gstRate)) throw new HttpError(400, `Item ${i + 1}: GST rate must be one of ${allowedGst.join(", ")}%`);
+    if (inclusiveRate !== null && (it.inclusiveRate === "" || !(inclusiveRate >= 0) || inclusiveRate > 10000000 || round2(inclusiveRate) !== inclusiveRate)) {
+      throw new HttpError(400, `Item ${i + 1}: GST-inclusive unit price is invalid`);
+    }
     if (seen.has(description)) throw new HttpError(400, `Item ${i + 1}: duplicate description`);
     seen.add(description);
     const unit = String(it.unit || "PCS").toUpperCase().slice(0, 5);
@@ -255,7 +259,8 @@ function validateItems(inputItems) {
       : get('SELECT * FROM products WHERE name=? COLLATE NOCASE AND unit=? AND active=1', description, unit);
     if (it.productId && !product) throw new HttpError(400, `Item ${i + 1}: product not found`);
     if (product && product.unit !== unit) throw new HttpError(400, `Item ${i + 1}: unit must match the product stock unit`);
-    return { ...(product ? { productId: product.id } : {}), description, hsn, unit, qty, rate, gstRate };
+    return { ...(product ? { productId: product.id } : {}), description, hsn, unit, qty, rate, gstRate,
+      ...(inclusiveRate === null ? {} : { inclusiveRate }) };
   });
 }
 
@@ -345,6 +350,7 @@ function createBill(input, user) {
   transaction(() => {
     run(sql, ...keys.map(k => row[k]));
     appendAudit(id, user.username, user.role, `Original bill uploaded (₹${Math.round(computed.taxable).toLocaleString("en-IN")})`, null);
+    if (row.payment_plan) appendAudit(id, user.username, user.role, "Payment allocation saved", row.payment_plan);
   });
   return serialize(getBill(id), { company, gst });
 }
@@ -374,6 +380,8 @@ function updateBill(id, input, user) {
   const fy = fiscalYear(new Date(invoiceDate + "T00:00:00+05:30"));
   const newFile = input.originalFile ? saveUpload(input.originalFile, id) : row.original_file;
   const paymentPlan = input.paymentPlan ? normalizePaymentPlan(input.paymentPlan, computed.total, customer.id) : repricePaymentPlan(row.payment_plan, computed.total, customer.id);
+  if (paymentPlan && !input.paymentPlan && customer.id !== row.customer_id) paymentPlan.needsReview = true;
+  const storedPayment = paymentPlan ? JSON.stringify(paymentPlan) : null;
   transaction(() => {
     run(`UPDATE bills SET invoice_date=?, fy=?, customer_id=?, customer_name=?, customer_gstin=?, customer_state=?,
       customer_address=?, customer_pan=?, customer_pin=?, customer_city=?, customer_phone=?, customer_email=?,
@@ -385,8 +393,9 @@ function updateBill(id, input, user) {
       customer.stateCode, JSON.stringify(computed.items), computed.discount, computed.subtotal,
       computed.taxable, computed.cgst, computed.sgst, computed.igst, computed.cess, computed.roundOff,
       computed.total, customer.shipping, String(input.paymentTerms || row.payment_terms).slice(0, 60),
-      String(input.notes || row.notes || "").slice(0, 300), newFile, paymentPlan ? JSON.stringify(paymentPlan) : null, isoNow(), id);
+      String(input.notes || row.notes || "").slice(0, 300), newFile, storedPayment, isoNow(), id);
     appendAudit(id, user.username, user.role, "Draft updated (items and GST recomputed)", null);
+    if (input.paymentPlan && storedPayment !== row.payment_plan) appendAudit(id, user.username, user.role, "Payment allocation saved", storedPayment);
     require("./bill-history").checkpoint(row, getBill(id), user, "Bill details saved");
   });
   return serialize(getBill(id), { company, gst });

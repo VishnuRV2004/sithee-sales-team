@@ -134,6 +134,33 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       assert.equal(saved.bill.paymentPlan.creditAmount, 88000);
       await login("owner"); await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "cash" }, 403); await login("prep");
     });
+    await t.test("a draft can be regenerated before payment, confirmed once and cleared without losing the revision", async () => {
+      const draft = await create([line()]);
+      assert.equal(draft.paymentPlan, null);
+      const { preview: p } = await preview(draft, 105000);
+      const revised = (await request(`/api/bills/${draft.id}/regeneration/accept`, "POST", acceptBody(p))).bill;
+      assert.equal(revised.paymentPlan, null);
+      const paymentPath = `/api/bills/${draft.id}/payment`;
+      const confirmed = (await request(paymentPath, "PUT", { method: "upi", expectedUpdatedAt: revised.updatedAt })).bill;
+      assert.equal(confirmed.paymentPlan.total, 105000);
+      assert.equal(confirmed.paymentPlan.needsReview, false);
+      const repeated = (await request(paymentPath, "PUT", { method: "upi", expectedUpdatedAt: confirmed.updatedAt })).bill;
+      assert.equal(repeated.updatedAt, confirmed.updatedAt);
+      await request(paymentPath, "PUT", { clear: true, expectedUpdatedAt: "stale" }, 409);
+      await login("main");
+      await request(paymentPath, "PUT", { clear: true, expectedUpdatedAt: confirmed.updatedAt }, 403);
+      await login("prep");
+      const cleared = (await request(paymentPath, "PUT", { clear: true, expectedUpdatedAt: confirmed.updatedAt })).bill;
+      assert.equal(cleared.paymentPlan, null);
+      assert.equal(cleared.activeRegenerationId, revised.activeRegenerationId);
+      assert.deepEqual(cleared.items, revised.items);
+      assert.equal(cleared.total, revised.total);
+      await request(`/api/bills/${draft.id}/approve`, "POST", {}, 400);
+      const { bill: reloaded, history } = await request(`/api/bills/${draft.id}`);
+      assert.equal(reloaded.paymentPlan, null);
+      assert.equal(history.filter(entry => entry.action === "Payment allocation saved").length, 1);
+      assert.equal(history.filter(entry => entry.action === "Payment allocation cleared").length, 1);
+    });
     await t.test("accept persists snapshots and survives restart", async () => {
       const { preview: p } = await preview(bill, 100000);
       const result = await request(`/api/bills/${bill.id}/regeneration/accept`, "POST", acceptBody(p));
@@ -205,6 +232,7 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       assert.equal(summaryAfter.pipelineValue, summaryBefore.pipelineValue - bill.sourceValue);
       await request(`/api/bills/${bill.id}`, "PUT", { discount: 5 }, 400);
       await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "cash" }, 400);
+      await request(`/api/bills/${bill.id}/payment`, "PUT", { clear: true, expectedUpdatedAt: posted.updatedAt }, 400);
       await login("prep");
       await request(`/api/bills/${bill.id}/regeneration/preview`, "POST", { targetTotal: 90000 }, 400);
       const audit = await request(`/api/bills/${bill.id}/audit`);

@@ -141,8 +141,24 @@ export async function render(root, ctx) {
     return `
       ${note}
       ${showRevisions && b.aiRevised ? `<div class="ai-note mt-2">${icon("sparkles")}<div><b>${b.activeRegenerationId ? "Regenerated bill awaiting the normal approval workflow" : "AI-assisted revision applied in Bill preparation"}</b>Reason: ${esc(b.aiReason)} · Reviewed by ${esc(workspaceText(b.aiReviewer))}<div class="tiny mt-1">Original source taxable value ${money(b.sourceValue)} · working taxable value ${money(b.taxable)}${b.activeRegenerationId ? ` · Before regeneration ${money(b.aiAnalysis.originalTotal)} · revised total ${money(b.total)}` : ""}</div></div></div>` : ""}
-      ${showRevisions && b.regenerations.length ? `<div class="card card-pad mt-2"><div class="card-title">Regeneration history · original and revised bills</div>${b.regenerations.map(r => `<details class="mt-2"><summary>${money(r.before.total)} → ${money(r.target_total)} · ${r.discarded_at ? "Discarded" : "Accepted"} · ${fmtDateTime(r.created_at)}</summary><p class="tiny mt-1">${esc(r.reason)} · Reviewer: ${esc(workspaceText(r.reviewer))} · Operator: ${esc(r.created_by)}</p><div class="detail-line"><span>Discount before / after</span><b>${money2(r.before.discount)} / ${money2(r.after.discount)}</b></div><div class="detail-line"><span>GST before / after</span><b>${money2(r.before.cgst + r.before.sgst + r.before.igst)} / ${money2(r.after.cgst + r.after.sgst + r.after.igst)}</b></div></details>`).join("")}</div>` : ""}
-      ${showRevisions && b.originalBill ? `<details class="card card-pad mt-2"><summary>Original saved bill · ${money(b.originalBill.total)} including GST</summary><div class="tiny mt-1">${esc(b.originalBill.customer_name)} · ${fmtDate(b.originalBill.invoice_date)}</div>${JSON.parse(b.originalBill.items).map(it => `<div class="detail-line"><span>${esc(it.description)} · ${esc(it.qty)} × ${money2(it.rate)}</span><b>${money2(it.amount)}</b></div>`).join("")}<div class="detail-line"><span>Original taxable / invoice total</span><b>${money2(b.originalBill.taxable)} / ${money(b.originalBill.total)}</b></div></details>` : ""}
+      ${showRevisions && b.regenerations.length ? `<div class="card card-pad mt-2">
+        <div class="card-title">Regeneration history</div>${b.regenerations.map(r => `
+          <details class="ops-record-more mt-2"><summary>${money(r.before.total)} → ${money(r.target_total)} · ${r.discarded_at ? "Discarded" : "Accepted"} · ${fmtDateTime(r.created_at)}</summary>
+            <div class="ops-disclosure-body"><p>${esc(r.reason)}</p><dl class="ops-record-totals">
+              <div><dt>Reviewer</dt><dd>${esc(workspaceText(r.reviewer))}</dd></div>
+              <div><dt>Operator</dt><dd>${esc(r.created_by)}</dd></div>
+              <div><dt>Discount before / after</dt><dd>${money2(r.before.discount)} / ${money2(r.after.discount)}</dd></div>
+              <div><dt>GST before / after</dt><dd>${money2(r.before.cgst + r.before.sgst + r.before.igst)} / ${money2(r.after.cgst + r.after.sgst + r.after.igst)}</dd></div>
+            </dl></div>
+          </details>`).join("")}
+      </div>` : ""}
+      ${showRevisions && b.originalBill ? `<details class="card card-pad ops-record-more mt-2">
+        <summary>Original saved bill · ${money(b.originalBill.total)} including GST</summary>
+        <div class="ops-disclosure-body"><p>${esc(b.originalBill.customer_name)} · ${fmtDate(b.originalBill.invoice_date)}</p>
+          ${JSON.parse(b.originalBill.items).map(it => `<div class="detail-line"><span>${esc(it.description)} · ${esc(it.qty)} × ${money2(it.rate)}</span><b>${money2(it.amount)}</b></div>`).join("")}
+          <dl class="ops-record-totals"><div><dt>Original taxable value</dt><dd>${money2(b.originalBill.taxable)}</dd></div>
+            <div><dt>Original invoice total</dt><dd>${money(b.originalBill.total)}</dd></div></dl>
+        </div></details>` : ""}
       <div class="grid-2 mt-3">
         <div class="stack">
           <div class="card card-pad">
