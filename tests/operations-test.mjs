@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import gst from '../src/util.js';
 
 const overviewModule = await readFile(new URL('../public/js/operations-overview.js', import.meta.url), 'utf8');
-const { accountOverview, dueInWeek, previousActivityRange, purchaseMatches, purchaseOverview } = await import('data:text/javascript;base64,' + Buffer.from(overviewModule).toString('base64'));
+const { accountOverview, activityPeriod, dueInWeek, previousActivityRange, purchaseMatches, purchaseOverview } = await import('data:text/javascript;base64,' + Buffer.from(overviewModule).toString('base64'));
 
 test('account priorities use unpaid amounts and correct due-date boundaries without offsetting account credit', () => {
   const data = { parties: [{ id: 'a', name: 'A', balance: 90 }, { id: 'b', name: 'B', balance: -20 }], documents: [
@@ -90,6 +90,8 @@ test('purchase overview separates current balances from dated activity', () => {
 
 test('overview date shortcuts handle boundary days and exclude received deliveries', () => {
   const today = '2026-01-03';
+  assert.deepEqual(activityPeriod(today, 'year'), { period: 'year', from: '2026-01-01', to: today });
+  assert.equal(activityPeriod('2026-12-29', 'year').from, '2026-01-01');
   assert.deepEqual(previousActivityRange('2026-01-01', today), { from: '2025-12-29', to: '2025-12-31' });
   assert.deepEqual(previousActivityRange(today, today), { from: '2026-01-02', to: '2026-01-02' });
   assert.equal(previousActivityRange('', today), null);

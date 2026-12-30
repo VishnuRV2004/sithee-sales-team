@@ -8,10 +8,11 @@ import {
 
 export async function render(root, ctx) {
   const viewer = ctx.state.user;
+  const requestedHash = location.hash;
   const { customers } = await get("/api/customers");
-  if (ctx.state.user?.id !== viewer.id || ctx.state.user?.role !== viewer.role) return;
+  if (location.hash !== requestedHash || ctx.state.user !== viewer) return;
   const states = ctx.state.meta?.states || {};
-  const role = ctx.state.user.role;
+  const role = viewer.role;
   const canEdit = ["l1", "l2", "admin"].includes(role);
   const registered = customers.filter(customer => customer.is_registered).length;
   const withBills = customers.filter(customer => customer.bill_count > 0).length;
