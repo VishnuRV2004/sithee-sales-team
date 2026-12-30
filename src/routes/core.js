@@ -261,12 +261,21 @@ function registerRoutes(router) {
     const origin = row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role;
     if (ctx.user.role === "l2" && origin !== "l2") throw new HttpError(403, "You cannot change payment allocation for this bill");
     if (ctx.user.role === "l2") bills.assertLogin2Bill(row);
-    const paymentPlan = normalizePaymentPlan(ctx.body, row.total, row.customer_id);
-    if (!paymentPlan) throw new HttpError(400, "Choose a payment option");
+    const input = ctx.body ?? {};
+    const clear = input.clear === true;
+    if (clear) bills.assertBillingOwner(row, ctx.user);
+    if ((clear || input.expectedUpdatedAt) && input.expectedUpdatedAt !== row.updated_at) {
+      throw new HttpError(409, "This bill changed. Reload it before updating payment");
+    }
+    const plan = clear ? null : normalizePaymentPlan(input, row.total, row.customer_id);
+    if (!clear && !plan) throw new HttpError(400, "Choose a payment option");
+    const stored = plan ? JSON.stringify(plan) : null;
+    const action = clear ? "Payment allocation cleared" : "Payment allocation saved";
+    if (stored === row.payment_plan) return { status: 200, body: { ok: true, bill: bills.serialize(row) } };
     transaction(() => {
-      run("UPDATE bills SET payment_plan=?, updated_at=? WHERE id=?", JSON.stringify(paymentPlan), isoNow(), row.id);
-      billHistory.checkpoint(row, bills.getBill(row.id), ctx.user, "Payment allocation saved");
-      bills.appendAudit(row.id, ctx.user.username, ctx.user.role, "Payment allocation saved", JSON.stringify(paymentPlan));
+      run("UPDATE bills SET payment_plan=?, updated_at=? WHERE id=?", stored, isoNow(), row.id);
+      billHistory.checkpoint(row, bills.getBill(row.id), ctx.user, action);
+      bills.appendAudit(row.id, ctx.user.username, ctx.user.role, action, stored);
     });
     return { status: 200, body: { ok: true, bill: bills.serialize(bills.getBill(row.id)) } };
   });
@@ -365,8 +374,8 @@ function registerRoutes(router) {
     if (get('SELECT id FROM products WHERE lower(name)=lower(?) AND id<>?', p.name, existing.id)) throw new HttpError(409, 'A product with this name already exists');
     if (p.barcode && get('SELECT id FROM products WHERE barcode=? AND id<>?', p.barcode, existing.id)) throw new HttpError(409, 'This barcode is already assigned to another product');
     if (p.itemCode && get('SELECT id FROM products WHERE item_code=? COLLATE NOCASE AND id<>?', p.itemCode, existing.id)) throw new HttpError(409, 'This item code is already assigned to another product');
-    run(`UPDATE products SET name=?, description=?, hsn=?, unit=?, rate=?, gst_rate=?, barcode=?, item_code=? WHERE id=?`,
-      p.name, p.description, p.hsn, p.unit, p.rate, p.gstRate, p.barcode, p.itemCode, ctx.params.id);
+    run(`UPDATE products SET name=?, description=?, hsn=?, unit=?, rate=?, gst_rate=?, barcode=?, item_code=?, inclusive_rate=? WHERE id=?`,
+      p.name, p.description, p.hsn, p.unit, p.rate, p.gstRate, p.barcode, p.itemCode, p.inclusiveRate, ctx.params.id);
     stock.audit(ctx.user, 'Product updated', { productId: existing.id, name: p.name });
     return { status: 200, body: { ok: true, product: get("SELECT * FROM products WHERE id = ?", ctx.params.id) } };
   });

@@ -61,7 +61,6 @@ const navFor = {
     { label: "Purchases", icon: "truck", href: "#/purchases" },
     { label: "Accounts", icon: "bank", href: "#/accounts" },
     { label: "Reports", icon: "reports", href: "#/reports" },
-    { label: "Audit trail", icon: "audit", href: "#/audit" },
     { label: "Settings", icon: "settings", href: "#/settings" }
   ],
   l2: [
@@ -78,8 +77,7 @@ const navFor = {
     { label: "Inventory", icon: "building", href: "#/inventory" },
     { label: "Purchases", icon: "truck", href: "#/purchases" },
     { label: "Accounts", icon: "bank", href: "#/accounts" },
-    { label: "Reports", icon: "reports", href: "#/reports" },
-    { label: "Audit trail", icon: "audit", href: "#/audit" }
+    { label: "Reports", icon: "reports", href: "#/reports" }
   ]
 };
 navFor.admin = navFor.l1;
@@ -110,13 +108,16 @@ document.addEventListener("keydown", event => {
 
 
 /* ---------------- auth ---------------- */
+const homeByRole = { l1: "#/dashboard", l2: "#/preparation", l3: "#/owner", admin: "#/dashboard" };
+const workspaceHome = () => homeByRole[state.user.role] || "#/dashboard";
+
 async function showLogin(message = "") {
   purchases.closeDialogs();
   accounts.closeDialogs();
   document.body.classList.remove("purchase-module", "accounts-page");
   selectSessionUser(null);
   sidebarEditor.close();
-  document.body.classList.remove("billing-focus", "nav-open");
+  document.body.classList.remove("billing-focus", "nav-open", "sidebar-collapsed");
   state.user = null;
   $("app").hidden = true;
   $("login").style.display = "grid";
@@ -138,8 +139,7 @@ async function bootApp(user) {
   await refreshMeta();
   renderShell();
   if (!location.hash || location.hash === "#/") {
-    const home = { l1: "#/dashboard", l2: "#/preparation", l3: "#/owner", admin: "#/dashboard" }[state.user.role] || "#/dashboard";
-    location.hash = home;
+    location.hash = workspaceHome();
   } else {
     route();
   }
@@ -158,6 +158,28 @@ export async function refreshMeta() {
 function renderShell() {
   renderNav();
   renderTopbar();
+  for (const link of document.querySelectorAll(".workspace-home")) {
+    link.setAttribute("href", workspaceHome());
+    link.onclick = () => document.body.classList.remove("nav-open");
+  }
+  const toggle = $("sidebar-toggle");
+  const layoutKey = `sithee-sidebar-collapsed:${state.user.role}:${state.user.id}`;
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(layoutKey) === "true"; } catch (_) { /* Use the expanded default. */ }
+  function applySidebarLayout() {
+    const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
+    document.body.classList.toggle("sidebar-collapsed", collapsed);
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.setAttribute("aria-label", label);
+    toggle.title = label;
+  }
+  toggle.innerHTML = icon("chevron", 14);
+  applySidebarLayout();
+  toggle.onclick = () => {
+    collapsed = !collapsed;
+    applySidebarLayout();
+    try { localStorage.setItem(layoutKey, String(collapsed)); } catch (_) { /* Keep the new layout for this page. */ }
+  };
   $("user-name").textContent = state.user.name;
   $("user-role").textContent = roleLabel(state.user.role);
   $("avatar").textContent = (state.user.name || state.user.username).trim().charAt(0).toUpperCase();
@@ -262,11 +284,14 @@ $("sidebar-customize").onclick = () => {
 function renderNav() {
   const items = sidebarItems().filter(item => item.visible);
   const counts = state.meta?.counts || {};
-  $("nav").innerHTML = items.map(it => `
-    <button type="button" class="nav-item" data-href="${it.href}">
-      ${icon(it.icon)}<span class="nav-text">${it.label}</span>
-      ${it.count && counts[it.count] != null ? `<span class="nav-count">${counts[it.count]}</span>` : ""}
-    </button>`).join("");
+  $("nav").innerHTML = items.map(it => {
+    const count = it.count ? counts[it.count] : null;
+    const label = count == null ? it.label : `${it.label} ${count}`;
+    return `<button type="button" class="nav-item" data-href="${it.href}" aria-label="${esc(label)}" title="${esc(it.label)}">
+      ${icon(it.icon)}<span class="nav-text">${esc(it.label)}</span>
+      ${count == null ? "" : `<span class="nav-count">${count}</span>`}
+    </button>`;
+  }).join("");
   $("nav").querySelectorAll(".nav-item").forEach(btn => {
     btn.onclick = () => {
       document.body.classList.remove("nav-open");

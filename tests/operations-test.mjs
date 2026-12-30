@@ -400,5 +400,25 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
       assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stock_movements WHERE product_id=? AND kind=?').get(product.id, 'sale').count, 1);
       db.close();
     });
+    await t.test('GST-inclusive product prices persist and saved bills keep their price snapshot', async () => {
+      const base = { name: 'GST-inclusive catalog product', hsn: '19023090', unit: 'PCS', rate: 99.99, gst_rate: 18, priceIncludesGst: true };
+      const { product: item } = await request('/api/inventory/products', 'POST', base, 201);
+      assert.equal((await stock(item.id)).inclusive_rate, 99.99);
+      assert.equal(item.rate, 99.99 / 1.18);
+      const line = { productId: item.id, description: item.name, hsn: item.hsn, unit: item.unit,
+        qty: 120, gstRate: item.gst_rate, rate: item.rate, inclusiveRate: item.inclusive_rate };
+      const { bill } = await request('/api/bills', 'POST', { customerId: customer.id, items: [line] }, 201);
+      assert.equal(bill.items[0].amount, 11998.80);
+      assert.equal(bill.total, 11999);
+      await request('/api/bills', 'POST', { customerId: customer.id, items: [{ ...line, inclusiveRate: -1 }] }, 400);
+      const { product: updated } = await request('/api/products/' + item.id, 'PUT', { ...base, rate: 110 });
+      assert.equal(updated.inclusive_rate, 110);
+      const { bill: reloaded } = await request('/api/bills/' + bill.id);
+      assert.equal(reloaded.items[0].inclusiveRate, 99.99);
+      assert.equal(reloaded.total, bill.total);
+      const { product: exclusive } = await request('/api/products/' + item.id, 'PUT', { ...base, rate: 100, priceIncludesGst: false });
+      assert.equal(exclusive.inclusive_rate, null);
+      assert.equal(exclusive.rate, 100);
+    });
   } finally { await stop(); await rm(dir, { recursive: true, force: true }); }
 });

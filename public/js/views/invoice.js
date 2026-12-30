@@ -19,6 +19,8 @@ export async function render(root, ctx) {
   }
   const b = data.bill;
   const c = ctx.state.company;
+  const companyName = c.legalName || "Sithee Foods";
+  const brand = companyName.replace(/\s+(?:Private Limited|Pvt\.? Ltd\.?)$/i, "");
   const states = ctx.state.meta?.states || {};
   const posted = b.status === "posted";
   const hasIrn = b.irn && b.irnStatus === "ACT";
@@ -29,7 +31,7 @@ export async function render(root, ctx) {
       <td>${i + 1}</td>
       <td><b>${esc(it.description)}</b><br><span class="tiny">HSN ${esc(it.hsn)} · ${esc(it.unit)}</span></td>
       <td class="num">${Number(it.qty).toLocaleString("en-IN")}</td>
-      <td class="num">${money2(it.rate)}</td>
+      <td class="num">${money2(it.rate)}${it.inclusiveRate == null ? "" : `<br><span class="tiny">${money2(it.inclusiveRate)} incl. GST</span>`}</td>
       <td class="num">${money2(it.discount || 0)}</td>
       <td class="num">${money2(it.taxable)}</td>
       <td class="num">${it.cgstAmount ? `${num2(it.cgstRate)}<br>${money2(it.cgstAmount)}` : "—"}</td>
@@ -52,18 +54,19 @@ export async function render(root, ctx) {
       <p id="invoice-print-error" class="form-error no-print" role="alert" hidden></p>
 
       <div class="invoice-print-bundle"><div class="invoice-sheet">
-        ${!posted ? `<div class="inv-watermark"><span>DRAFT</span></div>` : ""}
+        <div class="inv-watermark" aria-hidden="true"><div><strong>${esc(brand)}</strong>
+          ${companyName !== brand ? `<small>${esc(companyName)}</small>` : ""}</div></div>
         <div class="inv-head">
           <div class="inv-brand">
-            <div class="brand-mark">SN</div>
+            <img class="inv-brand-logo" src="/assets/sithee-logo.webp" alt="${esc(brand)} logo" width="660" height="386">
             <div>
-              <b>${esc(c.tradeName || c.legalName)}</b>
-              <small>${esc(c.legalName)}</small>
+              <b>${esc(brand)}</b>
+              ${companyName !== brand ? `<small>${esc(companyName)}</small>` : ""}
               <div class="inv-address">${esc(c.address1)}, ${esc(c.address2)}, ${esc(c.city)} — ${esc(c.pin)}<br>GSTIN: <span class="mono">${esc(c.gstin)}</span> · Ph: ${esc(c.phone)}</div>
             </div>
           </div>
           <div class="inv-title">
-            <h1>${b.igst ? "Tax Invoice" : "Tax Invoice"}</h1>
+            <h1>${posted ? "Tax invoice" : "Draft invoice"}</h1>
             <div class="tagline">${b.igst ? "Inter-state supply" : "Intra-state supply"} · ${taxWords}</div>
             <div class="inv-meta">
               Invoice no. <b>${esc(b.invoiceNo || b.id)}</b><br>
@@ -127,7 +130,7 @@ export async function render(root, ctx) {
               <small>Signed QR — verify at einvoice1.gst.gov.in</small>` : `<div class="tiny muted" style="width:130px;padding:40px 8px;text-align:center">Signed QR is added when the IRN is generated.</div>`}
           </div>` : ""}
           <div class="inv-sign">
-            <b>For ${esc(c.tradeName || c.legalName)}</b><br>
+            <b>For ${esc(brand)}</b><br>
             <span>Authorised signatory</span>
             <div style="margin-top:26px;border-top:1px solid #17211f;width:160px"></div>
           </div>

@@ -124,7 +124,7 @@ export async function render(root, ctx) {
         }).join('')}</select></label>
         <div class="billing-product-bottom">
           <div class="billing-quantity"><label for="billing-qty-${index}">How many?${item.description ? ' (' + esc(item.unit) + ')' : ''}</label><div><button type="button" class="btn" data-less="${index}" aria-label="One less of product ${index + 1}">−</button><input class="input num" id="billing-qty-${index}" data-qty="${index}" type="number" inputmode="decimal" min="0.001" max="1000000" step="0.001" value="${esc(item.qty)}" required><button type="button" class="btn" data-more="${index}" aria-label="One more of product ${index + 1}">+</button></div></div>
-          <div class="billing-product-price"><span>Price each</span><b>${item.description ? money2(item.rate) : '—'}</b><small>${item.description ? esc(item.gstRate) + '% tax added' : 'Choose a product first'}</small></div>
+          <div class="billing-product-price"><span>Price each</span><b>${item.description ? money2(item.inclusiveRate ?? item.rate) : '—'}</b><small>${item.description ? esc(item.gstRate) + (item.inclusiveRate == null ? '% GST added' : '% GST included') : 'Choose a product first'}</small></div>
           <div class="billing-product-total"><span>With tax</span><b data-line-total>₹0.00</b></div>
         </div>
         ${item.description ? `<details class="billing-product-details"><summary>Product details</summary><span>HSN ${esc(item.hsn)} · Stock unit ${esc(item.unit)}</span></details>` : ''}
@@ -134,7 +134,7 @@ export async function render(root, ctx) {
       select.onchange = () => {
         const index = Number(select.dataset.index), product = products.find(value => value.id === Number(select.value));
         const quantity = items[index].qty;
-        items[index] = product ? { productId: product.id, description: product.name, hsn: product.hsn, unit: product.unit, qty: quantity, rate: product.rate, gstRate: product.gst_rate } : blankItem();
+        items[index] = product ? { productId: product.id, description: product.name, hsn: product.hsn, unit: product.unit, qty: quantity, rate: product.rate, gstRate: product.gst_rate, inclusiveRate: product.inclusive_rate } : blankItem();
         clearError(); paintItems(index);
       };
     });

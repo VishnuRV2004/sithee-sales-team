@@ -5,14 +5,17 @@ const { round2 } = require("../util");
 
 /**
  * Compute an invoice from line items.
- * items: [{ description, hsn, qty, rate, gstRate, unit }]
+ * items: [{ description, hsn, qty, rate, gstRate, unit, inclusiveRate? }]
  * opts:  { discount, supplierStateCode, placeOfSupply }
  */
 function computeInvoice(items, opts = {}) {
   const lines = (items || []).map((it, idx) => {
     const qty = Math.max(0, Number(it.qty) || 0);
-    const rate = Math.max(0, Number(it.rate) || 0);
     const gstRate = Number(it.gstRate) || 0;
+    const inclusiveRate = it.inclusiveRate == null ? null : Number(it.inclusiveRate);
+    const factor = 1 + gstRate / 100;
+    const rate = inclusiveRate === null ? Math.max(0, Number(it.rate) || 0) : inclusiveRate / factor;
+    const inclusiveAmount = inclusiveRate === null ? null : round2(qty * inclusiveRate);
     return {
       slNo: idx + 1,
       ...(it.productId ? { productId: Number(it.productId) } : {}),
@@ -22,7 +25,8 @@ function computeInvoice(items, opts = {}) {
       qty,
       rate,
       gstRate,
-      gross: round2(qty * rate)
+      gross: round2(inclusiveAmount === null ? qty * rate : inclusiveAmount / factor),
+      ...(inclusiveRate === null ? {} : { inclusiveRate })
     };
   });
 
@@ -47,7 +51,10 @@ function computeInvoice(items, opts = {}) {
   let taxable = 0, cgst = 0, sgst = 0, igst = 0, cess = 0;
   const computed = lines.map((l, i) => {
     const taxableLine = round2(l.gross - allocatedDiscount[i]);
-    const tax = round2(taxableLine * l.gstRate / 100);
+    // Keep the quoted GST-inclusive line amount exact before discounts.
+    const tax = l.inclusiveRate == null || allocatedDiscount[i]
+      ? round2(taxableLine * l.gstRate / 100)
+      : round2(round2(l.qty * l.inclusiveRate) - taxableLine);
     const half = round2(tax / 2);
     let cgstAmt = 0, sgstAmt = 0, igstAmt = 0;
     if (intra) { cgstAmt = half; sgstAmt = round2(tax - half); }

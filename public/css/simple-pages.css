@@ -186,9 +186,6 @@ body:has([data-workspace="inventory"]) input[type="number"]::-webkit-outer-spin-
 /* Operations summaries and panels */
 .ops-workspace .ops-metrics { gap: 12px; margin-bottom: 14px; }
 .ops-metrics .kpi { padding: 13px 15px; }
-.ops-metrics .kpi:last-child {
-  background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 18%, var(--border));
-}
 .ops-workspace .ops-metrics .kpi-label { font-size: 12px; }
 .ops-workspace .ops-metrics .kpi-value { font-size: clamp(19px, 2vw, 24px); margin-top: 2px; }
 .ops-workspace .ops-metrics .kpi-sub { font-size: 11.5px; }
@@ -292,9 +289,28 @@ body:has([data-workspace="inventory"]) input[type="number"]::-webkit-outer-spin-
   color: var(--ink-2); font-size: 12px; cursor: pointer;
 }
 .ops-record-more[open] .btn-row { margin-top: 7px; }
-.ops-record-more .ops-record-totals {
-  grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; margin-top: 4px;
+.ops-record > .ops-record-more { grid-column: 1 / -1; min-width: 0; }
+.ops-record > .ops-record-more summary { margin-left: 0; min-height: 30px; padding: 5px 0; }
+.ops-disclosure-body {
+  display: grid; gap: 10px; padding: 12px 14px; margin-top: 4px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; min-width: 0;
 }
+.ops-disclosure-body .ops-record-totals, .report-disclosure-body .ops-record-totals {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 12px 18px; padding: 0;
+}
+.ops-disclosure-body .simple-help { margin: 0; }
+.ops-disclosure-body > .btn { justify-self: start; }
+.ops-disclosure-body :is(dt, dd) { line-height: 1.4; }
+.inventory-catalog-table { min-width: 550px; }
+.inventory-catalog-table td:last-child:has(button) { text-align: right; }
+.ops-workspace[data-workspace="inventory"] .ops-toolbar-actions .btn,
+.inventory-catalog-table .btn { min-height: 36px; padding: 5px 11px; font-size: 13px; }
+.inventory-price-basis { display: block; color: var(--ink-2); font-size: 11px; }
+.inventory-price-check { display: flex; gap: 7px; align-items: center; margin-top: 8px; font-size: 13px; }
+.inventory-price-check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.ops-workspace[data-workspace="inventory"] .ops-tabs { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; padding: 2px; }
+.ops-workspace[data-workspace="inventory"] .ops-tabs .btn { flex-shrink: 0; white-space: nowrap; }
 
 /* Inventory overview */
 .ops-workspace .stock-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
