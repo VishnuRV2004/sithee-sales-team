@@ -12,6 +12,9 @@ body.purchase-module .purchase-dialog .payment-method-option {
 body.purchase-module .payment-method-option input { width:15px; height:15px; margin:0; accent-color:var(--accent); flex:none; }
 body.purchase-module .purchase-dialog .payment-method-option:has(input:checked) { border-color:var(--accent); background:var(--accent-soft); color:var(--accent-ink); font-weight:600; }
 body.purchase-module .payment-method-option:has(input:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
+body.purchase-module .purchase-dialog .payment-method-credit { grid-column:1/-1; justify-content:flex-start; padding-inline:12px; }
+body.purchase-module .purchase-payment-fields { border:0; padding:0; margin:16px 0 0; min-width:0; }
+body.purchase-module .purchase-payment-fields > .meta { margin-top:8px; }
 @media(max-width:600px) { body.purchase-module .payment-method-options { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 body.purchase-module {
 /* Requested layout edits: a single header, continuous page background, full-width content. */

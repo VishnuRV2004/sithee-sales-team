@@ -5,7 +5,7 @@ import { savesSaleOnPrint, missingInvoiceDocuments, saveSaleForInvoicePrint } fr
 import { printDocument, billingReturnUrl } from "../print-document.js";
 import { ewayBillMarkup } from "./eway-bill.js";
 import {
-  esc, money, money2, fmtDate, fmtDateTime, icon, amountInWords
+  esc, money, money2, fmtDate, fmtDateTime, icon, amountInWords, paymentTypeLabel
 } from "../ui.js";
 
 export async function render(root, ctx) {
@@ -25,6 +25,7 @@ export async function render(root, ctx) {
   const posted = b.status === "posted";
   const hasIrn = b.irn && b.irnStatus === "ACT";
   const autoSale = savesSaleOnPrint(b, ctx.state.user.role), missing = missingInvoiceDocuments(b);
+  const paymentType = paymentTypeLabel(b.paymentPlan?.method);
 
   const items = b.items.map((it, i) => `
     <tr>
@@ -112,6 +113,7 @@ export async function render(root, ctx) {
             ${b.igst ? `<div class="line"><span>IGST</span><span>${money2(b.igst)}</span></div>` : ""}
             ${b.discount ? `<div class="line"><span>Discount</span><span>${money2(b.discount)}</span></div>` : ""}
             <div class="line"><span>Round-off</span><span>${money2(b.roundOff)}</span></div>
+            ${paymentType ? `<div class="line"><span>Payment type</span><span>${esc(paymentType)}</span></div>` : ""}
             <div class="line grand"><span>Total invoice value</span><span>${money(b.total)}</span></div>
           </div>
         </div>

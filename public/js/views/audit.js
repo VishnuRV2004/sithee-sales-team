@@ -1,6 +1,7 @@
 /* Audit trail and GST API call log. */
 
 import { get } from "../api.js";
+import { activityTimeline } from "../activity-timeline.js";
 import { historyForRole, workspaceText } from "../presentation.js";
 import { esc, fmtDateTime, icon, emptyState } from "../ui.js";
 
@@ -27,16 +28,9 @@ export async function render(root, ctx) {
     <div class="grid-2">
       <div class="card">
         <div class="card-head"><div class="card-title">System activity</div><span class="pill muted">${audit.audit.length} events</span></div>
-        ${audit.audit.length ? `<div class="card-pad" id="audit-list" style="padding-top:4px">
-          ${audit.audit.map(a => `
-            <div class="activity-row" data-text="${esc((a.bill_id || "") + " " + a.actor + " " + a.action + " " + (a.detail || "")).toLowerCase()}">
-              <span class="activity-dot ${/cancel|return/i.test(a.action) ? "danger" : /flag|extend/i.test(a.action) ? "warn" : "ok"}"></span>
-              <div class="grow">
-                <div>${esc(a.action)}</div>
-                <small>${a.bill_id ? esc(a.bill_id) + " · " : ""}${fmtDateTime(a.created_at)} · ${actorLabel(a)}</small>
-                ${a.detail ? `<div class="tiny muted">${esc(typeof a.detail === "string" ? a.detail : JSON.stringify(a.detail))}</div>` : ""}
-              </div>
-            </div>`).join("")}
+        ${audit.audit.length ? `<div class="card-pad" id="audit-list">
+          ${activityTimeline(audit.audit, { searchable: true })}
+          <p class="muted" id="audit-no-matches" role="status" hidden>No activity matches your search.</p>
         </div>` : emptyState("No audit events", "Actions on bills will appear here.", "audit")}
       </div>
 
@@ -56,16 +50,16 @@ export async function render(root, ctx) {
   const search = root.querySelector("#audit-search");
   if (search) search.oninput = () => {
     const term = search.value.trim().toLowerCase();
-    root.querySelectorAll("[data-text]").forEach(row => {
-      row.style.display = !term || row.dataset.text.includes(term) ? "" : "none";
+    const rows = root.querySelectorAll("#audit-list [data-text]");
+    let matches = 0;
+    rows.forEach(row => {
+      const contents = `${row.dataset.text} ${row.textContent.replace(/\s+/g, " ").toLowerCase()}`;
+      row.hidden = !contents.includes(term);
+      if (!row.hidden) matches++;
     });
+    const empty = root.querySelector("#audit-no-matches");
+    if (empty) empty.hidden = matches > 0;
   };
-}
-
-function actorLabel(a) {
-  const roles = { l1: "Main records", l2: "Bill preparation", l3: "Owner", ai: "AI assist", system: "System" };
-  if (a.actor === "system" || a.actor === "ai-assist") return roles[a.role] || "System";
-  return esc(a.actor) + (a.role && roles[a.role] ? " (" + roles[a.role] + ")" : "");
 }
 
 function truncate(value) {

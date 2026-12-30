@@ -3,8 +3,9 @@
 import { get, post } from "../api.js";
 import { openRegeneration } from "../regeneration.js";
 import { showRevisionDetails, historyForRole, workspaceText } from "../presentation.js";
+import { activityTimeline } from "../activity-timeline.js";
 import {
-  esc, money, money2, num, fmtDate, fmtDateTime, statusPill, docChip, icon,
+  esc, money, money2, num, fmtDate, fmtDateTime, statusPill, docChip, icon, paymentTypeLabel,
   openModal, confirmDialog, toast, emptyState, setBusy, fieldErr, todayISO
 } from "../ui.js";
 
@@ -32,7 +33,7 @@ export async function render(root, ctx) {
   const paint = (tab = activeTab) => {
     activeTab = tab;
     const b = data.bill;
-    const h = historyForRole(data.history, role);
+    const h = historyForRole(data.history, role).slice().reverse();
     const a = b.assessment;
     const canReview = role === "l1" && b.status === "awaiting";
     const canSubmit = ["l1", "l2"].includes(role) && b.status === "preparing";
@@ -193,6 +194,8 @@ export async function render(root, ctx) {
             <div class="detail-line"><span>Registration</span><b>${b.registered ? `<span class="mono">${esc(b.customerGstin)}</span>` : "Unregistered"}</b></div>
             <div class="detail-line"><span>Place of supply</span><b>${esc(stateName(b.placeOfSupply))} (${esc(b.placeOfSupply)})</b></div>
             <div class="detail-line"><span>Invoice date</span><b>${fmtDate(b.invoiceDate)}</b></div>
+            <div class="detail-line"><span>Payment type</span><b>${esc(paymentTypeLabel(b.paymentPlan?.method) || "Not selected")}${b.paymentPlan?.needsReview ? ' <span class="pill warn">Needs review</span>' : ""}</b></div>
+            ${b.paymentPlan?.parts?.length > 1 ? `<div class="detail-line"><span>Payment breakdown</span><b>${b.paymentPlan.parts.map(part => `${esc(paymentTypeLabel(part.method) || part.method)} ${money2(part.amount)}`).join(" · ")}</b></div>` : ""}
             <div class="detail-line"><span>Payment terms</span><b>${esc(b.paymentTerms || "—")}</b></div>
             ${b.notes ? `<div class="detail-line"><span>Notes</span><b>${esc(b.notes)}</b></div>` : ""}
             <div class="detail-line"><span>Prepared by</span><b>${esc(b.createdBy)}</b></div>
@@ -214,12 +217,10 @@ export async function render(root, ctx) {
             ${b.creditNoteTotal ? `<div class="detail-line"><span>Credit notes</span><b style="color:var(--danger)">−${money(b.creditNoteTotal)}</b></div><div class="detail-line"><span>Net invoiced</span><b class="strong">${money(b.netTotal)}</b></div>` : ""}
           </div>
           <div class="card card-pad">
-            <div class="card-title">Timeline</div>
-            <div class="card-sub mb-2">${showRevisions ? "Complete audit history" : "Bill activity"}</div>
-            <div class="timeline">
-              ${h.slice(-6).reverse().map(tlItem).join("")}
-            </div>
-            <button class="btn btn-sm mt-2" data-tab-link="history">Full history</button>
+            <h2 class="card-title">Timeline</h2>
+            <div class="card-sub mb-2">Recent bill activity</div>
+            ${activityTimeline(h.slice(0, 6))}
+            ${h.length ? '<button class="btn btn-sm mt-2" data-tab-link="history">Full history</button>' : ""}
           </div>
         </div>
       </div>`;
@@ -335,22 +336,9 @@ export async function render(root, ctx) {
 
   function historyTab(h) {
     return `<div class="card card-pad">
-      <div class="card-title">Transaction history</div>
-      <div class="card-sub mb-2">${showRevisions ? "Every action on this bill, in order" : "Bill activity, in order"}</div>
-      <div class="timeline">
-        ${h.map(tlItem).join("")}
-      </div>
-    </div>`;
-  }
-
-  function tlItem(t) {
-    const danger = /cancel|return|rejected/i.test(t.action);
-    const warn = /flagged|extend|expir/i.test(t.action);
-    return `<div class="tl-item ${danger ? "danger" : warn ? "warn" : "ok"}">
-      <span class="tl-dot"></span>
-      <div class="tl-time">${fmtDateTime(t.created_at)} · ${esc(t.actor)}</div>
-      <div class="tl-text">${esc(t.action)}</div>
-      ${t.detail ? `<div class="tiny muted">${esc(typeof t.detail === "string" ? t.detail : JSON.stringify(t.detail))}</div>` : ""}
+      <h2 class="card-title" id="transaction-history-title" tabindex="-1">Transaction history</h2>
+      <div class="card-sub mb-2">Newest activity first</div>
+      ${activityTimeline(h)}
     </div>`;
   }
 
@@ -359,7 +347,10 @@ export async function render(root, ctx) {
       tab.onclick = () => paint(tab.dataset.tab);
     });
     root.querySelectorAll("[data-tab-link]").forEach(btn => {
-      btn.onclick = () => paint(btn.dataset.tabLink);
+      btn.onclick = () => {
+        paint(btn.dataset.tabLink);
+        if (btn.dataset.tabLink === "history") root.querySelector("#transaction-history-title").focus();
+      };
     });
 
     const approve = root.querySelector("#approve-btn");
