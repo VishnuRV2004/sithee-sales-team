@@ -1,6 +1,7 @@
 import { get, post, put } from '../api.js';
 import { accountsMarkup } from './accounts-markup.js';
 import { accountsOverview, accountsUrl } from './accounts-overview.js';
+import { option, select, slideWorkspaceTab } from '../operations-ui.js';
 let active, activeExport;
 export function closeDialogs(){if(active){active.querySelector('dialog[open]')?.close();active=null}activeExport?.remove();activeExport=null}
 export async function render(root,ctx){
@@ -84,16 +85,27 @@ function visibleBills(){return bAll(ui.tab).filter(b=>{const p=party(b.partyId);
 function visibleEvents(){return db.events.filter(e=>matchesText(party(e.partyId).name,party(e.partyId).phone,e.id,e.reference,e.method,...e.allocations.map(a=>info(a.billId).no))&&dateMatch(e.date)&&(!ui.method||e.method===ui.method)&&(ui.status==='all'||e.state===ui.status)&&(!ui.closedFrom||e.settledDate&&e.settledDate>=ui.closedFrom)&&(!ui.closedTo||e.settledDate&&e.settledDate<=ui.closedTo)).sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt.localeCompare(a.createdAt))}
 function render(){
  const overview=ui.tab==='overview';
- container.querySelectorAll('[data-tab]').forEach(el=>{const on=el.dataset.tab===ui.tab;el.setAttribute('aria-selected',on);el.tabIndex=on?0:-1});$('#tab-content').setAttribute('aria-labelledby','tab-'+ui.tab);
+ const selectedTab=$('#tab-'+ui.tab);
+ const previousTab=$('[data-tab][tabindex="0"]');
+ const slideStart=previousTab!==selectedTab ? previousTab?.getBoundingClientRect() : null;
+ if(slideStart) previousTab.classList.remove('ops-tab-slide');
+ container.querySelectorAll('[data-tab]').forEach(el=>{const on=el===selectedTab;el.setAttribute('aria-selected',on);el.tabIndex=on?0:-1});$('#tab-content').setAttribute('aria-labelledby',selectedTab.id);
  for(const selector of ['#metrics','#attention','.toolbar','#filter-box','#account-list-view']) $(selector).hidden=overview;
+ const overviewToolbar=$('#account-overview-toolbar');
+ $('#accounts-panel').classList.toggle('main-card', !overview);
  $('#account-overview').hidden=!overview;
+ overviewToolbar.hidden=!overview;
  activeExport.hidden=overview;
  if(overview){
-   const type=ctx.query.type==='supplier'?'supplier':'customer';
-   $('#account-overview').innerHTML=accountsOverview(workspace,type);
+   overviewToolbar.innerHTML=select('Account type', 'overview-account-type',
+     option('customer', 'Customers', accountType) + option('supplier', 'Suppliers', accountType));
    $('[name="overview-account-type"]').onchange=event=>{location.hash=accountsUrl(event.target.value,'overview')};
-   return;
+   $('#account-overview').innerHTML=accountsOverview(workspace,accountType);
+ }else{
+   overviewToolbar.replaceChildren();
  }
+ slideWorkspaceTab(selectedTab,slideStart);
+ if(overview) return;
  const c=bAll('customer').filter(b=>b.balance>0),s=bAll('supplier').filter(b=>b.balance>0);
  const ex=db.expenses.filter(e=>e.state==='paid'&&e.date.slice(0,7)===TODAY.slice(0,7));
  $('#metrics').innerHTML=`<article class="metric"><div class="metric-label">To receive</div><div class="metric-value num">${money(total(c))}</div><div class="metric-sub">${c.length} customer bills</div></article><article class="metric"><div class="metric-label">To pay</div><div class="metric-value num">${money(total(s))}</div><div class="metric-sub">${s.length} supplier bills</div></article><article class="metric"><div class="metric-label">Expenses this month</div><div class="metric-value num">${money(total(ex,'amount'))}</div><div class="metric-sub">${ex.length} paid expenses</div></article>`;
