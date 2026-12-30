@@ -65,6 +65,12 @@ function list(query = {}) {
   if (query.to) { where.push('purchase_date<=?'); params.push(date(query.to)); }
   return all(`SELECT * FROM purchases ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY purchase_date DESC,created_at DESC`, ...params).map(serialize);
 }
+function invoiceInUse(supplierId, invoiceNo, purchaseId, includeDrafts = false) {
+  if (!invoiceNo) return false;
+  return Boolean(get(`SELECT 1 FROM purchases
+    WHERE supplier_id=? AND invoice_no=? COLLATE NOCASE AND id<>?
+      AND status IN ('received', ?)`, supplierId, invoiceNo, purchaseId || '', includeDrafts ? 'draft' : 'received'));
+}
 function save(input, user, id) {
   const existing = id ? find(id) : null;
   if (existing && existing.status !== 'draft') throw new HttpError(409, 'Only draft purchases can be edited');
@@ -91,6 +97,10 @@ function save(input, user, id) {
   const notes = String(input.notes || '').trim().slice(0, 1000);
   const now = isoNow();
   return transaction(() => {
+    if (id && find(id).status !== 'draft') throw new HttpError(409, 'Only draft purchases can be edited');
+    if (invoiceInUse(supplier.id, invoiceNo, id, true)) {
+      throw new HttpError(409, 'This supplier bill number is already in use. Enter a different number.');
+    }
     const values = [supplier.id, supplier.name, supplier.state_code, supplier.gstin, invoiceNo, purchaseDate, dueDate,
       JSON.stringify(computed.items), computed.taxable, computed.cgst, computed.sgst, computed.igst, computed.roundOff, computed.total, notes, now];
     if (id) run(`UPDATE purchases SET supplier_id=?,supplier_name=?,supplier_state=?,supplier_gstin=?,invoice_no=?,purchase_date=?,due_date=?,
@@ -107,7 +117,7 @@ function receive(id, user) {
     const p = find(id);
     if (p.status !== 'draft') throw new HttpError(409, 'Only draft purchases can be received');
     if (!p.invoice_no) throw new HttpError(400, 'Enter the supplier invoice number before receiving');
-    if (get("SELECT id FROM purchases WHERE supplier_id=? AND invoice_no=? COLLATE NOCASE AND status='received'", p.supplier_id, p.invoice_no)) {
+    if (invoiceInUse(p.supplier_id, p.invoice_no, p.id)) {
       throw new HttpError(409, 'This supplier invoice has already been received');
     }
     for (const line of JSON.parse(p.items)) {

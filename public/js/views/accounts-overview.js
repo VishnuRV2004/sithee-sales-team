@@ -1,5 +1,5 @@
 import { accountOverview } from '../operations-overview.js';
-import { esc, kpi, money2, option, select } from '../operations-ui.js';
+import { esc, kpi, money2 } from '../operations-ui.js';
 import { fmtDate } from '../ui.js';
 
 const ageing = [
@@ -82,9 +82,7 @@ export function accountsOverview(workspace, type) {
     amount: payment.amount
   })));
 
-  return `<div class="accounts-overview-type">${select('Account type', 'overview-account-type',
-    option('customer', 'Customers', type) + option('supplier', 'Suppliers', type))}</div>
-  <div class="kpi-grid ops-metrics accounts-metrics">
+  return `<div class="kpi-grid ops-metrics accounts-metrics">
     ${kpi(customer ? 'Money to collect' : 'Money to pay', money2(balance), `${insights.activeAccounts} accounts · ${insights.openCount} open bills`)}
     ${kpi('Past due', money2(data.totals.overdue), `${insights.groups[0].count} overdue bills`)}
     ${kpi(customer ? 'Money received' : 'Payments recorded', money2(data.totals.paid), 'All dates')}

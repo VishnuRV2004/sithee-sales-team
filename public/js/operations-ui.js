@@ -26,6 +26,14 @@ export function workspaceToolbar(navigation, controls) {
   </div>`;
 }
 
+export function slideWorkspaceTab(tab, start) {
+  if (!tab || !start?.width) return;
+  const end = tab.getBoundingClientRect();
+  if (!end.width) return;
+  tab.style.setProperty('--ops-tab-start', `translate(${start.x - end.x}px, ${start.y - end.y}px) scaleX(${start.width / end.width})`);
+  tab.classList.add('ops-tab-slide');
+}
+
 export function renderWorkspace(root, markup) {
   const tabsSelector = '.ops-toolbar .ops-tabs a';
   const oldTabs = Array.from(root.querySelectorAll(tabsSelector));
@@ -34,12 +42,7 @@ export function renderWorkspace(root, markup) {
   root.innerHTML = markup;
   const newTabs = Array.from(root.querySelectorAll(tabsSelector));
   const active = newTabs.find(tab => tab.getAttribute('aria-current') === 'page');
-  if (newTabs[previous] && newTabs[previous] !== active && active) {
-    const start = newTabs[previous].getBoundingClientRect();
-    const end = active.getBoundingClientRect();
-    active.style.setProperty('--ops-tab-start', `translate(${start.x - end.x}px, ${start.y - end.y}px) scaleX(${start.width / end.width})`);
-    active.classList.add('ops-tab-slide');
-  }
+  if (newTabs[previous] !== active) slideWorkspaceTab(active, newTabs[previous]?.getBoundingClientRect());
   if (tabWasFocused) active?.focus({ preventScroll: true });
 }
 

@@ -135,14 +135,15 @@ body:has([data-workspace="inventory"]) input[type="number"]::-webkit-outer-spin-
 }
 .ops-workspace { max-width: 1120px; container-type: inline-size; }
 /* Inventory uses the app bar as its visible title and fills the available width. */
-.view:has(> [data-workspace="inventory"]) { max-width: none; padding: 16px 20px 60px; }
+.view:has(> :is([data-workspace="inventory"], [data-workspace="accounts"])) { padding: 16px 20px 60px; }
+.view:has(> [data-workspace="inventory"]) { max-width: none; }
 .ops-workspace[data-workspace="inventory"] { max-width: none; margin: 0; }
 .app-main:has(> .view > [data-workspace="inventory"]) .topbar-title { font-size: clamp(16px, 1.6vw, 24px); }
 @media (min-width: 981px) {
   .app-main:has(> .view > [data-workspace="inventory"]) .menu-btn { display: none; }
 }
 @media (max-width: 980px) {
-  .view:has(> [data-workspace="inventory"]) { padding: 14px 14px 50px; }
+  .view:has(> :is([data-workspace="inventory"], [data-workspace="accounts"])) { padding: 14px 14px 50px; }
 }
 @media print {
   .inventory-print-title { position: static; width: auto; height: auto; margin: 0 0 14px; clip: auto; clip-path: none; overflow: visible; }
@@ -157,11 +158,11 @@ body:has([data-workspace="inventory"]) input[type="number"]::-webkit-outer-spin-
   color: var(--ink-2); border-color: transparent; background: transparent;
 }
 .ops-toolbar .ops-tabs .btn:hover { background: var(--surface-3); color: var(--ink); }
-.ops-toolbar .ops-tabs .btn[aria-current="page"] {
+.ops-toolbar .ops-tabs .btn:is([aria-current="page"], [aria-selected="true"]) {
   position: relative; color: var(--accent-ink); background: transparent;
   text-decoration: underline; text-underline-offset: 2px;
 }
-.ops-toolbar .ops-tabs .btn[aria-current="page"]::before {
+.ops-toolbar .ops-tabs .btn:is([aria-current="page"], [aria-selected="true"])::before {
   content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit;
   background: var(--accent-soft); transform-origin: left top;
 }
@@ -309,8 +310,8 @@ body:has([data-workspace="inventory"]) input[type="number"]::-webkit-outer-spin-
 .inventory-price-basis { display: block; color: var(--ink-2); font-size: 11px; }
 .inventory-price-check { display: flex; gap: 7px; align-items: center; margin-top: 8px; font-size: 13px; }
 .inventory-price-check input { width: 16px; height: 16px; accent-color: var(--accent); }
-.ops-workspace[data-workspace="inventory"] .ops-tabs { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; padding: 2px; }
-.ops-workspace[data-workspace="inventory"] .ops-tabs .btn { flex-shrink: 0; white-space: nowrap; }
+:is([data-workspace="inventory"], [data-workspace="accounts"]) .ops-tabs { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; padding: 2px; }
+:is([data-workspace="inventory"], [data-workspace="accounts"]) .ops-tabs .btn { flex-shrink: 0; white-space: nowrap; }
 
 /* Inventory overview */
 .ops-workspace .stock-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }

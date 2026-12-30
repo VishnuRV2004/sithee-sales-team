@@ -300,9 +300,31 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
       await request(`/api/purchases/${purchase.id}/receive`, 'POST', {}, 409);
       await request(`/api/purchases/${purchase.id}`, 'PUT', input, 409);
       await request(`/api/purchases/${purchase.id}/cancel`, 'POST', {}, 409);
-      const duplicate = (await request('/api/purchases', 'POST', { ...input, invoiceNo: 'sup-100' }, 201)).purchase;
-      await request(`/api/purchases/${duplicate.id}/receive`, 'POST', {}, 409);
-      await request(`/api/purchases/${duplicate.id}/cancel`, 'POST', {}, 201);
+      const countBeforeDuplicate = (await request('/api/purchases')).purchases.length;
+      const conflict = await request('/api/purchases', 'POST', { ...input, invoiceNo: '  sup-100  ' }, 409);
+      assert.match(conflict.error, /bill number is already in use/i);
+      assert.equal((await request('/api/purchases')).purchases.length, countBeforeDuplicate);
+
+      const draft = (await request('/api/purchases', 'POST', { ...input, invoiceNo: 'SUP-101' }, 201)).purchase;
+      await request('/api/purchases', 'POST', { ...input, invoiceNo: 'sup-101' }, 409);
+      await request(`/api/purchases/${draft.id}`, 'PUT', { ...input, invoiceNo: '  sup-101  ' });
+      await request(`/api/purchases/${draft.id}`, 'PUT', { ...input, invoiceNo: 'SUP-100' }, 409);
+      assert.equal((await request(`/api/purchases/${draft.id}`)).purchase.invoice_no, 'sup-101');
+      await request(`/api/purchases/${draft.id}/cancel`, 'POST', {}, 201);
+      const replacement = (await request('/api/purchases', 'POST', { ...input, invoiceNo: 'SUP-101' }, 201)).purchase;
+      await request(`/api/purchases/${replacement.id}/cancel`, 'POST', {}, 201);
+
+      const secondSupplier = (await request('/api/suppliers', 'POST', { name: 'Second operations supplier', state_code: '33' }, 201)).supplier;
+      const sameNumber = (await request('/api/purchases', 'POST', { ...input, supplierId: secondSupplier.id }, 201)).purchase;
+      await request(`/api/purchases/${sameNumber.id}/cancel`, 'POST', {}, 201);
+
+      const legacyDraft = (await request('/api/purchases', 'POST', { ...input, invoiceNo: '' }, 201)).purchase;
+      const fixtureDb = new DatabaseSync(dbPath);
+      try {
+        fixtureDb.prepare('UPDATE purchases SET invoice_no=? WHERE id=?').run('sup-100', legacyDraft.id);
+      } finally { fixtureDb.close(); }
+      await request(`/api/purchases/${legacyDraft.id}/receive`, 'POST', {}, 409);
+      await request(`/api/purchases/${legacyDraft.id}/cancel`, 'POST', {}, 201);
       assert.equal((await stock(product.id)).quantity, 15);
     });
     await t.test('supplier payments, credits, duplicates and account statement reconcile', async () => {

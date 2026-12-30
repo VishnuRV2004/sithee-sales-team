@@ -1,5 +1,6 @@
 .topbar-heading { min-width:0; }
 .purchase-page-sub { display:none; }
+body.purchase-module .purchase-invoice-warning { margin: 5px 0 0; color: var(--danger); font-size: 12px; }
 body.purchase-module .purchase-payment-methods { border:0; padding:0; margin:0; min-width:0; }
 body.purchase-module .purchase-payment-methods legend { font-size:14px; font-weight:600; color:var(--ink-2); margin-bottom:8px; padding:0; }
 body.purchase-module .payment-method-options { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
