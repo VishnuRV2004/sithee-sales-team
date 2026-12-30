@@ -2,7 +2,8 @@
 
 import { get, downloadCsv } from "../api.js";
 import { showRevisionDetails, historyForRole } from "../presentation.js";
-import { barChart, emptyState, fmtDateTime, money, num, todayISO } from "../ui.js";
+import { barChart, emptyState, money, num, todayISO } from "../ui.js";
+import { activityTimeline } from "../activity-timeline.js";
 import { esc, exported, icon, kpi, money2, qty, simpleHeader } from "../operations-ui.js";
 import { activityPeriod } from "../operations-overview.js";
 import { inventoryUrl } from "./inventory-dashboard.js";
@@ -93,10 +94,7 @@ export async function render(root, ctx) {
     <a class="btn btn-sm" href="#/bills/${encodeURIComponent(doc.id)}">Open</a>
   </div>`).join("") : emptyState("All documents issued", "Nothing pending for posted or approved sales.", "check");
 
-  const history = activity.length ? activity.map(entry => `<div class="activity-row">
-    <span class="activity-dot"></span><div class="grow"><div>${esc(entry.action)}</div>
-    <small>${esc(entry.bill_id)} · ${fmtDateTime(entry.created_at)} · ${esc(entry.actor)}</small></div>
-  </div>`).join("") : '<p class="muted">No activity yet.</p>';
+  const history = activityTimeline(activity, { compact: true });
 
   root.innerHTML = `<div class="simple-page ops-workspace owner-workspace" data-workspace="owner">
     ${simpleHeader("Owner dashboard", "Review sales, cash, stock and compliance.", `

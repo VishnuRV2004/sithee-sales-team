@@ -15,6 +15,9 @@ export const money2 = n => "₹" + (Math.round((Number(n) + Number.EPSILON) * 10
 export const num = n => (Math.round((Number(n) + Number.EPSILON) * 100) / 100)
   .toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+const paymentTypes = { cash: "Cash", card: "Card", upi: "UPI", credit: "Credit", split: "Split payment" };
+export const paymentTypeLabel = method => Object.hasOwn(paymentTypes, method) ? paymentTypes[method] : "";
+
 export function fmtDate(value) {
   if (!value) return "—";
   let v = value;

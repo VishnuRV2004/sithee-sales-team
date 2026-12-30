@@ -11,6 +11,7 @@ const dateText = value => value ? new Date(value + 'T00:00:00Z').toLocaleDateStr
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const input = (label, name, value = '', type = 'text', attrs = '', help = '') => `<div><label for="purchase-${name}">${label}</label><input class="input" id="purchase-${name}" name="${name}" type="${type}" value="${esc(value)}" ${attrs}>${help}</div>`;
 const optional = text => `${text} <span class="optional">(optional)</span>`;
+const payableUrl = id => `#/accounts?type=supplier&tab=bills&bill=${encodeURIComponent(id)}`;
 // SQLite NOCASE compares ASCII letters case-insensitively.
 const invoiceKey = value => String(value || '').trim().slice(0, 60).replace(/[A-Z]/g, letter => letter.toLowerCase());
 let activeDialog;
@@ -213,7 +214,7 @@ export async function render(root, ctx) {
     handle.root.querySelector('[data-view-account]').onclick = () => account(p.supplier_id);
   }
   function receive(p) {
-    form({ title: 'Receive goods', submit: 'Confirm receipt', body: `<p class="simple-form-help">Confirm that all items in <strong>${esc(p.id)}</strong> have been received from <strong>${esc(p.supplier_name)}</strong>.</p>${input('Supplier bill number', 'invoiceNo', p.invoice_no, 'text', 'required maxlength="60"')}<div class="hint">This confirms the full receipt of ${count(p.items.length, 'item')}. Stock and the supplier balance update after confirmation.</div>`, onSubmit: async values => {
+    form({ title: 'Receive goods', submit: 'Confirm receipt', body: `<p class="simple-form-help">Confirm that all items in <strong>${esc(p.id)}</strong> have been received from <strong>${esc(p.supplier_name)}</strong>.</p>${input('Supplier bill number', 'invoiceNo', p.invoice_no, 'text', 'required maxlength="60"')}<div class="hint">Confirming receipt adds ${count(p.items.length, 'item')} to stock and shows the unpaid bill in Accounts → Payables.</div>`, onSubmit: async values => {
       const invoiceNo = values.invoiceNo.trim(); if (!invoiceNo) throw new Error('Enter the supplier bill number.');
       if (invoiceNo !== p.invoice_no) await put(`/api/purchases/${p.id}`, { supplierId: p.supplier_id, purchaseDate: p.purchase_date, dueDate: p.due_date, notes: p.notes, invoiceNo, items: p.items.map(i => ({ productId: i.productId, qty: i.qty, rate: i.rate })) });
       await post(`/api/purchases/${p.id}/receive`); toast('Goods received. Stock and supplier balance updated.'); await refresh();
@@ -221,7 +222,51 @@ export async function render(root, ctx) {
   }
   function payment(p) {
     const generatedReference = 'PAY-' + crypto.randomUUID();
-    form({ title: 'Record payment', submit: 'Save payment', body: `<div class="account-info"><strong>${esc(p.supplier_name)}</strong><p>${esc(p.id)} · Balance due <strong>${money2(p.outstanding)}</strong></p></div><div class="form-grid">${input('Amount', 'amount', p.outstanding, 'number', `required min="0.01" max="${p.outstanding}" step="0.01"`)}${input('Payment date', 'paymentDate', today, 'date', `required min="${p.purchase_date}" max="${today}"`)}<fieldset class="purchase-payment-methods span-two"><legend>Payment method</legend><div class="payment-method-options">${['Bank transfer', 'UPI', 'Cash', 'Cheque'].map((method, index) => `<label class="payment-method-option"><input type="radio" name="paymentMethod" value="${method}" ${index === 0 ? 'checked' : ''}><span>${method}</span></label>`).join('')}</div></fieldset><div class="span-two">${input(optional('Reference'), 'reference', '', 'text', 'minlength="3" maxlength="80" placeholder="Optional payment reference"')}</div></div>`, onSubmit: async values => { await post(`/api/purchases/${p.id}/payments`, { ...values, reference: `${values.paymentMethod} · ${values.reference.trim() || generatedReference}` }); toast('Payment recorded. Supplier balance updated.'); await refresh(); } });
+    const modal = form({ title: 'Purchase payment', submit: 'Save payment', body: `
+      <div class="account-info"><strong>${esc(p.supplier_name)}</strong><p>${esc(p.id)} · Balance due <strong>${money2(p.outstanding)}</strong></p></div>
+      <fieldset class="purchase-payment-methods">
+        <legend>Payment option</legend>
+        <div class="payment-method-options">
+          ${['Bank transfer', 'UPI', 'Cash', 'Cheque'].map((method, index) => `<label class="payment-method-option"><input type="radio" name="paymentMethod" value="${method}" ${index === 0 ? 'checked' : ''}><span>${method}</span></label>`).join('')}
+          <label class="payment-method-option payment-method-credit"><input type="radio" name="paymentMethod" value="credit"><span>Credit (pay later)</span></label>
+        </div>
+      </fieldset>
+      <fieldset class="purchase-payment-fields form-grid" data-payment-fields aria-label="Payment details">
+        ${input('Amount', 'amount', p.outstanding, 'number', `required min="0.01" max="${p.outstanding}" step="0.01"`)}
+        ${input('Payment date', 'paymentDate', today, 'date', `required min="${p.purchase_date}" max="${today}"`)}
+        <div class="span-two">${input(optional('Reference'), 'reference', '', 'text', 'minlength="3" maxlength="80" placeholder="Optional payment reference"')}</div>
+      </fieldset>
+      <fieldset class="purchase-payment-fields" data-credit-fields aria-label="Credit terms" hidden disabled>
+        ${input(p.due_date ? 'Payment due date' : optional('Payment due date'), 'dueDate', p.due_date, 'date', `min="${p.purchase_date}" ${p.due_date ? 'required' : ''}`)}
+        <p class="meta">The unpaid balance stays in Accounts → Payables until you record a payment.</p>
+      </fieldset>`,
+      onSubmit: async values => {
+        if (values.paymentMethod === 'credit') {
+          if (values.dueDate && values.dueDate !== p.due_date) {
+            await put(`/api/accounts/bills/supplier/${p.id}/due-date`, { dueDate: values.dueDate, reason: 'Supplier purchase on credit' });
+          }
+          location.hash = payableUrl(p.id);
+          return;
+        }
+        await post(`/api/purchases/${p.id}/payments`, { ...values, reference: `${values.paymentMethod} · ${values.reference.trim() || generatedReference}` });
+        toast('Payment recorded. Supplier balance updated.');
+        await refresh();
+      }
+    });
+    const paymentFields = modal.form.querySelector('[data-payment-fields]');
+    const creditFields = modal.form.querySelector('[data-credit-fields]');
+    const dueDate = modal.form.elements.dueDate;
+    const submit = modal.root.querySelector('[type="submit"]');
+    const creditButtonText = () => dueDate.value && dueDate.value !== p.due_date ? 'Save and view Payables' : 'View in Payables';
+    dueDate.addEventListener('input', () => { submit.textContent = creditButtonText(); });
+    modal.form.addEventListener('change', event => {
+      if (event.target.name !== 'paymentMethod') return;
+      const payLater = event.target.value === 'credit';
+      paymentFields.hidden = paymentFields.disabled = payLater;
+      creditFields.hidden = creditFields.disabled = !payLater;
+      submit.textContent = payLater ? creditButtonText() : 'Save payment';
+      modal.form.querySelector('[data-error]').hidden = true;
+    });
   }
   function credit(p) {
     form({ title: 'Supplier credit', submit: 'Record supplier credit', body: `<p class="simple-form-help">Record a financial credit from ${esc(p.supplier_name)}. Record returned goods separately as a stock adjustment.</p><div class="form-grid">${input('Credit amount', 'amount', '', 'number', `required min="0.01" max="${p.total - p.creditTotal}" step="0.01"`)}${input('Credit date', 'creditDate', today, 'date', `required min="${p.purchase_date}" max="${today}"`)}${input('Supplier credit reference', 'reference', '', 'text', 'required minlength="3" maxlength="100"')}${input('Reason', 'reason', '', 'text', 'required minlength="5" maxlength="300"')}</div>`, onSubmit: async values => { await post(`/api/purchases/${p.id}/credits`, values); toast('Supplier credit recorded'); await refresh(); } });

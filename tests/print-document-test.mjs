@@ -129,6 +129,25 @@ test("invoice-only bills keep a single print action without an empty e-way docum
   assert.ok(!root.innerHTML.includes("eway-sheet") && !root.innerHTML.includes("eway-qr.svg"));
 });
 
+test("the printable invoice shows the selected payment type next to the total", async t => {
+  const bill = { ...invoiceFixture("l1", false), status: "preparing" };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ bill }));
+  const { root } = invoiceRoot([]);
+
+  bill.paymentPlan = { method: "credit", parts: [{ method: "credit", amount: bill.total }] };
+  await invoice.render(root, invoiceContext("l1"));
+  assert.match(root.innerHTML, /<div class="inv-sum">[\s\S]*Payment type<\/span><span>Credit<\/span>[\s\S]*Total invoice value/);
+
+  bill.status = "posted";
+  bill.paymentPlan = { method: "split", parts: [{ method: "upi", amount: 12000 }, { method: "credit", amount: 100000 }] };
+  await invoice.render(root, invoiceContext("l1"));
+  assert.match(root.innerHTML, /Payment type<\/span><span>Split payment<\/span>/);
+
+  bill.paymentPlan = null;
+  await invoice.render(root, invoiceContext("l1"));
+  assert.doesNotMatch(root.innerHTML, /Payment type/);
+});
+
 test("an unavailable e-way QR blocks the combined job and keeps the current invoice open", async t => {
   t.mock.method(globalThis, "fetch", async () => Response.json({ bill: invoiceFixture("l1") }));
   const { root, button, error } = invoiceRoot([], true); await invoice.render(root, invoiceContext("l1"));

@@ -2,8 +2,9 @@
 
 import { get } from "../api.js";
 import { showRevisionDetails, historyForRole } from "../presentation.js";
+import { activityTimeline } from "../activity-timeline.js";
 import {
-  esc, money, fmtDate, fmtDateTime, docChip, icon, emptyState
+  esc, money, fmtDate, docChip, icon, emptyState
 } from "../ui.js";
 
 export async function render(root, ctx) {
@@ -98,11 +99,7 @@ export async function render(root, ctx) {
       <div class="card dashboard-activity">
         <div class="card-head"><div class="card-title">Recent activity</div><a class="link" href="#/audit">Audit trail</a></div>
         <div class="card-pad dashboard-activity-list" style="padding-top:6px" role="region" aria-label="Recent activity entries" tabindex="0">
-          ${summary.activity.length ? summary.activity.map(a => `
-            <div class="activity-row">
-              <span class="activity-dot ${/cancel|return/i.test(a.action) ? "danger" : "ok"}"></span>
-              <div class="grow"><div>${esc(a.action)}</div><small>${esc(a.bill_id)} · ${fmtDateTime(a.created_at)} · ${esc(a.actor)}</small></div>
-            </div>`).join("") : `<p class="muted">No activity yet.</p>`}
+          ${activityTimeline(summary.activity, { compact: true })}
         </div>
       </div>
     </div>
