@@ -9,8 +9,10 @@ const labels = { draft: 'Pending receipt', received: 'Received', cancelled: 'Can
 const badge = p => `<span class="badge ${p.status === 'draft' ? 'pending' : p.status}">${labels[p.status]}</span>`;
 const dateText = value => value ? new Date(value + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : 'No due date';
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const input = (label, name, value = '', type = 'text', attrs = '') => `<div><label for="purchase-${name}">${label}</label><input class="input" id="purchase-${name}" name="${name}" type="${type}" value="${esc(value)}" ${attrs}></div>`;
+const input = (label, name, value = '', type = 'text', attrs = '', help = '') => `<div><label for="purchase-${name}">${label}</label><input class="input" id="purchase-${name}" name="${name}" type="${type}" value="${esc(value)}" ${attrs}>${help}</div>`;
 const optional = text => `${text} <span class="optional">(optional)</span>`;
+// SQLite NOCASE compares ASCII letters case-insensitively.
+const invoiceKey = value => String(value || '').trim().slice(0, 60).replace(/[A-Z]/g, letter => letter.toLowerCase());
 let activeDialog;
 
 export function closeDialogs() {
@@ -147,7 +149,7 @@ export async function render(root, ctx) {
     let linePage = 0;
     let renderedSize = pageSize();
     const resizeController = new AbortController();
-    const modal = form({ title: p ? 'Edit purchase' : 'Add purchase', wide: true, fullscreen: true, onClose: () => resizeController.abort(), submit: 'Save purchase', body: `<div class="form-section purchase-entry-supplier"><h3 class="section-label"><span>1</span>Supplier &amp; bill details</h3><div class="form-grid"><div><label for="purchase-supplierId">Supplier</label><select class="select" id="purchase-supplierId" name="supplierId" required>${option('', 'Select supplier')}${suppliers.map(s => option(s.id, s.name, p?.supplier_id)).join('')}</select></div>${input('Supplier bill number <span class="optional">(optional for draft)</span>', 'invoiceNo', p?.invoice_no, 'text', 'maxlength="60" placeholder="Enter bill number"')}${input('Bill date', 'purchaseDate', p?.purchase_date || today, 'date', `required max="${today}"`)}${input(optional('Payment due date'), 'dueDate', p?.due_date, 'date')}</div></div><div class="form-section purchase-entry-items"><h3 class="section-label"><span>2</span>Purchase items</h3><div class="purchase-lines" data-lines></div><div class="purchase-entry-controls"><button class="btn add-item" type="button" data-add-line>Add item</button><div class="item-pagination" data-item-pages></div></div></div><div class="totals"><details><summary>Additional details</summary><label for="purchase-notes">${optional('Notes')}</label><textarea class="input textarea" id="purchase-notes" name="notes" rows="3" maxlength="1000" placeholder="Delivery instructions or purchase notes">${esc(p?.notes)}</textarea></details><div class="total-box" data-estimate aria-live="polite"></div></div><p class="hint">Save as draft. Receive goods to update stock and enable supplier payments.</p>`, onSubmit: async values => {
+    const modal = form({ title: p ? 'Edit purchase' : 'Add purchase', wide: true, fullscreen: true, onClose: () => resizeController.abort(), submit: 'Save purchase', body: `<div class="form-section purchase-entry-supplier"><h3 class="section-label"><span>1</span>Supplier &amp; bill details</h3><div class="form-grid"><div><label for="purchase-supplierId">Supplier</label><select class="select" id="purchase-supplierId" name="supplierId" required>${option('', 'Select supplier')}${suppliers.map(s => option(s.id, s.name, p?.supplier_id)).join('')}</select></div>${input('Supplier bill number <span class="optional">(optional for draft)</span>', 'invoiceNo', p?.invoice_no, 'text', 'maxlength="60" placeholder="Enter bill number" aria-describedby="purchase-invoice-warning"', '<p class="purchase-invoice-warning" id="purchase-invoice-warning" aria-live="polite" hidden>This supplier bill number is already in use.</p>')}${input('Bill date', 'purchaseDate', p?.purchase_date || today, 'date', `required max="${today}"`)}${input(optional('Payment due date'), 'dueDate', p?.due_date, 'date')}</div></div><div class="form-section purchase-entry-items"><h3 class="section-label"><span>2</span>Purchase items</h3><div class="purchase-lines" data-lines></div><div class="purchase-entry-controls"><button class="btn add-item" type="button" data-add-line>Add item</button><div class="item-pagination" data-item-pages></div></div></div><div class="totals"><details><summary>Additional details</summary><label for="purchase-notes">${optional('Notes')}</label><textarea class="input textarea" id="purchase-notes" name="notes" rows="3" maxlength="1000" placeholder="Delivery instructions or purchase notes">${esc(p?.notes)}</textarea></details><div class="total-box" data-estimate aria-live="polite"></div></div><p class="hint">Save as draft. Receive goods to update stock and enable supplier payments.</p>`, onSubmit: async values => {
       if (values.dueDate && values.dueDate < values.purchaseDate) throw new Error('Payment due date cannot be before the bill date.');
       if (lines.some(line => !line.productId || !Number.isFinite(line.qty) || line.qty < 0.001 || line.qty > 1000000 || !Number.isFinite(line.rate) || line.rate < 0 || line.rate > 10000000)) throw new Error('Choose a product and enter a valid quantity and unit price for every item.');
       if (new Set(lines.map(i => Number(i.productId))).size !== lines.length) throw new Error('Each product can appear only once in a purchase.');
@@ -181,7 +183,20 @@ export async function render(root, ctx) {
       estimate();
     }
     modal.root.querySelector('[data-add-line]').onclick = () => { if (lines.length === 50) return toast('Maximum 50 lines', 'info'); lines.push({ productId: '', qty: 1, rate: 0 }); linePage = Math.floor((lines.length - 1) / pageSize()); paint(); };
-    modal.form.elements.supplierId.onchange = estimate; paint();
+    const { supplierId, invoiceNo } = modal.form.elements;
+    const warning = modal.root.querySelector('#purchase-invoice-warning');
+    function checkInvoiceNumber() {
+      const number = invoiceKey(invoiceNo.value);
+      const duplicate = Boolean(number && purchases.some(other => other.id !== p?.id &&
+        other.supplier_id === Number(supplierId.value) && other.status !== 'cancelled' && invoiceKey(other.invoice_no) === number));
+      warning.hidden = !duplicate;
+      if (duplicate) invoiceNo.setAttribute('aria-invalid', 'true');
+      else invoiceNo.removeAttribute('aria-invalid');
+    }
+    supplierId.onchange = () => { estimate(); checkInvoiceNumber(); };
+    invoiceNo.oninput = checkInvoiceNumber;
+    checkInvoiceNumber();
+    paint();
     window.addEventListener('resize', () => {
       const size = pageSize();
       if (size !== renderedSize) { linePage = Math.floor(linePage * renderedSize / size); paint(); }
