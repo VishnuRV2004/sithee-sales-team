@@ -370,9 +370,32 @@ function run(sql, ...params) {
   return db.prepare(sql).run(...params);
 }
 
-/** Run `fn` inside a transaction; rolls back on any error. */
+let transactionDepth = 0;
+let savepointSeq = 0;
+
+/**
+ * Run `fn` inside a transaction; rolls back on any error.
+ * Re-entrant: nested calls open a savepoint so a caller may wrap functions that
+ * already transact (approval reserves an invoice number, posting moves stock).
+ */
 function transaction(fn) {
+  if (transactionDepth > 0) {
+    const name = `sp_${++savepointSeq}`;
+    transactionDepth += 1;
+    db.exec(`SAVEPOINT ${name}`);
+    try {
+      const result = fn();
+      db.exec(`RELEASE ${name}`);
+      return result;
+    } catch (e) {
+      try { db.exec(`ROLLBACK TO ${name}`); db.exec(`RELEASE ${name}`); } catch (_) {}
+      throw e;
+    } finally {
+      transactionDepth -= 1;
+    }
+  }
   db.exec("BEGIN IMMEDIATE");
+  transactionDepth = 1;
   try {
     const result = fn();
     db.exec("COMMIT");
@@ -380,6 +403,8 @@ function transaction(fn) {
   } catch (e) {
     try { db.exec("ROLLBACK"); } catch (_) {}
     throw e;
+  } finally {
+    transactionDepth = 0;
   }
 }
 
