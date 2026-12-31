@@ -6,6 +6,7 @@ import * as invoice from "./invoice.js";
 import { savesSaleOnPrint, missingInvoiceDocuments, saveSaleForInvoicePrint } from "../invoice-completion.js";
 import { printDocument } from "../print-document.js";
 import { createBillHistory } from "./billing-history.js";
+import { mountValueSplit } from "./value-split.js";
 
 const printShortcut = '<kbd class="billing-print-shortcut" aria-hidden="true">Ctrl+P</kbd>';
 
@@ -722,8 +723,10 @@ export async function render(root, ctx) {
   };
   if (ctx.query.id) {
     const data = await get(`/api/bills/${encodeURIComponent(ctx.query.id)}`); hydrate(data.bill, data.history);
+    mountValueSplit(root, data.bill, ctx).catch(() => {});
   } else hydrate(null);
   if (isLogin2 && ctx.query.regenerate === "1" && !readOnly()) await work(regenerationPanel);
   if (ctx.query.history) await work(() => billHistory.open(ctx.query.history === "deleted" ? "deleted" : "drafts"));
   if (ctx.query.preview === "1" && bill) await work(openPrintPreview);
 }
+
