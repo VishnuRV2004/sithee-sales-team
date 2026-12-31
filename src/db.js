@@ -406,3 +406,57 @@ function parse(row, fields) {
 module.exports = {
   db, DB_PATH, get, all, run, prepare, transaction, nextCounter, parse
 };
+
+/* ---------------- value split ----------------
+   One bill, two ledgers: the actual value for the customer account, the official
+   invoice value for the register, GST reports and the e-way assessment. */
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS bill_dual_values (
+  bill_id           TEXT PRIMARY KEY REFERENCES bills(id),
+  state             TEXT NOT NULL CHECK (state IN ('applied','pushed')),
+  threshold         REAL NOT NULL,
+  threshold_basis   TEXT NOT NULL,
+  safety_margin     REAL NOT NULL,
+  actual_total      REAL NOT NULL,
+  actual_taxable    REAL NOT NULL,
+  actual_cgst       REAL NOT NULL,
+  actual_sgst       REAL NOT NULL,
+  actual_igst       REAL NOT NULL,
+  actual_cess       REAL NOT NULL,
+  actual_round_off  REAL NOT NULL,
+  actual_discount   REAL NOT NULL,
+  actual_items      TEXT NOT NULL,
+  actual_plan       TEXT,
+  official_total    REAL NOT NULL,
+  official_taxable  REAL NOT NULL,
+  official_discount REAL NOT NULL,
+  target_total      REAL NOT NULL,
+  prepaid           REAL NOT NULL DEFAULT 0,
+  analysis          TEXT NOT NULL,
+  reason            TEXT NOT NULL,
+  reviewer          TEXT NOT NULL,
+  pushed_at         TEXT,
+  pushed_by         TEXT,
+  main_invoice_no   TEXT,
+  created_by        TEXT NOT NULL,
+  created_at        TEXT NOT NULL,
+  updated_at        TEXT NOT NULL
+);
+`);
+
+const dualBillColumns = new Set(db.prepare("PRAGMA table_info(bills)").all().map(c => c.name));
+if (!dualBillColumns.has("dual_state")) db.exec("ALTER TABLE bills ADD COLUMN dual_state TEXT");
+for (const [table, columns] of [
+  ["customer_receipts", { ledger: "TEXT NOT NULL DEFAULT 'official'", applied_official: "REAL NOT NULL DEFAULT 0", applied_actual: "REAL NOT NULL DEFAULT 0" }],
+  ["account_allocations", { ledger: "TEXT NOT NULL DEFAULT 'official'", applied_official: "REAL NOT NULL DEFAULT 0", applied_actual: "REAL NOT NULL DEFAULT 0" }]
+]) {
+  const present = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name));
+  for (const [column, type] of Object.entries(columns)) {
+    if (!present.has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
+}
+// Collections recorded before the split existed settle the invoice value of their time.
+db.exec("UPDATE customer_receipts SET applied_official = amount WHERE applied_official = 0 AND applied_actual = 0");
+db.exec("UPDATE account_allocations SET applied_official = amount WHERE applied_official = 0 AND applied_actual = 0");
+db.exec("UPDATE bills SET dual_state = 'pushed' WHERE id IN (SELECT bill_id FROM bill_dual_values WHERE state = 'pushed')");
