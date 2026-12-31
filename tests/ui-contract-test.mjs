@@ -22,8 +22,31 @@ const { accountsOverview } = await load('../public/js/views/accounts-overview.js
 const { billingShortcut } = await load('../public/js/billing-shortcuts.js');
 const { startVersionMonitor } = await load('../public/js/app-version.js');
 const billsView = await load('../public/js/views/bills.js');
+const billingView = await load('../public/js/views/billing.js');
 const accountsView = await load('../public/js/views/accounts.js');
 const { accountsMarkupFor } = accountsView;
+
+test('Main records moves Save draft to the summary and removes only its entry footer', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ customers: [], products: [], company: {}, gstMode: 'sandbox' }));
+  const rendered = {};
+  for (const role of ['l1', 'l2']) {
+    const captured = new Error('Markup captured');
+    const root = { set innerHTML(html) { rendered[role] = html; throw captured; } };
+    await assert.rejects(billingView.render(root, { state: { user: { role } }, query: {} }), error => error === captured);
+  }
+  assert.match(rendered.l1, /class="billing-desk billing-desk-main"/);
+  assert.doesNotMatch(rendered.l1, /<footer class="billing-action-bar"|id="billing-print"/);
+  assert.equal((rendered.l1.match(/id="billing-save"/g) || []).length, 1);
+  const mainSummary = rendered.l1.match(/<aside class="billing-summary"[\s\S]*?<\/aside>/)[0];
+  assert.match(mainSummary, /<div class="billing-section-head">[\s\S]*?<button class="btn btn-sm" id="billing-save" data-work>Save draft<\/button><\/div>/);
+  assert.match(rendered.l1, /id="billing-preview-print"/);
+  assert.match(rendered.l1, /id="billing-payment-open"/);
+  assert.match(rendered.l2, /class="billing-desk"/);
+  assert.doesNotMatch(rendered.l2.match(/<header[\s\S]*?<\/header>/)[0], /id="billing-save"/);
+  const prepFooter = rendered.l2.match(/<footer class="billing-action-bar"[\s\S]*?<\/footer>/)[0];
+  assert.deepEqual([...prepFooter.matchAll(/id="([^"]+)"/g)].map(match => match[1]), ['billing-print', 'billing-regenerate', 'billing-discard', 'billing-save']);
+  assert.equal((rendered.l2.match(/id="billing-save"/g) || []).length, 1);
+});
 
 test('Accounts retains Overview, Receivables, payments and the linked collection workflow', () => {
   const tabs = [...accountsMarkup.matchAll(/role="tab"[^>]*>([^<]+)<\/button>/g)].map(match => match[1]);
@@ -160,10 +183,11 @@ test('Bill preparation shows inline approval and posting actions for the appropr
 });
 
 function shortcutFixture() {
-  const state = { billing: true, overlay: false, modal: false, preview: false, editing: false, disabled: false, calls: [], prevented: 0 };
+  const state = { billing: true, overlay: false, modal: false, preview: false, entryPrint: true, editing: false, disabled: false, calls: [], prevented: 0 };
   const desk = { querySelector: selector => {
     if (selector.startsWith('dialog[')) return state.overlay;
     if (selector === '#billing-print-area') return { open: state.preview };
+    if (selector === '#billing-print' && !state.entryPrint) return null;
     return { click: () => state.calls.push(selector) };
   } };
   const doc = {
@@ -192,6 +216,17 @@ test('slash focuses product search without interrupting typed input or open dial
     state[guard] = true; billingShortcut(event({ key: '/', ctrlKey: false }), doc); state[guard] = false;
   }
   assert.deepEqual(state.calls, ['search']);
+});
+
+test('Main records has no entry Print shortcut target, while its open preview still prints', () => {
+  const { state, doc, event } = shortcutFixture();
+  state.entryPrint = false;
+  assert.doesNotThrow(() => billingShortcut(event(), doc));
+  assert.deepEqual(state.calls, []);
+  assert.equal(state.prevented, 1);
+  state.preview = true;
+  billingShortcut(event(), doc);
+  assert.deepEqual(state.calls, ['#billing-preview-print']);
 });
 
 test('version changes offer explicit reload, keep unfinished work and distinguish source drift', async t => {
