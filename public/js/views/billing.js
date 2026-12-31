@@ -3,7 +3,7 @@ import { get, post, put } from "../api.js";
 import { calculateBill } from "../billing-calculations.js";
 import { esc, icon, money, money2, todayISO, statusPill, fmtDateTime, stateOptions, toast, confirmDialog } from "../ui.js";
 import * as invoice from "./invoice.js";
-import { savesSaleOnPrint, missingInvoiceDocuments, saveSaleForInvoicePrint } from "../invoice-completion.js";
+import { savesSaleOnPrint, missingInvoiceDocuments, postPendingSale } from "../invoice-completion.js";
 import { printDocument } from "../print-document.js";
 import { createBillHistory } from "./billing-history.js";
 import { mountValueSplit } from "./value-split.js";
@@ -51,9 +51,9 @@ export async function render(root, ctx) {
       <section id="billing-payment-panel"><h3>Payment</h3><div id="billing-payment-status"></div></section>
       <section id="billing-documents"><h3>Documents</h3><div id="billing-document-status" class="tiny muted"></div></section>
       </div>
-      <div class="billing-summary-footer"><button class="btn btn-primary" id="billing-payment-open" data-work>Payment</button>${undoPaymentButton}</div>
+      <div class="billing-summary-footer"><button class="btn btn-primary" id="billing-payment-open" data-work>Payment</button>${undoPaymentButton}${isLogin2 ? '<button class="btn btn-primary" type="button" id="billing-post-sale" data-work hidden>Post sale</button>' : ""}</div>
     </aside>
-    <footer class="billing-action-bar" aria-label="Billing actions"><div class="billing-tool-actions"><button class="btn" id="billing-print" type="button" aria-keyshortcuts="Control+P Meta+P" data-work>${icon("print")} Print ${printShortcut}</button>${isLogin2 ? `<button class="btn billing-regenerate" id="billing-regenerate" data-work>AI regenerate</button><button class="btn btn-outline-danger" id="billing-discard" data-work hidden>Undo revision</button>` : ""}</div>
+    <footer class="billing-action-bar" aria-label="Billing actions"><div class="billing-tool-actions"><button class="btn" id="billing-print" type="button" aria-keyshortcuts="Control+P Meta+P" data-work>${icon("print")} ${isLogin2 ? "Print preview" : "Print"} ${printShortcut}</button>${isLogin2 ? `<button class="btn billing-regenerate" id="billing-regenerate" data-work>AI regenerate</button><button class="btn btn-outline-danger" id="billing-discard" data-work hidden>Undo revision</button>` : ""}</div>
       <div class="billing-primary-actions"><button class="btn" id="billing-save" data-work>Save draft</button></div>
     </footer></div>
     <section id="billing-extras" class="billing-overlay" aria-label="Notes and attachment" hidden><div class="billing-section-head"><b>Notes / file</b><button type="button" class="btn" data-close-extras>Close</button></div><label class="field"><span>Notes</span><textarea class="textarea" id="billing-notes" rows="2" maxlength="300"></textarea></label><label class="field"><span>Attachment</span><input class="input" id="billing-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp"><span class="tiny muted" id="billing-file-name">PDF / image · up to 4 MB</span></label></section>
@@ -131,6 +131,13 @@ export async function render(root, ctx) {
     const canAllocate = canAllocatePayment();
     const paymentButton = $("#billing-payment-open");
     const confirmed = Boolean(paymentInput(totals().total));
+    if (isLogin2) {
+      const action = $("#billing-post-sale");
+      const needsEway = ewayAssessment().required && !bill?.ewbActive;
+      action.hidden = !canAllocate || !confirmed;
+      action.disabled = busy || !items.length || !selectedCustomer();
+      action.textContent = needsEway ? "Generate e-way bill" : "Post sale";
+    }
     paymentButton.textContent = paymentPlan && !confirmed ? "Review payment" : "Payment";
     paymentButton.hidden = !canAllocate || confirmed;
     root.querySelectorAll("[data-undo-payment]").forEach(button => { button.hidden = !canAllocate || !confirmed; });
@@ -408,6 +415,7 @@ export async function render(root, ctx) {
     paymentPlan = next?.paymentPlan || null;
     $("#billing-product-search").value = ""; closeProductSearch();
     paintItems(); paintRecord();
+    mountValueSplit(root, next, ctx).catch(() => {});
     window.history.replaceState(null, "", next ? `#/new-bill?id=${encodeURIComponent(next.id)}` : "#/new-bill");
   }
   async function reloadRecord(next) {
@@ -517,7 +525,7 @@ export async function render(root, ctx) {
   }
   async function saveReviewedBill() {
     const plan = paymentInput(totals().total, true);
-    if (!plan) throw new Error("Choose and confirm Payment before approving the bill");
+    if (!plan) throw new Error("Confirm payment before continuing");
     await save();
     if (paymentDirty || !bill.paymentPlan || bill.paymentPlan.needsReview) await savePayment(plan);
   }
@@ -531,7 +539,7 @@ export async function render(root, ctx) {
   function showEwayResult() {
     $("#billing-eway-form").hidden = true;
     const result = $("#billing-eway-result"); result.hidden = false;
-    result.innerHTML = `<div class="billing-irn-result-layout"><dl class="billing-customer-details"><div><dt>E-way bill number</dt><dd>${esc(bill.ewbNo)}</dd></div><div><dt>Status</dt><dd>${bill.ewbStatus === "CNL" ? "Cancelled" : bill.ewbExpired ? "Expired" : esc(bill.ewbStatus)}</dd></div><div><dt>Generated (IST)</dt><dd>${fmtDateTime(bill.ewbDt, true)}</dd></div><div><dt>Valid until (IST)</dt><dd>${fmtDateTime(bill.ewbValidTill, true)}</dd></div><div><dt>Vehicle</dt><dd>${esc(bill.transporter?.vehicle || "—")}</dd></div></dl><figure class="billing-irn-qr"><img src="/api/bills/${encodeURIComponent(bill.id)}/eway-qr.svg" alt="ERP e-way bill details QR" width="224" height="224"><figcaption class="tiny muted">ERP QR · saved e-way details</figcaption></figure></div><p class="tiny muted mt-2">${bill.ewbSimulated ? "Simulated sandbox document" : "Saved e-way bill record"}${bill.status !== "posted" ? " · Print the invoice to save the sale" : ""}</p>`;
+    result.innerHTML = `<div class="billing-irn-result-layout"><dl class="billing-customer-details"><div><dt>E-way bill number</dt><dd>${esc(bill.ewbNo)}</dd></div><div><dt>Status</dt><dd>${bill.ewbStatus === "CNL" ? "Cancelled" : bill.ewbExpired ? "Expired" : esc(bill.ewbStatus)}</dd></div><div><dt>Generated (IST)</dt><dd>${fmtDateTime(bill.ewbDt, true)}</dd></div><div><dt>Valid until (IST)</dt><dd>${fmtDateTime(bill.ewbValidTill, true)}</dd></div><div><dt>Vehicle</dt><dd>${esc(bill.transporter?.vehicle || "—")}</dd></div></dl><figure class="billing-irn-qr"><img src="/api/bills/${encodeURIComponent(bill.id)}/eway-qr.svg" alt="ERP e-way bill details QR" width="224" height="224"><figcaption class="tiny muted">ERP QR · saved e-way details</figcaption></figure></div><p class="tiny muted mt-2">${bill.ewbSimulated ? "Simulated sandbox document" : "Saved e-way bill record"}${bill.status !== "posted" ? isLogin2 ? " · Close this window to post the sale" : " · Print the invoice to save the sale" : ""}</p>`;
   }
   function showIrnResult() {
     const result = $("#billing-irn-result"); result.hidden = false;
@@ -632,7 +640,7 @@ export async function render(root, ctx) {
     $("#billing-preview-title").textContent = "Print preview";
     const autoSale = savesSaleOnPrint(bill, ctx.state.user.role), missing = missingInvoiceDocuments(bill);
     $("#billing-preview-status").textContent = bill.status === "posted" ? `Bill number ${bill.invoiceNo || bill.id} · Sale saved` : autoSale ? missing.length ? `Generate ${missing.join(" and ")}, then print to save the sale` : "Printing saves the sale before opening the browser dialog" : "Draft — confirm payment to enable automatic sales recording";
-    $("#billing-preview-print").innerHTML = `${icon("print")} ${bill.ewbNo ? "Print invoice &amp; e-way bill" : autoSale || bill.status === "posted" ? "Print invoice" : "Print draft"} ${printShortcut}`;
+    $("#billing-preview-print").innerHTML = `${icon("print")} ${isLogin2 && autoSale ? bill.ewbNo ? "Post &amp; print invoice and e-way bill" : "Post &amp; print invoice" : bill.ewbNo ? "Print invoice &amp; e-way bill" : autoSale || bill.status === "posted" ? "Print invoice" : "Print draft"} ${printShortcut}`;
   }
   async function openPrintPreview() {
     await save(); if (paymentDirty) await savePayment();
@@ -641,11 +649,26 @@ export async function render(root, ctx) {
     if (!$("#billing-print-area").open) $("#billing-print-area").showModal();
     $("#billing-preview-print").focus({ preventScroll: true });
   }
+  if (isLogin2) $("#billing-post-sale").onclick = () => work(async () => {
+    if (ewayAssessment().required && !bill?.ewbActive) { openEway(); return; }
+    const desk = $(".billing-desk");
+    const confirmed = await confirmDialog({
+      title: "Post sale?",
+      message: `Record ${money2(totals().total)} in the shared Sales Register.`,
+      confirmLabel: "Post sale"
+    });
+    if (!confirmed || !desk.isConnected) return;
+    await saveReviewedBill();
+    const next = await postPendingSale(bill, ctx.state.user.role);
+    await reloadRecord(next);
+    message(`Sale posted · ${next.invoiceNo}`);
+    $("#billing-print").focus({ preventScroll: true });
+  });
   $("#billing-print").onclick = () => work(openPrintPreview);
   $("#billing-preview-print").onclick = () => work(async () => {
     const desk = $(".billing-desk");
     try {
-      const next = await saveSaleForInvoicePrint(bill, ctx.state.user.role);
+      const next = await postPendingSale(bill, ctx.state.user.role);
       if (next !== bill) { bill = next; await reloadRecord(next); message("Sale saved automatically"); }
     } catch (error) {
       await reloadRecord(bill).catch(() => {});
@@ -723,7 +746,6 @@ export async function render(root, ctx) {
   };
   if (ctx.query.id) {
     const data = await get(`/api/bills/${encodeURIComponent(ctx.query.id)}`); hydrate(data.bill, data.history);
-    mountValueSplit(root, data.bill, ctx).catch(() => {});
   } else hydrate(null);
   if (isLogin2 && ctx.query.regenerate === "1" && !readOnly()) await work(regenerationPanel);
   if (ctx.query.history) await work(() => billHistory.open(ctx.query.history === "deleted" ? "deleted" : "drafts"));

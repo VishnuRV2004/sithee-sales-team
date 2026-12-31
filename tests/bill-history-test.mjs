@@ -184,7 +184,9 @@ test("saved drafts: full edits, undo/redo, reopen, soft deletion, restore and do
       bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "credit" })).bill;
       await request(`/api/bills/${bill.id}/add-to-sales`, "POST", {}, 400);
       bill = (await request(`/api/bills/${bill.id}`)).bill;
-      assert.equal(bill.status, "approved"); assert.equal(bill.postedAt, null);
+      assert.equal(bill.status, "preparing");
+      assert.equal(bill.invoiceNo, null); assert.equal(bill.postedAt, null);
+      await change("approve");
       await change("ewb", { transporter: { name: "Shared sales transport", vehicle: "TN01AB1234", distance: 15, mode: "1" } });
       await change("add-to-sales"); assert.equal(bill.status, "posted");
     });

@@ -1,28 +1,79 @@
 /* Bill preparation — bill preparation workspace. */
 
-import { get, post } from "../api.js";
+import { get } from "../api.js";
+import { continueIssuing } from "../billing-next-step.js";
+import { openEwayGeneration } from "../eway-generation.js";
+import { postPendingSale, savesSaleOnPrint } from "../invoice-completion.js";
 import { showRevisionDetails } from "../presentation.js";
 import {
-  esc, money, fmtDate, statusPill, icon, emptyState, toast, confirmDialog, setBusy
+  esc, money, money2, fmtDate, statusPill, icon, emptyState, confirmDialog, setBusy, toast
 } from "../ui.js";
 
 export async function render(root, ctx) {
   const requestedHash = location.hash;
   const data = await get("/api/bills");
   if (location.hash !== requestedHash) return;
-  const all = ctx.state.user.role === "l2" ? data.bills.filter(b => b.createdRole === "l2" && !b.registered) : data.bills;
-  const preparing = all.filter(b => b.status === "preparing");
-  const awaiting = all.filter(b => b.status === "awaiting");
-  const posted = all.filter(b => b.status === "posted");
-  const aiCount = all.filter(b => b.aiRevised).length;
-  const showRevisions = showRevisionDetails(ctx.state.user.role);
-  const billHref = id => ctx.state.user.role === "l2" ? `#/new-bill?id=${encodeURIComponent(id)}` : `#/bills/${encodeURIComponent(id)}`;
+  const role = ctx.state.user.role;
+  const all = role === "l2" ? data.bills.filter(b => b.createdRole === "l2" && !b.registered) : data.bills;
+  const bills = new Map(all.map(b => [b.id, b]));
+  const pendingActions = new Set();
+  const paymentSaved = bill => Boolean(bill.paymentPlan && !bill.paymentPlan.needsReview);
+  const stats = () => {
+    const listed = [...bills.values()];
+    return {
+      preparing: listed.filter(b => b.status === "preparing").length,
+      confirmed: listed.filter(b => b.status !== "posted" && paymentSaved(b)).length,
+      posted: listed.filter(b => b.status === "posted").length,
+      revised: listed.filter(b => b.aiRevised).length,
+      approved: listed.filter(b => b.status === "approved").length,
+    };
+  };
+  const showRevisions = showRevisionDetails(role);
+  const billHref = b => {
+    const id = encodeURIComponent(b.id);
+    if (role === "l2") return b.status === "posted" ? "#/invoice/" + id : "#/new-bill?id=" + id;
+    return role === "l1" && b.createdRole === role && b.status === "preparing"
+      ? "#/new-bill?id=" + id : "#/bills/" + id;
+  };
 
+  const actionMarkup = b => {
+    const href = billHref(b);
+    if (role !== "l2") return `<a class="btn btn-sm" data-bill-action href="${href}">Open bill</a>`;
+    if (b.status === "posted") return `<a class="btn btn-sm" data-bill-action href="${href}">View invoice</a>`;
+    if (!paymentSaved(b)) return `<a class="btn btn-sm btn-primary" data-bill-action href="${href}">Continue billing</a>`;
+    const secondary = `<a class="btn btn-sm" data-bill-action href="${href}">${b.status === "preparing" ? "Edit bill" : "Open bill"}</a>`;
+    if (["preparing", "awaiting"].includes(b.status)) {
+      return secondary + `<button type="button" class="btn btn-sm btn-primary" data-prep-action="approve">Approve</button>`;
+    }
+    if (b.status !== "approved") return secondary;
+    const needsEway = b.assessment.ewbRequired && b.canGenerateEwb;
+    return secondary + (needsEway ? `<button type="button" class="btn btn-sm btn-primary" data-prep-action="eway">Generate e-way bill</button>` : "") +
+      `<button type="button" class="btn btn-sm ${needsEway ? "" : "btn-primary"}" data-prep-action="post" ${b.canPost ? "" : 'disabled title="Complete the required GST documents before posting"'}>Post sale</button>`;
+  };
+
+  function rowMarkup(b) {
+    return `
+      <tr class="table-click" data-id="${esc(b.id)}" data-status="${esc(b.status)}" data-search="${esc([b.id, b.invoiceNo, b.customerName].filter(Boolean).join(" ").toLowerCase())}">
+        <td><span class="mono">${esc(b.id)}</span>${b.invoiceNo ? `<div class="tiny muted">${esc(b.invoiceNo)}</div>` : ""}</td>
+        <td class="customer"><b>${esc(b.customerName)}</b><small>${b.registered ? esc(b.customerGstin) : "Unregistered"}</small></td>
+        <td>${fmtDate(b.invoiceDate)}</td>
+        ${showRevisions ? `<td class="num">${money(b.sourceTotal)}</td>` : ""}
+        <td class="num strong">${money(b.total)}</td>
+        ${showRevisions ? `<td>${b.aiRevised ? '<span class="pill gold">Revised</span>' : '<span class="muted">—</span>'}</td>` : ""}
+        <td>${statusPill(b.status)}</td>
+        <td class="actions"><div class="btn-row prep-row-actions">
+          ${role === "l2" && b.status === "preparing" && b.canRegenerate ? `<a class="btn btn-sm" href="${billHref(b)}&amp;regenerate=1">AI regenerate</a>` : ""}
+          ${actionMarkup(b)}
+        </div></td>
+      </tr>`;
+  }
+
+  const counts = stats();
   root.innerHTML = `
     <div class="page-head">
       <div>
         <div class="page-title">Bill preparation</div>
-        <div class="page-sub">${showRevisions ? "Unregistered customer bills of ₹1,00,000 or more including GST can be regenerated, with a reason and reviewer." : "Prepare bills and submit them for review."}</div>
+        <div class="page-sub">${role === "l2" ? "Confirm payment in Billing, then approve and post the sale from this list." : "Open a bill to review its status and documents."}</div>
       </div>
       <div class="btn-row">
         <a class="btn" href="#/contacts">${icon("customers")} Contacts</a>
@@ -31,17 +82,15 @@ export async function render(root, ctx) {
     </div>
 
     <div class="kpi-grid ops-metrics">
-      <div class="kpi"><div class="kpi-label">In preparation</div><div class="kpi-value">${preparing.length}</div><div class="kpi-sub">editable drafts</div></div>
-      <div class="kpi"><div class="kpi-label">Needs approval</div><div class="kpi-value">${awaiting.length}</div><div class="kpi-sub">${ctx.state.user.role === "l2" ? "approve in this workspace" : "with Main records"}</div></div>
-      <div class="kpi"><div class="kpi-label">Posted</div><div class="kpi-value">${posted.length}</div><div class="kpi-sub">completed sales</div></div>
-      ${showRevisions ? `<div class="kpi"><div class="kpi-label">AI-assisted</div><div class="kpi-value">${aiCount}</div><div class="kpi-sub">revised drafts</div></div>` : `<div class="kpi"><div class="kpi-label">Approved</div><div class="kpi-value">${all.filter(b => b.status === "approved").length}</div><div class="kpi-sub">ready for documents</div></div>`}
+      <div class="kpi"><div class="kpi-label">In preparation</div><div class="kpi-value" data-prep-count="preparing">${counts.preparing}</div><div class="kpi-sub">editable drafts</div></div>
+      <div class="kpi"><div class="kpi-label">Payment confirmed</div><div class="kpi-value" data-prep-count="confirmed">${counts.confirmed}</div><div class="kpi-sub">unposted bills</div></div>
+      <div class="kpi"><div class="kpi-label">Posted</div><div class="kpi-value" data-prep-count="posted">${counts.posted}</div><div class="kpi-sub">completed sales</div></div>
+      ${showRevisions ? `<div class="kpi"><div class="kpi-label">AI-assisted</div><div class="kpi-value" data-prep-count="revised">${counts.revised}</div><div class="kpi-sub">revised drafts</div></div>` : `<div class="kpi"><div class="kpi-label">Approved</div><div class="kpi-value" data-prep-count="approved">${counts.approved}</div><div class="kpi-sub">ready for documents</div></div>`}
     </div>
-
-    <div class="alert-strip" style="margin-bottom:14px">${icon("info")}<div><b>How the review marker works.</b> An unregistered bill above ₹${(ctx.state.meta?.thresholds?.review || 100000).toLocaleString("en-IN")} is flagged for review. The flag never changes which documents apply — IRN and e-way bill are assessed independently.</div></div>
 
     <div class="card">
       <div class="card-head">
-        <div><div class="card-title">All bills from this workspace</div><div class="card-sub">Drafts, submissions and posted records</div></div>
+        <div><div class="card-title">All bills from this workspace</div><div class="card-sub">Drafts and posted sales</div></div>
         <span class="pill muted" id="prep-count" role="status">${all.length} records</span>
       </div>
       <div class="card-pad ops-record-filters">
@@ -52,35 +101,17 @@ export async function render(root, ctx) {
       </div>
       <p class="card-pad muted" id="prep-no-matches" hidden>No bills match your search and status.</p>
       ${all.length ? `<div class="table-wrap"><table class="table">
-        <thead><tr><th>Bill</th><th>Customer</th><th>Date</th>${showRevisions ? '<th class="num">Original invoice</th>' : ""}<th class="num">Invoice total</th>${showRevisions ? "<th>AI</th>" : ""}<th>Status</th><th></th></tr></thead>
-        <tbody>${all.map(b => `
-          <tr class="table-click" data-id="${esc(b.id)}" data-status="${esc(b.status)}" data-search="${esc([b.id, b.invoiceNo, b.customerName].filter(Boolean).join(" ").toLowerCase())}">
-            <td><span class="mono">${b.id}</span>${b.invoiceNo ? `<div class="tiny muted">${esc(b.invoiceNo)}</div>` : ""}</td>
-            <td class="customer"><b>${esc(b.customerName)}</b><small>${b.registered ? esc(b.customerGstin) : "Unregistered"}</small></td>
-            <td>${fmtDate(b.invoiceDate)}</td>
-            ${showRevisions ? `<td class="num">${money(b.sourceTotal)}</td>` : ""}
-            <td class="num strong">${money(b.total)}</td>
-            ${showRevisions ? `<td>${b.aiRevised ? '<span class="pill gold">Revised</span>' : '<span class="muted">—</span>'}</td>` : ""}
-            <td>${statusPill(b.status)}</td>
-            <td class="actions">
-              ${b.status === "preparing" ? `
-                ${!b.activeRegenerationId ? `<a class="btn btn-sm" href="#/new-bill?id=${b.id}">Edit</a>` : ""}
-                ${ctx.state.user.role === "l2" && b.canRegenerate ? `<button class="btn btn-sm btn-primary" data-regenerate="${b.id}">AI regenerate</button>` : ""}
-                <button class="btn btn-sm" data-open="${b.id}">Open</button>
-                <button class="btn btn-sm btn-primary" data-submit="${b.id}">${ctx.state.user.role === "l2" ? "Approve" : "Submit"}</button>` :
-                `<button class="btn btn-sm" data-open="${b.id}">Open</button>`}
-            </td>
-          </tr>`).join("")}</tbody>
+        <thead><tr><th>Bill</th><th>Customer</th><th>Date</th>${showRevisions ? '<th class="num">Original invoice</th>' : ""}<th class="num">Invoice total</th>${showRevisions ? "<th>AI</th>" : ""}<th>Status</th><th class="actions">Actions</th></tr></thead>
+        <tbody>${all.map(rowMarkup).join("")}</tbody>
       </table></div>` : emptyState("No bills yet", "Create the first original bill to start the workflow.", "preparation")}
-    </div>
-
-    <p class="help-note mt-2">${showRevisions ? "Preview and apply regeneration here, review payment, approve the bill, generate any required e-way bill, then complete the sale. Original snapshots and revision history are retained." : "Submitted bills appear in the review queue for approval, documents and posting."}</p>`;
+    </div>`;
 
   const search = root.querySelector("#prep-search"), status = root.querySelector("#prep-status");
-  const rows = [...root.querySelectorAll("tr[data-id]")];
+  const tbody = root.querySelector("tbody");
   function filterBills() {
     const term = search.value.trim().toLowerCase();
     let visible = 0;
+    const rows = tbody?.rows || [];
     for (const row of rows) {
       row.hidden = (status.value && row.dataset.status !== status.value) || !row.dataset.search.includes(term);
       if (!row.hidden) visible++;
@@ -89,32 +120,69 @@ export async function render(root, ctx) {
     root.querySelector("#prep-no-matches").hidden = !rows.length || visible > 0;
   }
   search.oninput = status.onchange = filterBills;
-  root.querySelectorAll("tr[data-id]").forEach(tr => {
-    tr.onclick = e => { if (!e.target.closest("button, a")) location.hash = billHref(tr.dataset.id); };
-  });
-  root.querySelectorAll("[data-open]").forEach(btn => {
-    btn.onclick = e => { e.stopPropagation(); location.hash = billHref(btn.dataset.open); };
-  });
-  root.querySelectorAll("[data-regenerate]").forEach(btn => {
-    btn.onclick = event => { event.stopPropagation(); location.hash = `${billHref(btn.dataset.regenerate)}${ctx.state.user.role === "l2" ? "&" : "?"}regenerate=1`; };
-  });
-  root.querySelectorAll("[data-submit]").forEach(btn => {
-    btn.onclick = async e => {
-      e.stopPropagation();
-      if (ctx.state.user.role === "l2") { location.hash = billHref(btn.dataset.submit); return; }
-      const ok = await confirmDialog({
-        title: "Submit for review?",
-        message: "The bill will be locked for editing and sent to Main records.",
-        confirmLabel: "Submit",
-        detail: "You can still view it, but changes require Main records to return it."
-      });
-      if (!ok) return;
-      setBusy(btn, true, "Submitting…");
-      try {
-        const res = await post(`/api/bills/${btn.dataset.submit}/submit`);
-        toast("Submitted to Main records", "ok", res.bill.id);
-        location.hash = "#/bills/" + res.bill.id;
-      } catch (err) { toast(err.message, "err"); setBusy(btn, false); }
-    };
+  function updateBill(row, next) {
+    if (!row.isConnected || location.hash !== requestedHash) return;
+    const previous = bills.get(next.id);
+    const updated = { ...previous, ...next };
+    bills.set(next.id, updated);
+    const template = document.createElement("template");
+    template.innerHTML = `<table><tbody>${rowMarkup(updated)}</tbody></table>`;
+    const replacement = template.content.querySelector("tr");
+    row.replaceWith(replacement);
+    if (status.value === previous.status && previous.status !== updated.status) status.value = updated.status;
+    const nextCounts = stats();
+    root.querySelectorAll("[data-prep-count]").forEach(el => { el.textContent = nextCounts[el.dataset.prepCount]; });
+    filterBills();
+    (replacement.querySelector("[data-prep-action]:enabled") || replacement.querySelector("[data-bill-action]")).focus({ preventScroll: true });
+    ctx.refreshMeta?.();
+  }
+
+  tbody?.addEventListener("click", async event => {
+    const row = event.target.closest("tr[data-id]");
+    if (!row || !tbody.contains(row)) return;
+    const button = event.target.closest("button[data-prep-action]");
+    if (!button) {
+      if (!event.target.closest("button, a")) location.hash = row.querySelector("[data-bill-action]").hash;
+      return;
+    }
+    const bill = bills.get(row.dataset.id);
+    if (role !== "l2" || button.disabled || pendingActions.has(bill.id) || !savesSaleOnPrint(bill, role)) return;
+    pendingActions.add(bill.id);
+    const action = button.dataset.prepAction;
+    setBusy(button, true, action === "approve" ? "Approving…" : action === "eway" ? "Loading…" : "Posting…");
+    try {
+      if (action === "approve") {
+        const next = await continueIssuing(bill, "Approved in Bill preparation");
+        updateBill(row, next);
+        toast("Bill approved", "ok", next.invoiceNo);
+      } else if (action === "post") {
+        const confirmed = await confirmDialog({
+          title: "Post sale?",
+          message: `Record ${money2(bill.total)} in the shared Sales Register.`,
+          confirmLabel: "Post sale",
+        });
+        if (!confirmed || !row.isConnected) return;
+        const next = await postPendingSale(bill, role);
+        updateBill(row, next);
+        toast("Sale posted", "ok", next.invoiceNo);
+      } else {
+        const { bill: fresh } = await get(`/api/bills/${encodeURIComponent(bill.id)}`);
+        if (!row.isConnected) return;
+        if (!fresh.canGenerateEwb || fresh.status !== "approved" || !paymentSaved(fresh)) {
+          updateBill(row, fresh);
+          return;
+        }
+        openEwayGeneration(fresh, ctx.state.meta?.transporter, next => updateBill(row, next));
+      }
+    } catch (error) {
+      toast(error.message, "err");
+      if (error.status === 409 && row.isConnected) {
+        const { bill: fresh } = await get(`/api/bills/${encodeURIComponent(bill.id)}`).catch(() => ({}));
+        if (fresh) updateBill(row, fresh);
+      }
+    } finally {
+      pendingActions.delete(bill.id);
+      if (button.isConnected) setBusy(button, false);
+    }
   });
 }

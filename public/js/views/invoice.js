@@ -1,7 +1,7 @@
 /* Printable GST tax invoice with IRN and signed QR. */
 
 import { get } from "../api.js";
-import { savesSaleOnPrint, missingInvoiceDocuments, saveSaleForInvoicePrint } from "../invoice-completion.js";
+import { savesSaleOnPrint, missingInvoiceDocuments, postPendingSale } from "../invoice-completion.js";
 import { printDocument, billingReturnUrl } from "../print-document.js";
 import { ewayBillMarkup } from "./eway-bill.js";
 import {
@@ -41,7 +41,7 @@ export async function render(root, ctx) {
     const button = event.currentTarget;
     button.disabled = true;
     try {
-      const next = await saveSaleForInvoicePrint(b, ctx.state.user.role);
+      const next = await postPendingSale(b, ctx.state.user.role);
       if (next !== b) { await ctx.refreshMeta(); await render(root, ctx); }
       const documents = root.querySelector(".invoice-print-bundle");
       if (!documents) return;

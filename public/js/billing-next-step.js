@@ -11,9 +11,9 @@ export function continuesToDocuments(bill) {
   return Boolean(bill.assessment?.einvRequired || bill.assessment?.ewbRequired);
 }
 
-export async function continueIssuing(bill) {
+export async function continueIssuing(bill, note = "Continued to issuing") {
   const result = await post(`/api/bills/${encodeURIComponent(bill.id)}/approve`, {
-    note: "Continued to issuing",
+    note,
     expectedUpdatedAt: bill.updatedAt,
   });
   return result.bill;

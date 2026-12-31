@@ -6,25 +6,25 @@ export async function mountValueSplit(root, bill, ctx) {
   const desk = root.querySelector(".billing-desk") || root;
   desk.querySelector("[data-value-split]")?.remove();
   if (!bill || !(bill.canSplitValue || bill.dual)) return;
-  const host = document.createElement("section");
+  const host = document.createElement("details");
   host.className = "card card-pad value-split";
   host.dataset.valueSplit = "";
   desk.append(host);
 
   const paint = async () => {
     const { dual } = await get(`/api/bills/${encodeURIComponent(bill.id)}/dual`);
-    host.innerHTML = dual ? applied(dual) : unsplit(bill);
+    host.open = Boolean(dual) || host.open;
+    host.innerHTML = '<summary class="card-title">Value split (optional)</summary>' + (dual ? applied(dual) : unsplit(bill));
     bind(dual);
   };
   const unsplit = b => `
-    <div class="split-head"><b>Value split</b>
-      <span class="tiny muted">Full value ${money(b.total)} · the invoice stays below the e-way threshold</span></div>
+    <div class="split-head mt-1"><span class="tiny muted">Full value ${money(b.total)} · the invoice stays below the e-way threshold</span></div>
     <label class="field"><span>Value to show on the invoice</span>
       <input class="input" id="split-target" inputmode="numeric" value="${b.total}"></label>
     <button class="btn" id="split-analyze">Analyse</button>
     <div id="split-analysis"></div>`;
   const applied = d => `
-    <div class="split-head"><b>Value split</b>${d.state === "pushed"
+    <div class="split-head mt-1">${d.state === "pushed"
       ? `<span class="pill ok">Sales added to main · ${esc(d.mainInvoiceNo || "")}</span>`
       : `<span class="pill warn">Not yet in the sales register</span>`}</div>
     <div class="split-values">
