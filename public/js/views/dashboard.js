@@ -97,7 +97,7 @@ export async function render(root, ctx) {
       </div>
 
       <div class="card dashboard-activity">
-        <div class="card-head"><div class="card-title">Recent activity</div><a class="link" href="#/audit">Audit trail</a></div>
+        <div class="card-head"><div class="card-title">Recent activity</div><a class="link" href="#/reports?tab=audit">Audit trail</a></div>
         <div class="card-pad dashboard-activity-list" style="padding-top:6px" role="region" aria-label="Recent activity entries" tabindex="0">
           ${activityTimeline(summary.activity, { compact: true })}
         </div>

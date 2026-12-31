@@ -134,8 +134,8 @@ export async function render(root, ctx) {
     <section class="owner-section" aria-labelledby="owner-documents">
       <h2 id="owner-documents" class="section-title">Documents and activity</h2>
       <div class="owner-panel-grid">
-        ${ownerPanel("Pending GST documents", documents, { href: "#/documents", link: "Document register" })}
-        ${ownerPanel("Recent activity", history, { href: "#/audit", link: "Audit trail" })}
+        ${ownerPanel("Pending GST documents", documents, { href: "#/bills", link: "Sales register" })}
+        ${ownerPanel("Recent activity", history, { href: "#/reports?tab=audit", link: "Audit trail" })}
       </div>
     </section>
   </div>`;

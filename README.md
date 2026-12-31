@@ -243,9 +243,8 @@ with AES-256-GCM using a local master key in `data/.master-key`, and are never r
 | `#/inventory` | Product master, stock balances, opening counts, adjustments and movement ledger |
 | `#/purchases` | Supplier directory, purchase drafts, receipts and supplier payments |
 | `#/accounts` | Customer receivables, supplier payables, ageing and statements |
-| `#/documents` | IRN/e-way bill register with validity |
 | `#/customers` | Customer master with GSTIN validation |
-| `#/audit` | System audit and GST API call log |
+| `#/reports?tab=audit` | System audit and GST API call log |
 | `#/settings` | Company profile, GST integration, users |
 | `#/invoice/:id` | Printable A4 tax invoice with signed QR |
 
