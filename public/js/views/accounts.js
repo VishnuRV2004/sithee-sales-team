@@ -4,12 +4,16 @@ import { accountsOverview, accountsUrl } from './accounts-overview.js';
 import { option, select, slideWorkspaceTab } from '../operations-ui.js';
 import { latestDocumentFirst } from '../operations-overview.js';
 let active, activeExport;
+export function accountsMarkupFor(role) {
+ return role==='l2' ? accountsMarkup.replace(/<button\b[^>]*data-tab="(?:supplier|expenses)"[^>]*>[^<]*<\/button>/g,'') : accountsMarkup;
+}
 export function closeDialogs(){if(active){active.querySelector('dialog[open]')?.close();active=null}activeExport?.remove();activeExport=null}
 export async function render(root,ctx){
  const requestedHash=location.hash, viewer=ctx.state.user;
- const writable=['l1','admin'].includes(ctx.state.user.role);
+ const customerOnly=viewer.role==='l2';
+ const writable=['l1','l2','admin'].includes(viewer.role);
  const container=document.createElement('div');container.className='accounts-module'+(writable?'':' readonly');container.dataset.workspace='accounts';
- container.innerHTML=accountsMarkup;let db, workspace;
+ container.innerHTML=accountsMarkupFor(viewer.role);let db, workspace;
 let TODAY=(()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`})();
 const day=(offset)=>{const d=new Date(TODAY+'T12:00:00');d.setDate(d.getDate()+offset);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 const cents=value=>{if(!/^(?:\d+)(?:\.\d{1,2})?$/.test(String(value).trim()))throw Error('Enter a positive amount with up to two decimals.');const n=Math.round(Number(value)*100);if(!Number.isSafeInteger(n)||n>1e12)throw Error('Amount is too large.');return n};
@@ -99,12 +103,12 @@ function render(){
  const overviewToolbar=$('#account-overview-toolbar');
  $('#accounts-panel').classList.toggle('main-card', !overview);
  $('#account-overview').hidden=!overview;
- overviewToolbar.hidden=!overview;
+ overviewToolbar.hidden=!overview||customerOnly;
  activeExport.hidden=overview;
  if(overview){
-   overviewToolbar.innerHTML=select('Account type', 'overview-account-type',
+   overviewToolbar.innerHTML=customerOnly?'':select('Account type', 'overview-account-type',
      option('customer', 'Customers', accountType) + option('supplier', 'Suppliers', accountType));
-   $('[name="overview-account-type"]').onchange=event=>{location.hash=accountsUrl(event.target.value,'overview')};
+   if(!customerOnly)$('[name="overview-account-type"]').onchange=event=>{location.hash=accountsUrl(event.target.value,'overview')};
    $('#account-overview').innerHTML=accountsOverview(workspace,accountType);
  }else{
    overviewToolbar.replaceChildren();
@@ -113,7 +117,7 @@ function render(){
  if(overview) return;
  const c=bAll('customer').filter(b=>b.balance>0),s=bAll('supplier').filter(b=>b.balance>0);
  const ex=db.expenses.filter(e=>e.state==='paid'&&e.date.slice(0,7)===TODAY.slice(0,7));
- $('#metrics').innerHTML=`<article class="metric"><div class="metric-label">To receive</div><div class="metric-value num">${money(total(c))}</div><div class="metric-sub">${c.length} customer bills</div></article><article class="metric"><div class="metric-label">To pay</div><div class="metric-value num">${money(total(s))}</div><div class="metric-sub">${s.length} supplier bills</div></article><article class="metric"><div class="metric-label">Expenses this month</div><div class="metric-value num">${money(total(ex,'amount'))}</div><div class="metric-sub">${ex.length} paid expenses</div></article>`;
+ $('#metrics').innerHTML=customerOnly?`<article class="metric"><div class="metric-label">To receive</div><div class="metric-value num">${money(total(c))}</div><div class="metric-sub">${c.length} customer bills</div></article><article class="metric"><div class="metric-label">Past due</div><div class="metric-value num">${money(total(c.filter(b=>daysLate(b.due)>0)))}</div><div class="metric-sub">${c.filter(b=>daysLate(b.due)>0).length} overdue bills</div></article><article class="metric"><div class="metric-label">Money received</div><div class="metric-value num">${money(total(bAll('customer'),'paid'))}</div><div class="metric-sub">All dates</div></article>`:`<article class="metric"><div class="metric-label">To receive</div><div class="metric-value num">${money(total(c))}</div><div class="metric-sub">${c.length} customer bills</div></article><article class="metric"><div class="metric-label">To pay</div><div class="metric-value num">${money(total(s))}</div><div class="metric-sub">${s.length} supplier bills</div></article><article class="metric"><div class="metric-label">Expenses this month</div><div class="metric-value num">${money(total(ex,'amount'))}</div><div class="metric-sub">${ex.length} paid expenses</div></article>`;
  const pend=db.events.filter(e=>e.state==='pending');$('#attention').innerHTML=pend.length?`<div class="attention"><span>${pend.length} cheque pending · <strong>${money(total(pend,'amount'))}</strong></span><button class="link" style="margin-left:auto" data-act="pending">View</button></div>`:'';
  const isExpense=ui.tab==='expenses',isHistory=ui.tab==='payments';
  $('#view-toggle').hidden=isExpense||isHistory;$('#expense-category-filter').hidden=!isExpense;
@@ -203,7 +207,7 @@ const heading=document.getElementById('crumb');heading.setAttribute('role','head
 activeExport=document.createElement('button');activeExport.id='accounts-export';activeExport.className='btn no-print';activeExport.textContent='Export';activeExport.onclick=exportCurrent;
 document.querySelector('.topbar-actions').prepend(activeExport);
 const initialParty=ctx.query.account||ctx.query.id;
-const accountType=ctx.query.type==='supplier'?'supplier':'customer';
+const accountType=!customerOnly&&ctx.query.type==='supplier'?'supplier':'customer';
 const { tab, due, bill }=ctx.query;
 if(tab==='payments'){
  ui.tab='payments';ui.status='all';

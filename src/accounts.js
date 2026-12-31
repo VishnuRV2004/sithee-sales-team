@@ -8,6 +8,23 @@ const purchases = require('./purchases');
 const paymentRows = require('./account-payment-rows');
 const crypto = require('node:crypto');
 
+const customerOnly = user => user?.role === 'l2';
+const unregisteredCustomer = "COALESCE(TRIM(c.gstin),'')='' AND c.is_registered=0";
+function assertAccountScope(type, user, partyId, billIds = []) {
+  if (!customerOnly(user)) return;
+  if (type !== 'customer') throw new HttpError(403, 'Only customer accounts are available in this workspace');
+  if (partyId != null && !get(`SELECT c.id FROM customers c WHERE c.id=? AND ${unregisteredCustomer}`, String(partyId))) {
+    throw new HttpError(404, 'Customer account not found');
+  }
+  for (const id of billIds) {
+    if (!get(`SELECT b.id FROM bills b JOIN customers c ON c.id=b.customer_id
+      WHERE b.id=? AND b.status='posted' AND b.deleted_at IS NULL
+      AND COALESCE(TRIM(b.customer_gstin),'')='' AND ${unregisteredCustomer}`, id)) {
+      throw new HttpError(404, 'Customer bill not found');
+    }
+  }
+}
+
 function dueDate(bill) {
   const override = get('SELECT due_date FROM bill_due_dates WHERE bill_id=?', bill.id);
   if (override) return override.due_date;
@@ -69,8 +86,11 @@ function supplierHeadroom(billId) {
     WHERE a.bill_id=? AND p.party_type='supplier' AND p.state='pending'`, billId).s);
   return Math.max(0, round2(bill.total - credits - legacy - confirmed - pending));
 }
-function customerDocuments(ledger = "official") {
-  return all("SELECT * FROM bills WHERE status='posted' AND deleted_at IS NULL ORDER BY invoice_date,id").map(b => {
+function customerDocuments(ledger = "official", user) {
+  return all(`SELECT b.* FROM bills b ${customerOnly(user) ? 'JOIN customers c ON c.id=b.customer_id' : ''}
+    WHERE b.status='posted' AND b.deleted_at IS NULL
+    ${customerOnly(user) ? `AND COALESCE(TRIM(b.customer_gstin),'')='' AND ${unregisteredCustomer}` : ''}
+    ORDER BY b.invoice_date,b.id`).map(b => {
     const credits = all('SELECT * FROM credit_notes WHERE bill_id=? ORDER BY created_at', b.id);
     const plan = b.payment_plan ? JSON.parse(b.payment_plan) : null;
     const billingReceipts = plan && !plan.needsReview ? plan.parts.filter(p => p.method !== 'credit').map((p, i) => ({
@@ -104,9 +124,10 @@ function supplierDocuments() {
     payments: p.payments, pendingPayments: p.pendingPayments, items: p.items, credits: p.credits, ...aged(p.outstanding, p.due_date)
   }));
 }
-function overview(type = 'customer', ledger = 'official') {
+function overview(type = 'customer', ledger = 'official', user) {
   if (!['customer', 'supplier'].includes(type)) throw new HttpError(400, 'Choose customer or supplier accounts');
-  const documents = (type === 'customer' ? customerDocuments(ledger) : supplierDocuments()).map(document => {
+  assertAccountScope(type, user);
+  const documents = (type === 'customer' ? customerDocuments(ledger, user) : supplierDocuments()).map(document => {
     const pending = round2(document.pendingPayments.reduce((sum, p) => sum + p.amount, 0));
     const entries = [...(document.receipts || document.payments).map(p => ({ date: p.receipt_date || p.payment_date, amount: p.amount })),
       ...document.credits.map(c => ({ date: c.credit_date || c.created_at.slice(0, 10), amount: c.amount }))].sort((a, b) => a.date.localeCompare(b.date));
@@ -118,7 +139,8 @@ function overview(type = 'customer', ledger = 'official') {
     return { ...document, pending, available: Math.max(0, round2(document.outstanding - pending)), closedDate };
   });
   const partyMap = new Map();
-  const masters = type === 'customer' ? all('SELECT id,name,phone,billing_address AS address FROM customers ORDER BY name') : all('SELECT id,name,phone,address FROM suppliers ORDER BY name');
+  const masters = type === 'customer' ? all(`SELECT c.id,c.name,c.phone,c.billing_address AS address FROM customers c
+    ${customerOnly(user) ? `WHERE ${unregisteredCustomer}` : ''} ORDER BY c.name`) : all('SELECT id,name,phone,address FROM suppliers ORDER BY name');
   for (const p of masters) partyMap.set(String(p.id), { id: String(p.id), name: p.name, phone: p.phone || '', address: p.address || '', invoiced: 0, credits: 0, paid: 0, balance: 0, overdue: 0, documents: 0 });
   for (const d of documents) {
     if (!partyMap.has(d.partyId)) partyMap.set(d.partyId, { id: d.partyId, name: d.partyName, invoiced: 0, credits: 0, paid: 0, balance: 0, overdue: 0, documents: 0 });
@@ -135,8 +157,8 @@ function overview(type = 'customer', ledger = 'official') {
   for (const d of documents) if (d.outstanding > 0) ageing[d.bucket] = round2((ageing[d.bucket] || 0) + d.outstanding);
   return { type, parties, documents, totals, ageing };
 }
-function statement(type, id, from, to, ledger = 'official') {
-  const data = overview(type, ledger);
+function statement(type, id, from, to, ledger = 'official', user) {
+  const data = overview(type, ledger, user);
   const party = data.parties.find(p => p.id === String(id));
   if (!party) throw new HttpError(404, 'Account not found');
   if (from) purchases.date(from, 'From date');
@@ -158,6 +180,7 @@ function statement(type, id, from, to, ledger = 'official') {
   return { type, party, documents, entries, opening, closing: balance, from: from || '', to: to || '' };
 }
 function receipt(billId, input, user) {
+  assertAccountScope('customer', user, null, [billId]);
   const amount = round2(stock.number(input.amount, 'Receipt amount', { positive: true }));
   if (amount <= 0) throw new HttpError(400, 'Receipt must be at least 0.01');
   const receiptDate = purchases.date(input.receiptDate || isoDate(), 'Receipt date');
@@ -183,6 +206,7 @@ function receipt(billId, input, user) {
   });
 }
 function setDueDate(billId, input, user) {
+  assertAccountScope('customer', user, null, [billId]);
   const bill = get("SELECT invoice_date FROM bills WHERE id=? AND status='posted' AND deleted_at IS NULL", billId);
   if (!bill) throw new HttpError(404, 'Posted invoice not found');
   const due = purchases.date(input.dueDate, 'Due date');
@@ -252,13 +276,22 @@ function expenses() {
     date: e.expense_date, category: e.category, amount: e.amount, method: e.method, reference: e.reference,
     payee: e.payee, note: e.note, state: e.state, reason: e.reason, actor: e.actor, createdAt: e.created_at, cancelledAt: e.cancelled_at }));
 }
-function workspace() {
-  const customers = overview('customer'), suppliers = overview('supplier');
+function workspace(user) {
+  const customers = overview('customer', 'official', user);
+  if (customerOnly(user)) {
+    const suppliers = { type: 'supplier', parties: [], documents: [], totals: {}, ageing: {} };
+    const parties = new Set(customers.parties.map(p => p.id)), bills = new Set(customers.documents.map(d => d.id));
+    const payments = history(customers, suppliers).filter(p => p.partyType === 'customer' && parties.has(p.partyId)
+      && p.allocations.every(a => bills.has(a.billId)));
+    return { customerOnly: true, customers, suppliers, payments, expenses: [], categories: [], today: isoDate() };
+  }
+  const suppliers = overview('supplier');
   return { customers, customersActual: overview('customer', 'actual'), suppliers, payments: history(customers, suppliers), expenses: expenses(), categories, today: isoDate() };
 }
 function recordPayment(input, user) {
   const type = input.type;
   if (!['customer', 'supplier'].includes(type)) throw new HttpError(400, 'Choose customer or supplier');
+  assertAccountScope(type, user, input.partyId, Array.isArray(input.allocations) ? input.allocations.map(a => a.billId) : []);
   const partyId = String(input.partyId || ''), amount = money(input.amount), requestId = key(input.requestId);
   const paymentDate = purchases.date(input.date, 'Payment date'), method = input.method;
   if (paymentDate > isoDate()) throw new HttpError(400, 'Payment date cannot be in the future');
@@ -317,6 +350,7 @@ function clearPayment(id, input, user) {
   const cleared = purchases.date(input.date, 'Cleared date');
   return transaction(() => {
     const p = payment(id);
+    assertAccountScope(p.partyType, user, p.partyId, p.allocations.map(a => a.billId));
     if (p.state === 'confirmed' && p.settledDate === cleared) return p;
     if (p.state !== 'pending') throw new HttpError(409, 'Only a pending cheque can be cleared');
     if (cleared < p.date || cleared > isoDate()) throw new HttpError(400, 'Cleared date must be between payment date and today');
@@ -335,6 +369,7 @@ function reversePayment(id, input, user) {
   if (!reason) throw new HttpError(400, 'Enter the reversal reason');
   return transaction(() => {
     const p = payment(id);
+    assertAccountScope(p.partyType, user, p.partyId, p.allocations.map(a => a.billId));
     if (p.state === 'reversed') return p;
     run("UPDATE account_payments SET state='reversed',reversal_reason=?,reversed_at=? WHERE id=?", reason, isoNow(), id);
     stock.audit(user, 'Account payment reversed', { id, reason, previousState: p.state });
@@ -343,6 +378,7 @@ function reversePayment(id, input, user) {
 }
 function changeDueDate(type, id, input, user) {
   if (!['customer', 'supplier'].includes(type)) throw new HttpError(400, 'Choose customer or supplier');
+  assertAccountScope(type, user, null, [id]);
   const due = purchases.date(input.dueDate, 'Due date'), reason = text(input.reason, 300);
   if (!reason) throw new HttpError(400, 'Enter a reason');
   return transaction(() => {
@@ -359,6 +395,7 @@ function changeDueDate(type, id, input, user) {
 function creditBill(input, user) {
   const type = input.type;
   if (!['customer', 'supplier'].includes(type)) throw new HttpError(400, 'Choose customer or supplier');
+  assertAccountScope(type, user, input.partyId, [input.billId]);
   const amount = money(input.amount), creditDate = purchases.date(input.date, 'Credit date');
   const reference = text(input.reference, type === 'customer' ? 16 : 100), reason = text(input.reason, 300);
   if (reference.length < 3 || reason.length < 5) throw new HttpError(400, 'Enter a credit reference (at least 3 characters) and reason (at least 5 characters)');

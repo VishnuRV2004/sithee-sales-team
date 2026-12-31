@@ -313,7 +313,7 @@ function registerRoutes(router) {
   }));
   register(router, "GET", "/api/credit-accounts", ["l1", "l2", "l3"], (req, res, ctx) => {
     const ledger = ctx.user.role === "l2" ? "actual" : "official";
-    return { status: 200, body: { ok: true, ledger, data: accounts.overview("customer", ledger) } };
+    return { status: 200, body: { ok: true, ledger, data: accounts.overview("customer", ledger, ctx.user) } };
   });
   register(router, "POST", "/api/bills/:id/receipt", ["l1", "l2"], (req, res, ctx) => ({
     status: 201, body: { ok: true, receipt: accounts.receipt(ctx.params.id, ctx.body, ctx.user), message: "Receipt recorded" }
