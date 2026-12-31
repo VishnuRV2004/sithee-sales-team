@@ -17,16 +17,18 @@ jobs:
       - run: npm run test:accounts
       - run: npm run test:preview
       - run: npm run test:ui
-      - name: Check browser modules
+      - name: Check JavaScript syntax
         run: |
-          node --input-type=module --check < public/js/views/accounts.js
-          node --input-type=module --check < public/js/views/accounts-markup.js
-          node --input-type=module --check < public/js/views/inventory.js
-          node --input-type=module --check < public/js/app.js
-          node --input-type=module --check < public/js/app-version.js
-          node --input-type=module --check < public/js/billing-shortcuts.js
+          find public/js -type f -name '*.js' -print0 | while IFS= read -r -d '' file; do
+            node --input-type=module --check < "$file" || exit 1
+          done
+          find src scripts tests -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0 | while IFS= read -r -d '' file; do
+            node --check "$file" || exit 1
+          done
+          node --check server.js
       - run: npm run test:purchases
       - run: npm run test:sessions
       - run: npm run test:billing
       - run: npm run test:regeneration
       - run: npm run test:api:isolated
+      - run: npm run test:dual

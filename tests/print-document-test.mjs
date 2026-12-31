@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
@@ -93,10 +93,13 @@ function invoiceRoot(decoded, failEway = false) {
 }
 const invoiceContext = role => ({ params: { id: "TXN-3000" }, state: { user: { role }, company: { legalName: "Sithee" }, meta: { states: { "29": "Karnataka" } } } });
 
-test("one print job includes the invoice then e-way bill, waits for both QRs, and resets after printing in both workspaces", async t => {
+beforeEach(t => {
   const previousLocation = globalThis.location;
   globalThis.location = { hash: "#/invoice/TXN-3000" };
   t.after(() => { if (previousLocation === undefined) delete globalThis.location; else globalThis.location = previousLocation; });
+});
+
+test("one print job includes the invoice then e-way bill, waits for both QRs, and resets after printing in both workspaces", async t => {
   for (const role of ["l1", "l2"]) {
     await t.test(role, async t => {
     const decoded = [], bill = invoiceFixture(role), { root, button } = invoiceRoot(decoded);

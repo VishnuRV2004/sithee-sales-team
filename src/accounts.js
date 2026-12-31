@@ -28,7 +28,7 @@ function appliedTotals(b) {
     ? round2(plan.parts.filter(p => p.method !== "credit").reduce((s, p) => s + p.amount, 0)) : 0;
   const d = get("SELECT * FROM bill_dual_values WHERE bill_id=?", b.id);
   const receipts = all("SELECT applied_official,applied_actual FROM customer_receipts WHERE bill_id=?", b.id);
-  const allocs = all("SELECT a.applied_official,a.applied_actual FROM account_allocations a JOIN account_payments p ON p.id=a.payment_id WHERE a.bill_id=? AND p.state<>'reversed'", b.id);
+  const allocs = all("SELECT a.applied_official,a.applied_actual FROM account_allocations a JOIN account_payments p ON p.id=a.payment_id WHERE a.bill_id=? AND p.party_type='customer' AND p.state='confirmed'", b.id);
   const credits = round2(all("SELECT amount FROM credit_notes WHERE bill_id=?", b.id).reduce((s, c) => s + c.amount, 0));
   const sum = (rows, key) => round2(rows.reduce((s, r) => s + Number(r[key] || 0), 0));
   return {
@@ -260,9 +260,15 @@ function recordPayment(input, user) {
     for (const a of allocations) {
       const d = data.documents.find(d => d.id === a.billId && d.partyId === partyId);
       if (!d) throw new HttpError(400, 'Each bill must belong to this exact account');
-      const sides = remaining(appliedTotals(get("SELECT * FROM bills WHERE id=?", a.billId)));
-      if (a.amount > Math.max(sides.official, sides.actual)) throw new HttpError(409, 'An amount exceeds the available bill balance. Refresh the account.');
-      appliedSplits.set(a.billId, allocate(appliedTotals(get("SELECT * FROM bills WHERE id=?", a.billId)), a.amount));
+      if (type === 'supplier') {
+        if (a.amount > d.available) throw new HttpError(409, 'An amount exceeds the available bill balance. Refresh the account.');
+        appliedSplits.set(a.billId, { official: a.amount, actual: 0 });
+      } else {
+        const totals = appliedTotals(get("SELECT * FROM bills WHERE id=?", a.billId));
+        const sides = remaining(totals);
+        if (a.amount > round2(Math.max(sides.official, sides.actual) - d.pending)) throw new HttpError(409, 'An amount exceeds the available bill balance. Refresh the account.');
+        appliedSplits.set(a.billId, allocate(totals, a.amount));
+      }
       if (paymentDate < d.date) throw new HttpError(400, 'Payment date cannot precede the bill date');
     }
     if (reference && get("SELECT id FROM account_payments WHERE party_type=? AND party_id=? AND reference=? COLLATE NOCASE AND state<>'reversed'", type, partyId, reference)) throw new HttpError(409, 'This reference is already recorded for this account');
