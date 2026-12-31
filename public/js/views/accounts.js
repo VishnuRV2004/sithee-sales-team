@@ -94,7 +94,8 @@ function render(){
  const slideStart=previousTab!==selectedTab ? previousTab?.getBoundingClientRect() : null;
  if(slideStart) previousTab.classList.remove('ops-tab-slide');
  container.querySelectorAll('[data-tab]').forEach(el=>{const on=el===selectedTab;el.setAttribute('aria-selected',on);el.tabIndex=on?0:-1});$('#tab-content').setAttribute('aria-labelledby',selectedTab.id);
- for(const selector of ['#metrics','#attention','.toolbar','#filter-box','#account-list-view']) $(selector).hidden=overview;
+ for(const selector of ['#metrics','#attention','.toolbar','#account-list-view']) $(selector).hidden=overview;
+ $('#filter-box').hidden=overview || $('#filter-toggle').getAttribute('aria-expanded')!=='true';
  const overviewToolbar=$('#account-overview-toolbar');
  $('#accounts-panel').classList.toggle('main-card', !overview);
  $('#account-overview').hidden=!overview;
@@ -185,6 +186,12 @@ function openCancelExpense(id){show('Cancel expense','',`<form id="cancel-expens
 
 function resetFilters(){Object.assign(ui,{search:'',status:['payments','expenses'].includes(ui.tab)?'all':'open',from:'',to:'',closedFrom:'',closedTo:'',method:'',category:''});$('#search').value='';['date-from','date-to','closed-from','closed-to','filter-method','filter-category'].forEach(id=>$('#'+id).value='');render()}
 container.addEventListener('click',ev=>{const tab=ev.target.closest('[data-tab]');if(tab){ui.tab=tab.dataset.tab;resetFilters();return}const view=ev.target.closest('[data-view]');if(view){ui.view=view.dataset.view;render();return}const method=ev.target.closest('[data-method]');if(method&&payContext){payContext.method=method.dataset.method;methodFields();return}const el=ev.target.closest('[data-act]');if(!el)return;if(!writable&&['receive','pay','payment','party-payment','clear','reverse','due','creditnote','expense','expense-cancel'].includes(el.dataset.act))return;const id=el.dataset.id;switch(el.dataset.act){case'expense':openExpense();break;case'expense-view':viewExpense(id);break;case'expense-cancel':openCancelExpense(id);break;case'expense-print':printHtml(expenseMarkup(id));break;case'bill-details':showBill(id);break;case'close':modal.close();break;case'receive':openPayment('customer');break;case'pay':openPayment('supplier');break;case'payment':{const b=info(id);openPayment(party(b.partyId).type,b.partyId,b.id);break}case'party-payment':openPayment(party(id).type,id);break;case'ledger':openLedger(id);break;case'receipt':receipt(id);break;case'clear':openClear(id);break;case'reverse':openReverse(id);break;case'due':openDue(id);break;case'creditnote':openCreditNote(id);break;case'export':exportCurrent();break;case'statement-export':exportStatement(id);break;case'statement-print':{const p=party(id);printHtml(`<h1>${esc(p.name)}</h1><p>Sithee · ${p.type==='customer'?'Customer':'Supplier'} statement · All dates</p><p>${esc(p.sourceId)} · ${esc(p.phone)} · Printed ${date(TODAY)}</p>${statementTable(entriesFor(id),p)}<p>Closing outstanding: ${money(total(bAll(p.type).filter(b=>b.partyId===id)))}</p>`);break}case'receipt-print':printHtml($('#receipt-paper').outerHTML);break;case'clearfilters':resetFilters();break;case'pending':ui.tab='payments';resetFilters();ui.status='pending';render();break;}});
+$('#filter-toggle').onclick=event=>{
+  const button=event.currentTarget;
+  const expanded=button.getAttribute('aria-expanded')!=='true';
+  button.setAttribute('aria-expanded',expanded);
+  $('#filter-box').hidden=!expanded;
+};
 $('#search').oninput=()=>{ui.search=$('#search').value;renderList()};$('#status').onchange=()=>{ui.status=$('#status').value;renderList()};for(const [id,key] of [['date-from','from'],['date-to','to'],['closed-from','closedFrom'],['closed-to','closedTo'],['filter-method','method']])$('#'+id).onchange=()=>{ui[key]=$('#'+id).value;renderList()};
 container.querySelector('[role=tablist]').addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const tabs=[...container.querySelectorAll('[data-tab]')];let i=tabs.indexOf(document.activeElement);i=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;tabs[i].click();tabs[i].focus()});
 container.addEventListener('keydown',e=>{if(e.key==='/'&&!modal.open&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();$('#search').focus()}});
