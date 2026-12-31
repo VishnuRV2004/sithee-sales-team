@@ -1,5 +1,5 @@
 import { get, post, put, downloadCsv } from '../api.js';
-import { openModal, fmtDate } from '../ui.js';
+import { filterDisclosure, openModal, fmtDate } from '../ui.js';
 import { esc, icon, toast, money2, qty, field, select, option, tabs, todayISO, canWrite, formModal, bindSearch, exported, simpleEmpty, activityPeriodSelect, workspaceToolbar, renderWorkspace } from '../operations-ui.js';
 import { activityPeriod } from '../operations-overview.js';
 import { draftQuantities, inventoryDashboard, inventoryUrl, movementLabels, reorderShortage, stockStatus } from './inventory-dashboard.js';
@@ -126,9 +126,9 @@ export async function render(root, ctx) {
         <h2>${history ? 'Stock history' : catalogView ? 'Products' : 'Current stock'}</h2>
         <div class="ops-record-filters">
           <label class="field"><span>Find a product</span><input class="input" id="stock-search" type="search" placeholder="${history ? 'Product name' : 'Name, item code or barcode'}"></label>
-          ${history
+          ${catalogView ? '' : filterDisclosure(history
             ? select('Show history for', 'productId', option('', 'All products', productId) + products.map(product => option(product.id, product.name, productId)).join(''))
-            : catalogView ? '' : select('Show', 'status', stockFilters.map(([key, label]) => option(key, label, status)).join(''))}
+            : select('Show', 'status', stockFilters.map(([key, label]) => option(key, label, status)).join('')), Boolean(history ? productId : status))}
         </div>
       </div>
       ${focusProduct ? `<div class="ops-filter-summary"><span>Product: <strong>${esc(focusProduct.name)}</strong></span><a href="${esc(inventoryUrl('stock', { period }))}">Show all products</a></div>` : ''}

@@ -27,6 +27,8 @@ test('Accounts retains Overview, Receivables, payments and the linked collection
   const tabs = [...accountsMarkup.matchAll(/role="tab"[^>]*>([^<]+)<\/button>/g)].map(match => match[1]);
   assert.deepEqual(tabs, ['Overview', 'Receivables', 'Payables', 'Payments', 'Expenses']);
   assert.match(accountsMarkup, /id="tab-overview" aria-selected="true"/);
+  assert.match(accountsMarkup, /id="filter-toggle" aria-expanded="false" aria-controls="filter-box"/);
+  assert.match(accountsMarkup, /id="filter-box" hidden/);
   const customers = {
     documents: [{ id: 'B-1', invoiceNo: 'SN-1', partyName: 'Sample buyer', outstanding: 600, dueDate: '2026-12-20', receipts: [] }],
     parties: [{ id: 1, name: 'Sample buyer', balance: 600, documents: 1 }],
@@ -60,6 +62,8 @@ test('Sales Register renders status navigation and required/generated document b
   assert.equal(requested, '/api/bills?status=approved');
   for (const label of ['All records', 'Awaiting review', 'Approved', 'In preparation', 'Posted', 'IRN active', 'E-way active', 'IRN pending', 'E-way pending']) assert.ok(root.innerHTML.includes(label), label);
   assert.match(root.innerHTML, /href="#\/bills\?status=approved" aria-current="page"/);
+  assert.match(root.innerHTML, /<details class="filter-disclosure" open>/);
+  assert.match(root.innerHTML, /<summary class="btn filter-button">/);
   const issuedRow = root.innerHTML.match(/<tr data-id="B-1"[\s\S]*?<\/tr>/)[0];
   const pendingRow = root.innerHTML.match(/<tr data-id="B-2"[\s\S]*?<\/tr>/)[0];
   assert.match(issuedRow, /Download e-invoice/);

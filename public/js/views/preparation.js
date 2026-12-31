@@ -6,7 +6,7 @@ import { openEwayGeneration } from "../eway-generation.js";
 import { postPendingSale, savesSaleOnPrint } from "../invoice-completion.js";
 import { showRevisionDetails } from "../presentation.js";
 import {
-  esc, money, money2, fmtDate, statusPill, icon, emptyState, confirmDialog, setBusy, toast
+  esc, money, money2, fmtDate, statusPill, icon, emptyState, confirmDialog, filterDisclosure, setBusy, toast
 } from "../ui.js";
 
 export async function render(root, ctx) {
@@ -95,9 +95,9 @@ export async function render(root, ctx) {
       </div>
       <div class="card-pad ops-record-filters">
         <label class="field"><span>Search bills</span><input class="input" type="search" id="prep-search" placeholder="Bill number or customer"></label>
-        <label class="field"><span>Status</span><select class="select" id="prep-status">
+        ${filterDisclosure(`<label class="field"><span>Status</span><select class="select" id="prep-status">
           <option value="">All statuses</option><option value="preparing">In preparation</option><option value="awaiting">Awaiting review</option><option value="approved">Approved</option><option value="posted">Posted</option>
-        </select></label>
+        </select></label>`)}
       </div>
       <p class="card-pad muted" id="prep-no-matches" hidden>No bills match your search and status.</p>
       ${all.length ? `<div class="table-wrap"><table class="table">

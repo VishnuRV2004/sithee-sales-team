@@ -98,6 +98,17 @@ export function icon(name, size = 16, cls = "") {
   return `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 }
 
+export function filterLabel(label = "Filters") {
+  return `${icon("filter")}<span class="filter-label">${esc(label)}</span>`;
+}
+
+export function filterDisclosure(content, open = false) {
+  return `<details class="filter-disclosure"${open ? " open" : ""}>
+    <summary class="btn filter-button">${filterLabel()}</summary>
+    <div class="filter-options">${content}</div>
+  </details>`;
+}
+
 export const STATUS = {
   preparing: { label: "In preparation", cls: "muted", dot: "muted" },
   awaiting: { label: "Awaiting review", cls: "warn", dot: "warn" },

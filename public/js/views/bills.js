@@ -4,7 +4,7 @@ import { get, downloadCsv } from "../api.js";
 import { canContinueIssuing, continuesToDocuments, continueIssuing } from "../billing-next-step.js";
 import { renderWorkspace, tabs, workspaceToolbar } from "../operations-ui.js";
 import {
-  esc, money, fmtDate, statusPill, icon, emptyState, toast, docChip
+  esc, money, fmtDate, statusPill, icon, emptyState, filterDisclosure, toast, docChip
 } from "../ui.js";
 
 const FILTERS = [
@@ -40,9 +40,9 @@ export async function render(root, ctx) {
         </div>
       </div>
 
-      ${workspaceToolbar(tabs(FILTERS.map(filter => ({
+      ${workspaceToolbar(filterDisclosure(tabs(FILTERS.map(filter => ({
         ...filter, href: "#/bills" + (filter.key ? "?status=" + filter.key : "")
-      })), status), `<div class="search">
+      })), status), Boolean(status)), `<div class="search">
         ${icon("search")}
         <input class="input" type="search" id="bill-search" aria-label="Search sales register" placeholder="Search invoice or customer">
       </div><span class="muted" id="result-count" role="status"></span>`)}
