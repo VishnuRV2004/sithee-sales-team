@@ -18,16 +18,22 @@ export async function render(root, ctx) {
     return;
   }
   const b = data.bill;
+  const variant = new URLSearchParams(location.hash.split("?")[1] || "").get("variant") === "actual" && b.dual ? "actual" : "official";
+  const sheet = variant === "actual"
+    ? { ...b, items: b.dual.actualItems, total: b.dual.actualTotal, taxable: b.dual.actualTaxable,
+        discount: b.dual.actualDiscount, cgst: b.dual.actualCgst, sgst: b.dual.actualSgst,
+        igst: b.dual.actualIgst, cess: b.dual.actualCess, roundOff: b.dual.actualRoundOff }
+    : b;
   const c = ctx.state.company;
   const companyName = c.legalName || "Sithee Foods";
   const brand = companyName.replace(/\s+(?:Private Limited|Pvt\.? Ltd\.?)$/i, "");
   const states = ctx.state.meta?.states || {};
   const posted = b.status === "posted";
   const hasIrn = b.irn && b.irnStatus === "ACT";
-  const autoSale = savesSaleOnPrint(b, ctx.state.user.role), missing = missingInvoiceDocuments(b);
+  const autoSale = variant === "official" && savesSaleOnPrint(b, ctx.state.user.role), missing = missingInvoiceDocuments(b);
   const paymentType = paymentTypeLabel(b.paymentPlan?.method);
 
-  const items = b.items.map((it, i) => `
+  const items = sheet.items.map((it, i) => `
     <tr>
       <td>${i + 1}</td>
       <td><b>${esc(it.description)}</b><br><span class="tiny">HSN ${esc(it.hsn)} · ${esc(it.unit)}</span></td>
@@ -67,8 +73,8 @@ export async function render(root, ctx) {
             </div>
           </div>
           <div class="inv-title">
-            <h1>${posted ? "Tax invoice" : "Draft invoice"}</h1>
-            <div class="tagline">${b.igst ? "Inter-state supply" : "Intra-state supply"} · ${taxWords}</div>
+            <h1>${variant === "actual" ? "Tax invoice — full value" : posted ? "Tax invoice" : "Draft invoice"}</h1>
+            <div class="tagline">${b.igst ? "Inter-state supply" : "Intra-state supply"} · ${taxWords}${variant === "actual" ? ` · books value ${money(b.total)}` : b.dual ? ` · full value ${money(b.dual.actualTotal)}` : ""}</div>
             <div class="inv-meta">
               Invoice no. <b>${esc(b.invoiceNo || b.id)}</b><br>
               Dated <b>${fmtDate(b.invoiceDate)}</b><br>
@@ -77,7 +83,7 @@ export async function render(root, ctx) {
           </div>
         </div>
 
-        ${b.ewbNo ? `<section class="inv-eway-summary" aria-label="E-way bill details"><div><span>E-way bill number</span><b>${esc(b.ewbNo)}</b></div><div><span>Generated on (IST)</span><b>${fmtDateTime(b.ewbDt, true)}</b></div><div><span>Valid until (IST)</span><b>${fmtDateTime(b.ewbValidTill, true)}</b></div><div><span>Status</span><b>${b.ewbStatus === "CNL" ? "Cancelled" : b.ewbExpired ? "Expired" : esc(b.ewbStatus === "ACT" ? "Active" : b.ewbStatus || "Unknown")}</b></div></section>` : ""}
+        ${variant === "official" && b.ewbNo ? `<section class="inv-eway-summary" aria-label="E-way bill details"><div><span>E-way bill number</span><b>${esc(b.ewbNo)}</b></div><div><span>Generated on (IST)</span><b>${fmtDateTime(b.ewbDt, true)}</b></div><div><span>Valid until (IST)</span><b>${fmtDateTime(b.ewbValidTill, true)}</b></div><div><span>Status</span><b>${b.ewbStatus === "CNL" ? "Cancelled" : b.ewbExpired ? "Expired" : esc(b.ewbStatus === "ACT" ? "Active" : b.ewbStatus || "Unknown")}</b></div></section>` : ""}
         <div class="inv-parties">
           <div class="party">
             <h4>Sold by (supplier)</h4>
@@ -105,16 +111,17 @@ export async function render(root, ctx) {
         </table>
 
         <div class="inv-totals">
-          <div class="inv-words"><b>Amount in words</b>${esc(amountInWords(b.total))}</div>
+          <div class="inv-words"><b>Amount in words</b>${esc(amountInWords(sheet.total))}</div>
           <div class="inv-sum">
-            <div class="line"><span>Taxable value</span><span>${money2(b.taxable)}</span></div>
-            ${b.cgst ? `<div class="line"><span>CGST</span><span>${money2(b.cgst)}</span></div>` : ""}
-            ${b.sgst ? `<div class="line"><span>SGST</span><span>${money2(b.sgst)}</span></div>` : ""}
-            ${b.igst ? `<div class="line"><span>IGST</span><span>${money2(b.igst)}</span></div>` : ""}
-            ${b.discount ? `<div class="line"><span>Discount</span><span>${money2(b.discount)}</span></div>` : ""}
-            <div class="line"><span>Round-off</span><span>${money2(b.roundOff)}</span></div>
+            <div class="line"><span>Taxable value</span><span>${money2(sheet.taxable)}</span></div>
+            ${b.cgst ? `<div class="line"><span>CGST</span><span>${money2(sheet.cgst)}</span></div>` : ""}
+            ${b.sgst ? `<div class="line"><span>SGST</span><span>${money2(sheet.sgst)}</span></div>` : ""}
+            ${b.igst ? `<div class="line"><span>IGST</span><span>${money2(sheet.igst)}</span></div>` : ""}
+            ${b.discount ? `<div class="line"><span>Discount</span><span>${money2(sheet.discount)}</span></div>` : ""}
+            <div class="line"><span>Round-off</span><span>${money2(sheet.roundOff)}</span></div>
             ${paymentType ? `<div class="line"><span>Payment type</span><span>${esc(paymentType)}</span></div>` : ""}
-            <div class="line grand"><span>Total invoice value</span><span>${money(b.total)}</span></div>
+            <div class="line grand"><span>Total invoice value</span><span>${money(sheet.total)}</span></div>
+            ${variant === "actual" ? `<p class="tiny muted" style="margin-top:.25rem">Full value kept on the customer account. The portal and GST value is ${money(b.total)}.</p>` : ""}
           </div>
         </div>
 
@@ -127,7 +134,7 @@ export async function render(root, ctx) {
             ${b.paymentPlan ? `<br>Payment allocation: ${b.paymentPlan.parts.map(p => `${esc(p.method.toUpperCase())} ${money2(p.amount)}${p.reference ? " (" + esc(p.reference) + ")" : ""}`).join(" · ")}` : ""}
             ${b.paymentPlan?.cashReceived !== undefined ? `<br>Cash received: ${money2(b.paymentPlan.cashReceived)} · Change: ${money2(b.paymentPlan.cashChange)}` : ""}
           </div>
-          ${hasIrn || b.assessment.einvRequired ? `<div class="inv-qr">
+          ${variant === "official" && (hasIrn || b.assessment.einvRequired) ? `<div class="inv-qr">
             ${hasIrn ? `<img src="/api/bills/${b.id}/qr.svg" alt="GST e-invoice signed QR">
               <small>Signed QR — verify at einvoice1.gst.gov.in</small>` : `<div class="tiny muted" style="width:130px;padding:40px 8px;text-align:center">Signed QR is added when the IRN is generated.</div>`}
           </div>` : ""}
@@ -138,7 +145,7 @@ export async function render(root, ctx) {
           </div>
         </div>
 
-        ${hasIrn ? `<div class="inv-note">
+        ${variant === "official" && hasIrn ? `<div class="inv-note">
           <b>e-Invoice details:</b> IRN <span class="mono">${esc(b.irn)}</span> · Ack no. <span class="mono">${esc(b.ackNo)}</span> · Ack dt ${esc(b.ackDt)}<br>
           This is a computer-generated invoice. IRN is obtained from the GSTN Invoice Registration Portal and the signed QR is embedded.
         </div>` : b.assessment.einvRequired ? `<div class="inv-note">This invoice is not yet registered with the IRP. IRN and signed QR are added after generation.</div>` : ""}
