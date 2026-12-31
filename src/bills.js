@@ -17,7 +17,7 @@ const BILL_FIELDS = `id, invoice_no, invoice_date, customer_id, customer_name, c
   return_reason, irn, ack_no, ack_dt, irn_status, signed_invoice, signed_qr, irn_payload, irn_response,
   ewb_no, ewb_dt, ewb_valid_till, ewb_payload, ewb_response, ewb_status, transporter, dispatch_from, ship_to,
   payment_terms, notes, original_file, fy, created_by, created_at, updated_at, posted_at,
-  created_role, original_snapshot, active_regeneration_id, payment_plan, edit_session, deleted_at, deleted_by, deletion_reason, deleted_stock_ref`;
+  created_role, original_snapshot, active_regeneration_id, payment_plan, edit_session, deleted_at, deleted_by, deletion_reason, deleted_stock_ref, dual_state`;
 
 const REGENERATION_THRESHOLD = 100000;
 
@@ -152,6 +152,10 @@ function serialize(row, ctx = {}) {
     canRegenerate: createdRole === "l2" && row.status === "preparing" && row.total >= REGENERATION_THRESHOLD &&
       !row.customer_gstin && !get("SELECT gstin FROM customers WHERE id=?", row.customer_id)?.gstin &&
       !row.active_regeneration_id && !row.invoice_no && !row.irn && !row.ewb_no,
+    dual: require("./dual-value").summary(row),
+    canSplitValue: createdRole === "l2" && !row.customer_gstin && ["preparing", "posted"].includes(row.status) &&
+      !row.irn && !(row.ewb_no && row.ewb_status !== "CNL") && !row.deleted_at &&
+      !get("SELECT id FROM credit_notes WHERE bill_id=? LIMIT 1", row.id),
     aiRevised: !!row.ai_revised,
     aiReason: row.ai_reason,
     aiReviewer: row.ai_reviewer,
@@ -215,7 +219,9 @@ function serializeList(rows, ctx) {
       taxTotal: s.taxTotal, roundOff: s.roundOff, total: s.total, sourceValue: s.sourceValue,
       sourceTotal: s.originalBill?.total ?? s.total, createdRole: s.createdRole,
       canRegenerate: s.canRegenerate, activeRegenerationId: s.activeRegenerationId,
-      aiRevised: s.aiRevised, status: s.status, approved: s.approved, returnReason: s.returnReason,
+      aiRevised: s.aiRevised,
+      dualState: s.dual?.state || null, pushedAt: s.dual?.pushedAt || null,
+      status: s.status, approved: s.approved, returnReason: s.returnReason,
       irn: s.irn, irnStatus: s.irnStatus, ewbNo: s.ewbNo, ewbStatus: s.ewbStatus, ewbValidTill: s.ewbValidTill, ewbExpired: s.ewbExpired,
       creditNoteTotal: s.creditNoteTotal, netTotal: s.netTotal, assessment: s.assessment,
       canPost: s.canPost, canGenerateIrn: s.canGenerateIrn, canGenerateEwb: s.canGenerateEwb,
@@ -710,5 +716,5 @@ module.exports = {
   createBill, updateBill, submitBill, approveBill, returnBill, assertLogin2Bill, assertBillingOwner,
   generateIrnFor, generateEwbFor, cancelIrnFor, cancelEwbFor, extendEwbFor, updateTransporterFor,
   postBill, addToSales, addCreditNote, generateCreditNoteIrn, creditNotes, history,
-  validateTransporter
+  validateTransporter, requireReviewedPayment
 };
