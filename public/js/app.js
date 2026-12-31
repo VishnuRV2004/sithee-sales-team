@@ -12,7 +12,7 @@ import * as newBill from "./views/new-bill.js";
 import * as billing from "./views/billing.js";
 import * as owner from "./views/owner.js";
 import * as reports from "./views/reports.js";
-import * as customers from "./views/customers.js";
+import * as contacts from "./views/contacts.js";
 import * as documents from "./views/documents.js";
 import * as audit from "./views/audit.js";
 import * as settings from "./views/settings.js";
@@ -43,7 +43,7 @@ const routes = [
   { pattern: /^\/purchases$/, view: "purchases", title: "Purchases", roles: ["l1", "l3", "admin"] },
   { pattern: /^\/accounts$/, view: "accounts", title: "Accounts", roles: ["l1", "l3", "admin"] },
   { pattern: /^\/documents$/, view: "documents", title: "Documents", roles: ["l1", "l3", "admin"] },
-  { pattern: /^\/customers$/, view: "customers", title: "Customers", roles: ["l1", "l2", "l3", "admin"] },
+  { pattern: /^\/contacts$/, view: "contacts", title: "Contacts", roles: ["l1", "l2", "l3", "admin"] },
   { pattern: /^\/audit$/, view: "audit", title: "Audit trail", roles: ["l1", "l3", "admin"] },
   { pattern: /^\/settings$/, view: "settings", title: "Settings", roles: ["l1", "admin"] },
   { pattern: /^\/invoice\/([^/]+)$/, view: "invoice", title: "Invoice", roles: ["l1", "l2", "l3", "admin"], bare: true },
@@ -56,7 +56,7 @@ const navFor = {
     { label: "New bill", icon: "plus", href: "#/new-bill" },
     { label: "Sales register", icon: "register", href: "#/bills" },
     { label: "Documents", icon: "documents", href: "#/documents" },
-    { label: "Customers", icon: "customers", href: "#/customers" },
+    { label: "Contacts", icon: "customers", href: "#/contacts" },
     { label: "Inventory", icon: "building", href: "#/inventory" },
     { label: "Purchases", icon: "truck", href: "#/purchases" },
     { label: "Accounts", icon: "bank", href: "#/accounts" },
@@ -67,13 +67,13 @@ const navFor = {
     { label: "Inventory", icon: "building", href: "#/inventory" },
     { label: "Bill preparation", icon: "preparation", href: "#/preparation", count: "preparing" },
     { label: "New bill", icon: "plus", href: "#/new-bill" },
-    { label: "Customers", icon: "customers", href: "#/customers" },
+    { label: "Contacts", icon: "customers", href: "#/contacts" },
     { label: "Sales register", icon: "register", href: "#/bills" }
   ],
   l3: [
     { label: "Owner dashboard", icon: "owner", href: "#/owner" },
     { label: "Sales register", icon: "register", href: "#/bills" },
-    { label: "Customers", icon: "customers", href: "#/customers" },
+    { label: "Contacts", icon: "customers", href: "#/contacts" },
     { label: "Inventory", icon: "building", href: "#/inventory" },
     { label: "Purchases", icon: "truck", href: "#/purchases" },
     { label: "Accounts", icon: "bank", href: "#/accounts" },
@@ -84,7 +84,7 @@ navFor.admin = navFor.l1;
 
 const viewModules = {
   dashboard, bills, bill: billDetail, preparation, "new-bill": newBill,
-  owner, reports, customers, documents, audit, settings, invoice, ewayBill, inventory, purchases, accounts
+  owner, reports, contacts, documents, audit, settings, invoice, ewayBill, inventory, purchases, accounts
 };
 
 const $ = id => document.getElementById(id);
@@ -98,7 +98,17 @@ function applyTheme() {
 }
 applyTheme();
 document.addEventListener("keydown", event => {
-  if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || !document.body.classList.contains("billing-focus")) return;
+  if (event.defaultPrevented || event.isComposing || !document.body.classList.contains("billing-focus")) return;
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "p") {
+    const desk = $("view").querySelector(".billing-desk");
+    if (!desk) return;
+    event.preventDefault();
+    if (event.repeat || desk.querySelector("dialog[open]:not(#billing-print-area), .billing-overlay:not([hidden])") || $("modal-root").children.length) return;
+    const printButton = desk.querySelector("#billing-print-area").open ? "#billing-preview-print" : "#billing-print";
+    desk.querySelector(printButton).click();
+    return;
+  }
+  if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
   if (document.querySelector("dialog[open], .billing-overlay:not([hidden])") || $("modal-root").children.length) return;
   const search = document.getElementById("billing-product-search");
@@ -215,7 +225,8 @@ function sidebarItems() {
     const saved = JSON.parse(localStorage.getItem(sidebarKey()));
     if (Array.isArray(saved)) {
       for (const preference of saved) {
-        const item = remaining.get(preference?.href);
+        const href = preference?.href === "#/customers" ? "#/contacts" : preference?.href;
+        const item = remaining.get(href);
         if (!item) continue;
         ordered.push({ ...item, visible: preference.visible !== false });
         remaining.delete(item.href);
@@ -368,6 +379,12 @@ $("login-form").addEventListener("submit", async e => {
       password: $("login-pass").value
     });
     $("login-pass").value = "";
+    const entryUrl = new URL(location.href);
+    if (entryUrl.searchParams.has("stock-sign-in")) {
+      entryUrl.searchParams.delete("stock-sign-in");
+      history.replaceState(null, "", entryUrl);
+      $("login-help").textContent = "Use your workspace credentials.";
+    }
     await bootApp(res.user);
   } catch (err) {
     const el = $("login-error");
@@ -407,6 +424,10 @@ async function route() {
   purchases.closeDialogs();
   accounts.closeDialogs();
   const { path, query } = parseHash();
+  if (path === "/customers" || (path === "/purchases" && query.tab === "suppliers")) {
+    location.replace(path === "/customers" ? "#/contacts" : "#/contacts?tab=suppliers");
+    return;
+  }
   const match = routes.find(r => r.pattern.test(path));
   document.body.classList.toggle("accounts-page", match?.view === "accounts");
   const purchasePage = match?.view === "purchases" && match.roles.includes(state.user.role);
@@ -457,6 +478,11 @@ window.addEventListener("hashchange", () => { if (state.user) route(); });
 
 /* ---------------- boot ---------------- */
 (async function boot() {
+  if (new URLSearchParams(location.search).get("stock-sign-in") === "1") {
+    $("login-help").textContent = "Sign in to Main records to update stock for the selected product.";
+    showLogin();
+    return;
+  }
   try {
     const me = await api("/api/auth/me");
     await bootApp(me.user);

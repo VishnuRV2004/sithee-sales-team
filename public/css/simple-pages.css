@@ -514,3 +514,55 @@ body:has([data-workspace="inventory"]) input[type="number"]::-webkit-outer-spin-
 @container (max-width: 355px) {
   .owner-attention-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.report-tax-month + .report-tax-month { border-top: 1px solid var(--border); }
+.report-tax-summary {
+  display: grid; grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr)) max-content;
+  align-items: center; gap: 10px 20px; padding: 13px 16px; list-style: none; cursor: pointer;
+}
+.report-tax-summary::-webkit-details-marker { display: none; }
+.report-tax-summary > span { display: grid; gap: 3px; min-width: 0; }
+.report-tax-summary small { font-size: 12px; color: var(--ink-2); }
+.report-tax-summary strong, .report-tax-details dd {
+  font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.report-tax-summary > .report-tax-toggle {
+  display: flex; align-items: center; gap: 5px; justify-self: end;
+  color: var(--accent); font-size: 12px; font-weight: 600;
+}
+.report-tax-month[open] .report-tax-toggle svg { transform: rotate(90deg); }
+.report-tax-details { padding: 15px 16px 17px; border-top: 1px solid var(--border); }
+.report-tax-details .ops-record-totals {
+  grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; padding: 0;
+}
+.report-tax-details .ops-record-totals > div {
+  padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px;
+}
+@container (max-width: 580px) {
+  .report-tax-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .report-tax-summary > .report-tax-toggle { grid-area: 1 / 2; }
+  .report-tax-details .ops-record-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 340px) {
+  .report-tax-details .ops-record-totals { grid-template-columns: minmax(0, 1fr); }
+}
+
+.stock-adjust-balances { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 16px; }
+.stock-adjust-balances > div { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.stock-adjust-balances dt, .stock-adjust-purchase > span { color: var(--ink-2); font-size: 13px; }
+.stock-adjust-balances dd { margin: 2px 0 0; font-weight: 650; overflow-wrap: anywhere; }
+.stock-adjust-dialog [hidden] { display: none; }
+.stock-adjust-purchase { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 16px; }
+.stock-adjust-purchase .btn { min-height: 36px; }
+
+.supplier-record { align-items: center; padding: 12px 18px; }
+.supplier-record .ops-record-actions .btn-row { gap: 10px; }
+.supplier-record .ops-record-actions .btn { min-height: 36px; min-width: 104px; padding: 6px 10px; }
+
+.simple-dialog .supplier-tax { margin-top: 16px; }
+.simple-dialog .supplier-tax .form-grid { margin-top: 12px; }
+
+.inventory-action-heading { text-align: right; }
+.inventory-movement-details { margin-top: 5px; font-size: 12px; color: var(--ink-2); }
+.inventory-movement-details summary { cursor: pointer; }
+.inventory-movement-details p { overflow-wrap: anywhere; }

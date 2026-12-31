@@ -216,7 +216,7 @@ function serializeList(rows, ctx) {
       sourceTotal: s.originalBill?.total ?? s.total, createdRole: s.createdRole,
       canRegenerate: s.canRegenerate, activeRegenerationId: s.activeRegenerationId,
       aiRevised: s.aiRevised, status: s.status, approved: s.approved, returnReason: s.returnReason,
-      irn: s.irn, irnStatus: s.irnStatus, ewbNo: s.ewbNo, ewbStatus: s.ewbStatus, ewbValidTill: s.ewbValidTill,
+      irn: s.irn, irnStatus: s.irnStatus, ewbNo: s.ewbNo, ewbStatus: s.ewbStatus, ewbValidTill: s.ewbValidTill, ewbExpired: s.ewbExpired,
       creditNoteTotal: s.creditNoteTotal, netTotal: s.netTotal, assessment: s.assessment,
       canPost: s.canPost, canGenerateIrn: s.canGenerateIrn, canGenerateEwb: s.canGenerateEwb,
       updatedAt: s.updatedAt, postedAt: s.postedAt, paymentTerms: s.paymentTerms

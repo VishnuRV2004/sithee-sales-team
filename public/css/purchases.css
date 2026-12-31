@@ -213,7 +213,7 @@ body.purchase-module {
   input[type="number"] { appearance:textfield; -moz-appearance:textfield; }
   input[type="number"]::-webkit-inner-spin-button,
   input[type="number"]::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
-  .purchase-entry-fullscreen .purchase-lines { flex:1; min-height:0; overflow:hidden; }
+  .purchase-entry-fullscreen .purchase-lines { flex:1; min-height:0; overflow:auto; }
   .purchase-entry-fullscreen .purchase-line {
     display:grid; grid-template-columns:minmax(180px,2fr) minmax(80px,.7fr) minmax(120px,1fr) 72px 110px;
     gap:10px; align-items:end; padding:8px 10px; margin:0 0 6px; border-radius:8px;
@@ -281,3 +281,8 @@ body.purchase-module {
     .purchase-entry-fullscreen .modal-foot { padding:7px 10px; min-height:48px; }
   }
 }
+
+.purchase-rate-cell { min-width: 0; }
+.purchase-dialog .purchase-gst-check { display: flex; align-items: center; gap: 5px; margin-top: 4px; }
+.purchase-gst-check input { accent-color: var(--accent); }
+.purchase-dialog [data-line-before-tax]:empty { display: none; }

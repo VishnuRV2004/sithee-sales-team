@@ -207,16 +207,19 @@ function inventoryReport({ inventory, movements }) {
 
 function gstReport(months) {
   const total = key => months.reduce((sum, month) => sum + Number(month[key] || 0), 0);
-  const rows = months.map(month => reportRow(month.label, {
-    meta: count(month.invoices, 'posted bill'),
-    facts: [['Bill total', money2(month.total)], ['Tax on the bills', money2(month.cgst + month.sgst + month.igst)]],
-    details: rowDetails('See tax details', reportFacts([
-      ['Value before tax', money2(month.taxable)], ['CGST', money2(month.cgst)], ['SGST', money2(month.sgst)],
-      ['IGST', money2(month.igst)], ['Cess', money2(month.cess)], ['Credit notes', money2(month.creditNotes)],
-      ['Bill value after credit notes', money2(month.net)],
-      ['Registered customer bills', qty(month.b2b)], ['Retail customer bills', qty(month.b2c)]
-    ]))
-  }));
+  const rows = months.map(month => `<details class="report-tax-month">
+    <summary class="report-tax-summary">
+      <span><strong>${esc(month.label)}</strong><small>${count(month.invoices, 'posted bill')}</small></span>
+      <span><small>Bill total</small><strong>${money2(month.total)}</strong></span>
+      <span><small>Tax on the bills</small><strong>${money2(month.cgst + month.sgst + month.igst)}</strong></span>
+      <span class="report-tax-toggle">${icon('chevron', 14)} Tax details</span>
+    </summary>
+    <div class="report-tax-details">${reportFacts([
+      ['Value before tax', money2(month.taxable)], ['Credit notes', money2(month.creditNotes)], ['Bill value after credit notes', money2(month.net)],
+      ['CGST', money2(month.cgst)], ['SGST', money2(month.sgst)], ['IGST', money2(month.igst)],
+      ['Cess', money2(month.cess)], ['Registered customer bills', qty(month.b2b)], ['Retail customer bills', qty(month.b2c)]
+    ])}</div>
+  </details>`);
   return `<div class="kpi-grid ops-metrics">
     ${kpi('Bill totals', money2(total('total')), 'Including GST')}
     ${kpi('Tax on the bills', money2(total('cgst') + total('sgst') + total('igst')), 'Credit notes shown separately')}
@@ -229,6 +232,14 @@ export async function render(root, ctx) {
   const active = reportTabs.find(report => report.key === ctx.query.tab) || reportTabs[0];
   const { key: tab, exportType } = active;
   const from = ctx.query.from || '', to = ctx.query.to || '', month = ctx.query.month || '';
+  // Earlier This year links stored January without the day.
+  if (/^[0-9]{4}-01$/.test(from)) {
+    const repaired = new URLSearchParams(ctx.query);
+    repaired.set('from', from + '-01');
+    location.replace('#/reports?' + repaired);
+    return;
+  }
+
   const dates = { ...(from && { from }), ...(to && { to }) };
   const query = new URLSearchParams(dates);
   const gst = tab === 'gst', overview = tab === 'overview';

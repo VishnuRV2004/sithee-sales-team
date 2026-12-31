@@ -2,7 +2,7 @@ import { get, post, put, downloadCsv } from '../api.js';
 import { openModal, fmtDate } from '../ui.js';
 import { esc, icon, toast, money2, qty, field, select, option, tabs, todayISO, canWrite, formModal, bindSearch, exported, simpleEmpty, activityPeriodSelect, workspaceToolbar, renderWorkspace } from '../operations-ui.js';
 import { activityPeriod } from '../operations-overview.js';
-import { draftQuantities, inventoryDashboard, inventoryUrl, reorderShortage, stockStatus } from './inventory-dashboard.js';
+import { draftQuantities, inventoryDashboard, inventoryUrl, movementLabels, reorderShortage, stockStatus } from './inventory-dashboard.js';
 
 const stockFilters = [
   ['', 'All products'], ['tracked', 'Stock counted'], ['low', 'Low stock'],
@@ -35,21 +35,36 @@ function catalogRecord(product, writable) {
   </tr>`;
 }
 
-function stockRecord(product, writable, purchaseLink = '') {
-  const id = esc(product.id);
+function stockAction(product, writable, period, focused = false) {
+  const needsStock = !product.tracked || product.quantity <= 0 || product.low_stock;
+  if (writable) {
+    const label = !product.tracked ? 'Set starting stock' : needsStock ? 'Add stock' : 'Update stock';
+    return `<button type="button" class="btn btn-primary" data-adjust="${esc(product.id)}">${label}</button>`;
+  }
+  if (!focused && !needsStock) return '';
+  const destination = inventoryUrl('stock', { period, productId: product.id });
+  return `<a class="btn" href="?stock-sign-in=1${esc(destination)}&amp;focus=stock-action" target="_blank" rel="noopener">Add stock in Main records</a>`;
+}
+
+function stockRecord(product, writable, period, focusProduct, purchaseLink) {
   const [status, tone] = stockStatus(product);
+  const focused = product.id === focusProduct?.id;
   return `<tr data-search-card>
     ${productCell(product)}
     <td class="inventory-stock-status"><span class="pill ${tone}">${status}</span></td>
     <td class="inventory-stock-number">${product.tracked ? qty(product.quantity) : '—'} ${esc(product.unit)}</td>
     <td class="inventory-stock-number">${money2(product.rate)}</td>
-    <td><div class="inventory-stock-actions">${writable ? `<button type="button" class="btn btn-primary" data-adjust="${id}">${product.tracked ? 'Add or remove stock' : 'Set starting stock'}</button>` : ''}${purchaseLink}</div></td>
+    <td><div class="inventory-stock-actions">${stockAction(product, writable, period, focused)}${focused ? purchaseLink : ''}</div></td>
   </tr>`;
 }
 
 function movementRecord(movement) {
   return `<tr data-search-card>
-    <td><strong>${esc(movement.product_name)}</strong></td>
+    <td><strong>${esc(movement.product_name)}</strong>
+      <p class="inventory-product-code">${esc(movementLabels[movement.kind] || movement.kind)}${movement.reference ? ' · ' + esc(movement.reference) : ''}</p>
+      <details class="inventory-movement-details"><summary>Movement details</summary>
+        <p>Unit cost ${money2(movement.unit_cost)}</p>${movement.reason ? `<p>${esc(movement.reason)}</p>` : ''}
+      </details></td>
     <td class="inventory-stock-number"><time datetime="${esc(movement.movement_date)}">${fmtDate(movement.movement_date)}</time></td>
     <td class="inventory-stock-number">${movement.quantity > 0 ? '+' : '−'}${qty(Math.abs(movement.quantity))} ${esc(movement.unit)}</td>
     <td class="inventory-stock-number">${qty(movement.balance)} ${esc(movement.unit)}</td>
@@ -82,7 +97,7 @@ export async function render(root, ctx) {
     const drafts = countedDrafts.get(focusProduct.id) || 0;
     const shortage = reorderShortage(focusProduct, drafts);
     if (shortage > 0 || !drafts) {
-      const request = new URLSearchParams({ tab: 'bills', buyProduct: focusProduct.id, buyQuantity: Math.min(1000000, shortage > 0 ? shortage : 1) });
+      const request = new URLSearchParams({ tab: 'bills', buyProduct: focusProduct.id, buyQuantity: Math.min(1000000, shortage > 0 ? shortage : 1), openPurchase: '1' });
       purchaseLink = `<a class="btn" href="#/purchases?${esc(request.toString())}">Prepare reorder</a>`;
     }
   }
@@ -123,8 +138,8 @@ export async function render(root, ctx) {
             <tbody>${data.movements.map(movementRecord).join('')}</tbody>
           </table></div>` : simpleEmpty('No stock changes in this period', 'Choose another period or product.')
         : stockProducts.length ? `<div class="inventory-stock-scroll" role="region" aria-label="Stock levels" tabindex="0"><table class="inventory-stock-table">
-            <thead><tr><th scope="col">Product</th><th scope="col">Status</th><th scope="col">In stock</th><th scope="col">Selling price (before GST)</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-            <tbody>${stockProducts.map(product => stockRecord(product, writable, purchaseLink)).join('')}</tbody>
+            <thead><tr><th scope="col">Product</th><th scope="col">Status</th><th scope="col">In stock</th><th scope="col">Selling price (before GST)</th><th scope="col" class="inventory-action-heading">Actions</th></tr></thead>
+            <tbody>${stockProducts.map(product => stockRecord(product, writable, period, focusProduct, purchaseLink)).join('')}</tbody>
           </table></div>`
           : (status ? simpleEmpty('No products match this filter', 'Choose another stock status.') : simpleEmpty('No products yet', writable ? 'Add products from the Products tab.' : 'Products will appear here when they are added.'))}
       ${history && data.movements.length === 1000 ? '<p class="simple-help">Showing the latest 1,000 matching changes.</p>' : ''}
@@ -156,9 +171,10 @@ export async function render(root, ctx) {
       body: `<span class="pill ${tone}">${status}</span>${product.description ? `<p class="inventory-product-description">${esc(product.description)}</p>` : ''}
         <dl class="inventory-product-facts">${values.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
         <a class="btn" href="${esc(inventoryUrl('movements', { period, productId: product.id }))}">Stock history</a>`,
-      footer: `<button type="button" class="btn" data-close>Close</button>${writable ? '<button type="button" class="btn" data-level>Low-stock warning</button><button type="button" class="btn btn-primary" data-edit>Edit product</button>' : ''}`,
+      footer: `<button type="button" class="btn" data-close>Close</button>${writable ? '<button type="button" class="btn" data-level>Low-stock warning</button><button type="button" class="btn btn-primary" data-edit>Edit product</button>' : ''}${stockAction(product, writable, period, true)}`,
       onClose: () => { if (previousFocus?.isConnected) previousFocus.focus(); }
     });
+    modal.querySelector('[data-adjust]')?.addEventListener('click', () => { close(); stockForm(product); });
     modal.querySelector('[data-edit]')?.addEventListener('click', () => { close(); productForm(product); });
     modal.querySelector('[data-level]')?.addEventListener('click', () => { close(); warningForm(product); });
     modal.addEventListener('keydown', event => {
@@ -237,11 +253,42 @@ export async function render(root, ctx) {
     }
   }
   root.querySelectorAll('[data-adjust]').forEach(button => button.onclick = () => {
-    const product = products.find(product => product.id === Number(button.dataset.adjust));
-    formModal({ title: `Update stock · ${product.name}`, submit: 'Save changes',
-      body: `<p class="simple-form-help">${product.tracked ? 'Current stock: ' + qty(product.quantity) + ' ' + esc(product.unit) : 'Enter the current stock quantity.'}</p><div class="form-grid">${select('Stock action', 'mode', `${!product.tracked ? option('opening', 'Opening stock', 'opening') : ''}${option('add', 'Add stock')}${option('remove', 'Remove stock')}`)}${field('Quantity (' + product.unit + ')', 'quantity', '', 'number', 'min="0.001" step="0.001" required')}${field('Unit cost before GST (₹)', 'unitCost', product.average_cost || 0, 'number', 'min="0" step="0.01" required')}${field('Reason (optional)', 'reason', '', 'text', 'maxlength="300"')}</div><p class="simple-form-help">Stock removals use the current average cost.</p>`,
-      onSubmit: async values => { await post(`/api/inventory/${product.id}/adjust`, values); toast('Stock updated'); await refresh(); } });
+    stockForm(products.find(product => product.id === Number(button.dataset.adjust)));
   });
+  if (writable && focusProduct && ctx.query.focus === 'stock-action') {
+    root.querySelector('[data-adjust]')?.focus({ preventScroll: true });
+  }
+
+  function stockForm(product) {
+    const stockOptions = (product.tracked ? '' : option('opening', 'Opening stock')) + option('add', 'Add stock')
+      + (product.quantity > 0 ? option('remove', 'Remove stock') : '');
+    const modal = formModal({ title: `Update stock · ${product.name}`, size: 'stock-adjust-dialog', submit: 'Save stock change',
+      body: `<dl class="stock-adjust-balances"><div><dt>Current stock</dt><dd>${product.tracked ? `${qty(product.quantity)} ${esc(product.unit)}` : 'Not counted'}</dd></div><div><dt>Stock after update</dt><dd data-stock-after aria-live="polite">—</dd></div></dl>
+        <div class="form-grid">${select('Stock action', 'mode', stockOptions)}${field('Quantity (' + product.unit + ')', 'quantity', '', 'number', 'min="0.001" max="1000000" step="0.001" required')}${field('Unit cost before GST (₹)', 'unitCost', product.average_cost || 0, 'number', 'min="0" step="0.01" required')}${field('Reason (optional)', 'reason', '', 'text', 'maxlength="300"')}</div>
+        <p class="simple-form-help" data-stock-cost-help hidden>Stock removals use the current average cost.</p>
+        <div class="stock-adjust-purchase"><a class="btn" data-stock-purchase href="#/purchases">Record supplier purchase ${icon('arrowRight')}</a><span>Receive the purchase to add it to stock and record the supplier balance.</span></div>`,
+      onSubmit: async values => { await post(`/api/inventory/${product.id}/adjust`, values); toast('Stock updated'); await refresh(); } });
+    const { mode, quantity, unitCost } = modal.form.elements;
+    const after = modal.root.querySelector('[data-stock-after]');
+    const help = modal.root.querySelector('[data-stock-cost-help]');
+    const purchase = modal.root.querySelector('[data-stock-purchase]');
+    const updatePreview = () => {
+      const removing = mode.value === 'remove';
+      unitCost.disabled = removing;
+      unitCost.closest('label').hidden = removing;
+      help.hidden = !removing;
+      const amount = quantity.valueAsNumber;
+      const balance = mode.value === 'opening' ? amount : product.quantity + (removing ? -amount : amount);
+      quantity.setCustomValidity(removing && amount > product.quantity ? 'Enter a quantity within the current stock.' : '');
+      after.textContent = quantity.value && quantity.validity.valid ? `${qty(balance)} ${product.unit}` : '—';
+      const buyQuantity = !removing && quantity.value && quantity.validity.valid ? amount : 1;
+      purchase.href = '#/purchases?' + new URLSearchParams({ tab: 'bills', buyProduct: product.id, buyQuantity, openPurchase: '1' });
+    };
+    modal.form.addEventListener('input', updatePreview);
+    modal.form.addEventListener('change', updatePreview);
+    purchase.addEventListener('click', modal.close);
+    updatePreview();
+  }
   function warningForm(product) {
     formModal({ title: `Low-stock warning · ${product.name}`, submit: 'Save warning level', body: field('Low-stock level (' + product.unit + ')', 'reorderLevel', product.reorder_level, 'number', 'min="0" step="0.001" required'),
       onSubmit: async values => { await put(`/api/inventory/${product.id}/settings`, values); toast('Low-stock warning saved'); await refresh(); } });

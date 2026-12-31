@@ -1,9 +1,10 @@
 import { get, post, put } from '../api.js';
-import { esc, icon, toast, money2, todayISO, openModal, stateOptions, validateGstin } from '../ui.js';
+import { esc, icon, toast, money2, todayISO, openModal } from '../ui.js';
 import { formModal, canWrite, option, exported, renderWorkspace } from '../operations-ui.js';
 import { billingTotals } from '../billing-totals.js';
 import { activityPeriod, purchaseFilters, purchaseMatches, purchaseOverview, activityPeriods } from '../operations-overview.js';
 import { purchaseDashboard } from './purchase-dashboard.js';
+import { supplierForm } from './suppliers.js';
 
 const labels = { draft: 'Pending receipt', received: 'Received', cancelled: 'Cancelled' };
 const badge = p => `<span class="badge ${p.status === 'draft' ? 'pending' : p.status}">${labels[p.status]}</span>`;
@@ -29,14 +30,14 @@ export function purchasesUrl(view, period, status = '', product) {
   return '#/purchases?' + query;
 }
 
-export async function render(root, ctx) {
+export async function render(root, ctx, openRequestedPurchase = true) {
   const requestedHash = location.hash;
   const [pData, sData, inventory] = await Promise.all([get('/api/purchases'), get('/api/suppliers'), get('/api/inventory')]);
   if (location.hash !== requestedHash) return;
   closeDialogs();
   const purchases = pData.purchases, suppliers = sData.suppliers, products = inventory.products;
   const writable = canWrite(ctx), today = todayISO();
-  const view = ctx.query.tab === 'suppliers' ? 'suppliers' : ctx.query.tab === 'bills' || ctx.query.status || ctx.query.buyProduct || ctx.query.product ? 'bills' : 'overview';
+  const view = ctx.query.tab === 'bills' || ctx.query.status || ctx.query.buyProduct || ctx.query.product ? 'bills' : 'overview';
   const { period, from, to } = activityPeriod(today, ctx.query.period ?? (view === 'bills' ? 'all' : 'month'));
   const statusChoices = purchaseFilters.map(([key, label]) => [key, ({ draft: 'Pending receipt', received: 'Received', 'waiting-week': 'Pending over 7 days' })[key] || label]);
   statusChoices.splice(7, 0, ['paid', 'Paid']);
@@ -47,14 +48,12 @@ export async function render(root, ctx) {
   const detailUrl = id => pageUrl + '&id=' + encodeURIComponent(id);
   const within = p => !from || p.purchase_date >= from && p.purchase_date <= to;
   const rows = purchases.filter(p => within(p) && (filter === 'paid' ? p.status === 'received' && p.outstanding <= 0 : purchaseMatches(p, filter, today)) && (!product || p.items.some(i => Number(i.productId) === product.id)));
-  const primaryButton = writable ? `<button type="button" class="btn btn-primary" id="purchase-primary">${view === 'suppliers' ? 'Add supplier' : 'Add purchase'}</button>` : '';
-  const toolbar = `<div class="toolbar ops-toolbar"><nav class="ops-tabs" aria-label="Purchase sections">${[['overview', 'Overview'], ['bills', 'Purchases'], ['suppliers', 'Suppliers']].map(([key, label]) => `<a class="btn" href="${purchasesUrl(key, period)}" ${view === key ? 'aria-current="page"' : ''}>${label}</a>`).join('')}</nav><div class="ops-toolbar-actions"><label for="purchase-period">Period</label><select class="select" id="purchase-period">${activityPeriods.map(([key, label]) => option(key, label, period)).join('')}</select><button class="btn" data-report>Purchase report</button>${primaryButton}</div></div>`;
-  const search = supplier => `<div class="search-wrap"><label for="purchase-search">Search ${supplier ? 'suppliers' : 'purchases'}</label>${icon('search')}<input class="input" type="search" id="purchase-search" aria-label="Search ${supplier ? 'suppliers' : 'purchases'}" placeholder="${supplier ? 'Search supplier, phone or GSTIN' : 'Search supplier or bill number'}"></div>`;
-  const list = view === 'suppliers'
-    ? `<section id="suppliers" class="tab-panel"><div class="simple-section ops-records"><div class="list-head simple-section-head"><div><h2>Supplier directory</h2><p class="list-subtitle">${count(suppliers.length, 'supplier')} · Balances include all dates</p></div>${search(true)}</div><div id="supplierRows">${suppliers.map(supplierRow).join('') || '<div class="empty">No suppliers found.</div>'}</div><div class="empty" data-no-matches hidden>No suppliers match your search.</div></div></section>`
-    : `<section id="purchases" class="tab-panel"><div class="flow"><span><strong>01</strong> Record bill</span><span class="divider"></span><span><strong>02</strong> Receive goods</span><span class="divider"></span><span><strong>03</strong> Record payment</span></div><div class="simple-section ops-records"><div class="list-head simple-section-head"><div><h2>Purchase bills</h2><p class="list-subtitle">Track receipts and payments in one place.</p></div><div class="search-tools ops-record-filters">${search(false)}<div class="field"><label for="purchase-status">Status</label><select class="select" id="purchase-status">${statusChoices.map(([key, label]) => option(key, label, filter)).join('')}</select></div></div></div>${product || firstProduct ? `<div class="ops-filter-summary"><span>${product ? 'Product' : 'Reorder'}: <strong>${esc((product || firstProduct).name)}</strong></span><a href="${purchasesUrl('bills', period, filter)}">Clear product selection</a></div>` : ''}<div id="purchaseRows">${rows.map(purchaseRow).join('') || '<div class="empty">No purchases match your filters.</div>'}</div><div class="empty" data-no-matches hidden>No purchases match your search.</div><div class="table-footer"><span id="purchase-results" role="status">${count(rows.length, 'purchase')} shown</span><button class="link" data-clear>Clear filters</button></div></div><details class="simple-tools"><summary>Additional options</summary><div class="ops-disclosure-body"><button class="btn" data-export-received>Export received purchases</button></div></details><p class="status-note">Payment is available after goods are received. A supplier bill number is required to receive goods.</p></section>`;
+  const primaryButton = writable ? `<button type="button" class="btn btn-primary" id="purchase-primary">Add purchase</button>` : '';
+  const toolbar = `<div class="toolbar ops-toolbar"><nav class="ops-tabs" aria-label="Purchase sections">${[['overview', 'Overview'], ['bills', 'Purchases']].map(([key, label]) => `<a class="btn" href="${purchasesUrl(key, period)}" ${view === key ? 'aria-current="page"' : ''}>${label}</a>`).join('')}</nav><div class="ops-toolbar-actions"><label for="purchase-period">Period</label><select class="select" id="purchase-period">${activityPeriods.map(([key, label]) => option(key, label, period)).join('')}</select><button class="btn" data-report>Purchase report</button>${primaryButton}</div></div>`;
+  const search = `<div class="search-wrap"><label for="purchase-search">Search purchases</label>${icon('search')}<input class="input" type="search" id="purchase-search" placeholder="Search supplier or bill number"></div>`;
+  const list = `<section id="purchases" class="tab-panel"><div class="flow"><span><strong>01</strong> Record bill</span><span class="divider"></span><span><strong>02</strong> Receive goods</span><span class="divider"></span><span><strong>03</strong> Record payment</span></div><div class="simple-section ops-records"><div class="list-head simple-section-head"><div><h2>Purchase bills</h2><p class="list-subtitle">Track receipts and payments in one place.</p></div><div class="search-tools ops-record-filters">${search}<div class="field"><label for="purchase-status">Status</label><select class="select" id="purchase-status">${statusChoices.map(([key, label]) => option(key, label, filter)).join('')}</select></div></div></div>${product || firstProduct ? `<div class="ops-filter-summary"><span>${product ? 'Product' : 'Reorder'}: <strong>${esc((product || firstProduct).name)}</strong></span><a href="${purchasesUrl('bills', period, filter)}">Clear product selection</a></div>` : ''}<div id="purchaseRows">${rows.map(purchaseRow).join('') || '<div class="empty">No purchases match your filters.</div>'}</div><div class="empty" data-no-matches hidden>No purchases match your search.</div><div class="table-footer"><span id="purchase-results" role="status">${count(rows.length, 'purchase')} shown</span><button class="link" data-clear>Clear filters</button></div></div><details class="simple-tools"><summary>Additional options</summary><div class="ops-disclosure-body"><button class="btn" data-export-received>Export received purchases</button></div></details><p class="status-note">Payment is available after goods are received. A supplier bill number is required to receive goods.</p></section>`;
   renderWorkspace(root, `<div class="simple-page ops-workspace purchase-workspace" data-workspace="purchases">${toolbar}${view === 'overview' ? `<section id="overview" class="tab-panel">${purchaseDashboard(purchaseOverview(purchases, today, period), suppliers, detailUrl)}</section>` : list}<div class="footnote"><span>${ctx.state.gstMode === 'sandbox' ? 'Sandbox mode' : 'Live workspace'} · Purchases, receipts and payments saved to your workspace</span><button class="link" data-refresh>Refresh data</button></div></div>`);
-  root.querySelector('#purchase-primary')?.addEventListener('click', () => view === 'suppliers' ? supplierForm() : purchaseForm(null, firstProduct));
+  root.querySelector('#purchase-primary')?.addEventListener('click', () => purchaseForm(null, firstProduct));
   root.querySelector('#purchase-period').onchange = e => { location.hash = purchasesUrl(view, e.target.value, filter, product?.id) + (ctx.query.id ? '&id=' + encodeURIComponent(ctx.query.id) : ''); };
   root.querySelector('#purchase-status')?.addEventListener('change', e => { location.hash = purchasesUrl('bills', period, e.target.value, product?.id); });
   const searchInput = root.querySelector('#purchase-search');
@@ -75,7 +74,7 @@ export async function render(root, ctx) {
   };
   root.querySelector('[data-export-received]')?.addEventListener('click', () => exportRows(purchases.filter(p => within(p) && p.status === 'received')));
   root.querySelectorAll('[data-account]').forEach(el => el.onclick = () => account(Number(el.dataset.account)));
-  root.querySelectorAll('[data-edit-supplier]').forEach(el => el.onclick = () => supplierForm(suppliers.find(s => s.id === Number(el.dataset.editSupplier))));
+  if (openRequestedPurchase && writable && !ctx.query.id && firstProduct && ctx.query.openPurchase === '1') purchaseForm(null, firstProduct);
   if (ctx.query.id) {
     const selected = purchases.find(p => p.id === ctx.query.id);
     if (selected) detail(selected);
@@ -85,24 +84,7 @@ export async function render(root, ctx) {
   function purchaseRow(p) {
     return `<article class="ops-record" data-search="${esc([p.supplier_name, p.invoice_no, p.id].join(' ').toLowerCase())}"><div class="ops-record-info"><div class="ops-record-name"><h3>${esc(p.supplier_name)}</h3>${badge(p)}</div><p>${esc(p.invoice_no || 'Bill number required')} · ${dateText(p.purchase_date)} · ${esc(p.id)}</p></div><dl class="ops-record-totals"><div><dt>Bill total</dt><dd>${money2(p.total)}</dd></div><div><dt>Balance due</dt><dd>${p.status === 'received' ? money2(p.outstanding) : p.status === 'cancelled' ? '—' : 'After receipt'}</dd></div></dl><div class="ops-record-actions"><a class="btn" href="${detailUrl(p.id)}">View purchase</a>${p.status === 'received' && p.outstanding > 0 ? `<p class="meta ${p.due_date && p.due_date < today ? 'overdue' : ''}">${p.due_date ? (p.due_date < today ? 'Overdue · ' : 'Due ') + dateText(p.due_date) : 'No due date'}</p>` : ''}</div></article>`;
   }
-  function supplierRow(s) {
-    const state = ctx.state.meta.states[s.state_code];
-    const facts = [
-      ['Address', esc(s.address || 'Address not provided')], ['State', esc(state)],
-      ['GSTIN', esc(s.gstin || 'Not registered')], ['Purchases', money2(s.purchased)],
-      ['Payments', money2(s.paid)], ['Credits', money2(s.credits)]
-    ];
-    return `<article class="ops-record" data-search="${esc([s.name, s.phone, s.gstin, s.email].join(' ').toLowerCase())}">
-      <div class="ops-record-info"><div class="ops-record-name"><h3>${esc(s.name)}</h3></div>
-        <p>${esc(s.phone || 'Phone not provided')} · ${esc(s.email || state)}</p></div>
-      <dl class="ops-record-totals"><div><dt>${s.outstanding < 0 ? 'Supplier credit' : 'Balance due'}</dt><dd>${money2(Math.abs(s.outstanding))}</dd></div></dl>
-      <div class="ops-record-actions"><div class="btn-row"><button class="btn btn-primary" data-account="${s.id}">View account</button>
-        ${writable ? `<button class="btn" data-edit-supplier="${s.id}">Edit supplier</button>` : ''}</div></div>
-      <details class="ops-record-more"><summary>Supplier details</summary>
-        <div class="ops-disclosure-body"><dl class="ops-record-totals">${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl></div>
-      </details></article>`;
-  }
-  async function refresh() { await ctx.refreshMeta(); await render(root, ctx); }
+  async function refresh() { await ctx.refreshMeta(); await render(root, ctx, false); }
   function closeSelected() { if (location.hash === requestedHash && ctx.query.id) location.hash = pageUrl; }
   function dialog({ title, body, footer, narrow = false }) {
     if (activeDialog) { activeDialog.replacing = true; activeDialog.close(); }
@@ -133,20 +115,12 @@ export async function render(root, ctx) {
     if (ctx.query.id) handle.root.querySelector('.modal-foot [data-close]').textContent = 'Back';
     return handle;
   }
-  function supplierForm(s = {}) {
-    const states = ctx.state.meta.states;
-    const modal = form({ title: s.id ? 'Edit supplier' : 'Add supplier', submit: 'Save supplier', body: `<div class="form-grid">${input('Supplier name', 'name', s.name, 'text', 'required minlength="3" maxlength="120"')}<div><label for="purchase-state_code">State</label><select class="select" id="purchase-state_code" name="state_code">${stateOptions(states).sort((a, b) => a[1].localeCompare(b[1])).map(([code, name]) => option(code, name, s.state_code || ctx.state.company.stateCode)).join('')}</select></div>${input(optional('Phone'), 'phone', s.phone, 'tel', 'maxlength="25"')}</div><details open class="supplier-tax"><summary>Tax &amp; contact details</summary><div class="form-grid">${input('GSTIN <span class="optional">(if registered)</span>', 'gstin', s.gstin, 'text', 'maxlength="15" spellcheck="false" autocapitalize="characters"')}${input(optional('Email'), 'email', s.email, 'email')}<div class="span-two"><label for="purchase-address">${optional('Address')}</label><textarea class="input textarea" id="purchase-address" name="address" rows="2" maxlength="400">${esc(s.address)}</textarea></div></div><p class="meta">A valid GSTIN selects the state automatically.</p></details>`, onSubmit: async values => { await (s.id ? put(`/api/suppliers/${s.id}`, values) : post('/api/suppliers', values)); toast(s.id ? 'Supplier updated' : 'Supplier added'); await refresh(); } });
-    const { gstin, state_code: state } = modal.form.elements;
-    let manual = state.value;
-    const sync = () => { const valid = validateGstin(gstin.value); const inferred = valid.ok && states[valid.state] ? valid.state : ''; state.value = inferred || manual; state.disabled = Boolean(inferred); };
-    state.onchange = () => { manual = state.value; }; gstin.oninput = sync; sync();
-  }
   function purchaseForm(p, product) {
-    if (!suppliers.length) { toast('Add a supplier first', 'info'); supplierForm(); return; }
+    if (!suppliers.length) { toast('Add a supplier first', 'info'); supplierForm(ctx, { refresh, openForm: form }); return; }
     if (!products.length) { toast('Add products in Inventory first', 'info'); location.hash = '#/inventory'; return; }
     const initialQty = Math.round(Number(ctx.query.buyQuantity) * 1000) / 1000;
-    const lines = p ? p.items.map(i => ({ productId: i.productId, qty: i.qty, rate: i.rate })) : [{ productId: product?.id || '', qty: initialQty > 0 && initialQty <= 1000000 ? initialQty : 1, rate: product?.average_cost || 0 }];
-    const pageSize = () => innerWidth <= 700 ? 1 : innerWidth <= 1100 ? Math.max(1, Math.min(2, Math.floor((innerHeight - 400) / 120))) : Math.max(1, Math.min(4, Math.floor((innerHeight - 400) / 78)));
+    const lines = p ? p.items.map(i => ({ productId: i.productId, qty: i.qty, rate: Number((i.inclusiveRate ?? i.rate).toFixed(2)), includesGst: i.inclusiveRate != null })) : [{ productId: product?.id || '', qty: initialQty > 0 && initialQty <= 1000000 ? initialQty : 1, rate: Number((product?.average_cost || 0).toFixed(2)) }];
+    const pageSize = () => innerWidth <= 700 ? 1 : innerWidth <= 1100 ? Math.max(1, Math.min(2, Math.floor((innerHeight - 400) / 146))) : Math.max(1, Math.min(4, Math.floor((innerHeight - 400) / 100)));
     let linePage = 0;
     let renderedSize = pageSize();
     const resizeController = new AbortController();
@@ -154,16 +128,24 @@ export async function render(root, ctx) {
       if (values.dueDate && values.dueDate < values.purchaseDate) throw new Error('Payment due date cannot be before the bill date.');
       if (lines.some(line => !line.productId || !Number.isFinite(line.qty) || line.qty < 0.001 || line.qty > 1000000 || !Number.isFinite(line.rate) || line.rate < 0 || line.rate > 10000000)) throw new Error('Choose a product and enter a valid quantity and unit price for every item.');
       if (new Set(lines.map(i => Number(i.productId))).size !== lines.length) throw new Error('Each product can appear only once in a purchase.');
-      const result = await (p ? put(`/api/purchases/${p.id}`, { ...values, items: lines }) : post('/api/purchases', { ...values, items: lines }));
+      const items = lines.map(({ productId, qty, rate, includesGst }) => ({ productId, qty, rate, ...(includesGst ? { inclusiveRate: rate } : {}) }));
+      const result = await (p ? put(`/api/purchases/${p.id}`, { ...values, items }) : post('/api/purchases', { ...values, items }));
       toast('Purchase draft saved'); await ctx.refreshMeta();
       if (p && ctx.query.id === p.id) await refresh(); else location.hash = detailUrl(result.purchase.id);
     } });
     const lineRoot = modal.root.querySelector('[data-lines]');
     function estimate() {
       const supplier = suppliers.find(s => s.id === Number(modal.form.elements.supplierId.value));
-      const total = billingTotals(lines.map(i => ({ ...i, gstRate: products.find(p => p.id === Number(i.productId))?.gst_rate || 0 })), { supplierState: supplier?.state_code || ctx.state.company.stateCode, buyerState: ctx.state.company.stateCode });
+      const taxLines = lines.map(i => ({ ...i, inclusiveRate: i.includesGst ? i.rate : null, gstRate: products.find(p => p.id === Number(i.productId))?.gst_rate || 0 }));
+      const total = billingTotals(taxLines, { supplierState: supplier?.state_code || ctx.state.company.stateCode, buyerState: ctx.state.company.stateCode });
       modal.root.querySelector('[data-estimate]').innerHTML = `<div class="total-line"><span>Subtotal</span><span>${money2(total.subtotal)}</span></div><div class="total-line"><span>Tax</span><span>${money2(total.tax)}</span></div>${total.roundOff ? `<div class="total-line"><span>Round off</span><span>${money2(total.roundOff)}</span></div>` : ''}<div class="total-line grand"><span>Total</span><span>${money2(total.total)}</span></div>`;
-      total.lines.forEach((line, n) => { const element = lineRoot.querySelector(`[data-line-total="${n}"]`); if (element) element.textContent = money2(line.total); });
+      total.lines.forEach((line, n) => {
+        const element = lineRoot.querySelector(`[data-line-total="${n}"]`);
+        const breakdown = lineRoot.querySelector(`[data-line-before-tax="${n}"]`);
+        if (element) element.textContent = money2(line.total);
+        if (breakdown) breakdown.textContent = taxLines[n].includesGst && taxLines[n].productId
+          ? money2(taxLines[n].rate / (1 + taxLines[n].gstRate / 100)) + ' before GST per unit' : '';
+      });
     }
     function paint() {
       const size = pageSize();
@@ -172,14 +154,15 @@ export async function render(root, ctx) {
       const start = linePage * size;
       lineRoot.innerHTML = lines.slice(start, start + size).map((line, offset) => {
         const n = start + offset;
-        return `<div class="purchase-line"><label class="field"><span>Product ${n + 1}</span><select class="select" data-product="${n}" required aria-label="Product ${n + 1}">${option('', 'Select product')}${products.map(p => option(p.id, p.name, line.productId)).join('')}</select></label><label class="field"><span>Quantity</span><input class="input" type="number" data-qty="${n}" value="${esc(line.qty)}" min="0.001" max="1000000" step="0.001" required aria-label="Quantity ${n + 1}"></label><label class="field"><span>Unit price (before tax)</span><input class="input" type="number" data-rate="${n}" value="${esc(line.rate)}" min="0" max="10000000" step="0.01" required aria-label="Unit price ${n + 1}"></label><button class="btn" type="button" data-remove="${n}" aria-label="Remove item ${n + 1}" ${lines.length === 1 ? 'disabled' : ''}>Remove</button><div class="line-note"><span>Tax: ${products.find(p => p.id === Number(line.productId))?.gst_rate || 0}%</span><strong data-line-total="${n}"></strong></div></div>`;
+        return `<div class="purchase-line"><label class="field"><span>Product ${n + 1}</span><select class="select" data-product="${n}" required aria-label="Product ${n + 1}">${option('', 'Select product')}${products.map(p => option(p.id, p.name, line.productId)).join('')}</select></label><label class="field"><span>Quantity</span><input class="input" type="number" data-qty="${n}" value="${esc(line.qty)}" min="0.001" max="1000000" step="0.001" required aria-label="Quantity ${n + 1}"></label><div class="purchase-rate-cell"><label class="field"><span>Unit price (₹)</span><input class="input" type="number" data-rate="${n}" value="${esc(line.rate)}" min="0" max="10000000" step="0.01" required aria-label="Unit price ${n + 1}"></label><label class="purchase-gst-check"><input type="checkbox" data-gst-inclusive="${n}" ${line.includesGst ? "checked" : ""}> Price includes GST</label></div><button class="btn" type="button" data-remove="${n}" aria-label="Remove item ${n + 1}" ${lines.length === 1 ? 'disabled' : ''}>Remove</button><div class="line-note"><span>Tax: ${products.find(p => p.id === Number(line.productId))?.gst_rate || 0}%</span><strong data-line-total="${n}"></strong><small data-line-before-tax="${n}" aria-live="polite"></small></div></div>`;
       }).join('');
       const pager = modal.root.querySelector('[data-item-pages]');
       pager.innerHTML = `<span role="status">Items ${start + 1}–${Math.min(start + size, lines.length)} of ${lines.length}</span><button class="btn" type="button" data-previous-items ${linePage === 0 ? 'disabled' : ''}>Previous</button><button class="btn" type="button" data-next-items ${start + size >= lines.length ? 'disabled' : ''}>Next</button>`;
       pager.querySelector('[data-previous-items]').onclick = () => { linePage--; paint(); };
       pager.querySelector('[data-next-items]').onclick = () => { linePage++; paint(); };
-      lineRoot.querySelectorAll('[data-product]').forEach(el => el.onchange = () => { const line = lines[Number(el.dataset.product)]; line.productId = Number(el.value); line.rate = products.find(p => p.id === line.productId)?.average_cost || 0; paint(); });
+      lineRoot.querySelectorAll('[data-product]').forEach(el => el.onchange = () => { const line = lines[Number(el.dataset.product)]; line.productId = Number(el.value); line.rate = Number((products.find(p => p.id === line.productId)?.average_cost || 0).toFixed(2)); line.includesGst = false; paint(); });
       for (const key of ['qty', 'rate']) lineRoot.querySelectorAll(`[data-${key}]`).forEach(el => el.oninput = () => { lines[Number(el.dataset[key])][key] = Number(el.value); estimate(); });
+      lineRoot.querySelectorAll('[data-gst-inclusive]').forEach(el => el.onchange = () => { lines[Number(el.dataset.gstInclusive)].includesGst = el.checked; estimate(); });
       lineRoot.querySelectorAll('[data-remove]').forEach(el => el.onclick = () => { if (lines.length > 1) { lines.splice(Number(el.dataset.remove), 1); paint(); } });
       estimate();
     }
@@ -205,7 +188,7 @@ export async function render(root, ctx) {
   }
   function detail(p) {
     const draft = p.status === 'draft', received = p.status === 'received';
-    const handle = dialog({ title: p.id, body: `<div class="detail-meta"><div><h3>${esc(p.supplier_name)}</h3><p class="meta">Bill ${esc(p.invoice_no || 'number not added')} · ${dateText(p.purchase_date)}</p></div><div>${badge(p)}<p class="meta">${p.due_date ? 'Due ' + dateText(p.due_date) : 'No payment due date'}</p></div></div><div class="detail-summary"><div><label>Bill total</label><strong>${money2(p.total)}</strong></div><div><label>Paid</label><strong>${money2(p.paid)}</strong></div><div><label>Balance due</label><strong>${received ? money2(p.outstanding) : draft ? 'After receipt' : '—'}</strong></div></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Qty</th><th class="num">Unit price</th><th class="num">Tax</th><th class="num">Amount</th></tr></thead><tbody>${p.items.map(i => `<tr><td>${esc(i.description)}</td><td>${i.qty}</td><td class="num">${money2(i.rate)}</td><td class="num">${i.gstRate}%</td><td class="num">${money2(i.amount)}</td></tr>`).join('')}</tbody></table></div>${p.notes ? `<div class="hint">${esc(p.notes)}</div>` : ''}${p.creditTotal ? `<p class="status-note">Supplier credits: ${money2(p.creditTotal)}</p>` : ''}<div class="detail-actions">${writable && draft ? '<button class="btn btn-primary" data-receive>Receive goods</button><button class="btn" data-edit>Edit bill details</button><button class="btn btn-outline-danger" data-cancel-purchase>Cancel purchase</button>' : ''}${writable && received ? `${p.outstanding > 0 ? '<button class="btn btn-primary" data-payment>Record payment</button>' : ''}<button class="btn" data-credit>Add supplier credit note</button>` : ''}<button class="btn" data-view-account>View supplier account</button></div>${p.payments.length ? `<h3 class="history-heading">Payment history</h3>${p.payments.map(v => `<div class="payment-row"><div>${dateText(v.payment_date)}<div class="meta">${esc(v.reference)}</div></div><strong>${money2(v.amount)}</strong></div>`).join('')}` : ''}${p.credits.length ? `<h3 class="history-heading">Supplier credit history</h3>${p.credits.map(v => `<div class="payment-row"><div>${dateText(v.credit_date)}<div class="meta">${esc(v.reference)} · ${esc(v.reason)}</div></div><strong>${money2(v.amount)}</strong></div>`).join('')}` : ''}` });
+    const handle = dialog({ title: p.id, body: `<div class="detail-meta"><div><h3>${esc(p.supplier_name)}</h3><p class="meta">Bill ${esc(p.invoice_no || 'number not added')} · ${dateText(p.purchase_date)}</p></div><div>${badge(p)}<p class="meta">${p.due_date ? 'Due ' + dateText(p.due_date) : 'No payment due date'}</p></div></div><div class="detail-summary"><div><label>Bill total</label><strong>${money2(p.total)}</strong></div><div><label>Paid</label><strong>${money2(p.paid)}</strong></div><div><label>Balance due</label><strong>${received ? money2(p.outstanding) : draft ? 'After receipt' : '—'}</strong></div></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Qty</th><th class="num">Unit price</th><th class="num">Tax</th><th class="num">Amount</th></tr></thead><tbody>${p.items.map(i => `<tr><td>${esc(i.description)}</td><td>${i.qty}</td><td class="num">${money2(i.inclusiveRate ?? i.rate)}${i.inclusiveRate == null ? "" : "<br><small>Incl. GST</small>"}</td><td class="num">${i.gstRate}%</td><td class="num">${money2(i.amount)}</td></tr>`).join('')}</tbody></table></div>${p.notes ? `<div class="hint">${esc(p.notes)}</div>` : ''}${p.creditTotal ? `<p class="status-note">Supplier credits: ${money2(p.creditTotal)}</p>` : ''}<div class="detail-actions">${writable && draft ? '<button class="btn btn-primary" data-receive>Receive goods</button><button class="btn" data-edit>Edit bill details</button><button class="btn btn-outline-danger" data-cancel-purchase>Cancel purchase</button>' : ''}${writable && received ? `${p.outstanding > 0 ? '<button class="btn btn-primary" data-payment>Record payment</button>' : ''}<button class="btn" data-credit>Add supplier credit note</button>` : ''}<button class="btn" data-view-account>View supplier account</button></div>${p.payments.length ? `<h3 class="history-heading">Payment history</h3>${p.payments.map(v => `<div class="payment-row"><div>${dateText(v.payment_date)}<div class="meta">${esc(v.reference)}</div></div><strong>${money2(v.amount)}</strong></div>`).join('')}` : ''}${p.credits.length ? `<h3 class="history-heading">Supplier credit history</h3>${p.credits.map(v => `<div class="payment-row"><div>${dateText(v.credit_date)}<div class="meta">${esc(v.reference)} · ${esc(v.reason)}</div></div><strong>${money2(v.amount)}</strong></div>`).join('')}` : ''}` });
     handle.root.querySelector('[data-receive]')?.addEventListener('click', () => receive(p));
     handle.root.querySelector('[data-edit]')?.addEventListener('click', () => purchaseForm(p));
     handle.root.querySelector('[data-cancel-purchase]')?.addEventListener('click', () => form({ title: 'Cancel purchase', submit: 'Cancel purchase', body: `<p>Cancel <strong>${esc(p.id)}</strong>? This purchase will remain in your records with a cancelled status.</p>`, onSubmit: async () => { await post(`/api/purchases/${p.id}/cancel`); toast('Purchase cancelled'); await refresh(); } }));
@@ -216,7 +199,7 @@ export async function render(root, ctx) {
   function receive(p) {
     form({ title: 'Receive goods', submit: 'Confirm receipt', body: `<p class="simple-form-help">Confirm that all items in <strong>${esc(p.id)}</strong> have been received from <strong>${esc(p.supplier_name)}</strong>.</p>${input('Supplier bill number', 'invoiceNo', p.invoice_no, 'text', 'required maxlength="60"')}<div class="hint">Confirming receipt adds ${count(p.items.length, 'item')} to stock and shows the unpaid bill in Accounts → Payables.</div>`, onSubmit: async values => {
       const invoiceNo = values.invoiceNo.trim(); if (!invoiceNo) throw new Error('Enter the supplier bill number.');
-      if (invoiceNo !== p.invoice_no) await put(`/api/purchases/${p.id}`, { supplierId: p.supplier_id, purchaseDate: p.purchase_date, dueDate: p.due_date, notes: p.notes, invoiceNo, items: p.items.map(i => ({ productId: i.productId, qty: i.qty, rate: i.rate })) });
+      if (invoiceNo !== p.invoice_no) await put(`/api/purchases/${p.id}`, { supplierId: p.supplier_id, purchaseDate: p.purchase_date, dueDate: p.due_date, notes: p.notes, invoiceNo, items: p.items.map(({ productId, qty, rate, inclusiveRate }) => ({ productId, qty, rate, inclusiveRate })) });
       await post(`/api/purchases/${p.id}/receive`); toast('Goods received. Stock and supplier balance updated.'); await refresh();
     } });
   }
