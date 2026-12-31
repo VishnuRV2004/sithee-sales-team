@@ -49,6 +49,21 @@ function allocate(t, amount) {
   const r = remaining(t);
   return { official: Math.min(amount, r.official), actual: Math.min(amount, r.actual) };
 }
+/* Free supplier headroom, computed from the ledger itself so it does not depend on
+   how a payment list nets pending cheques into `paid`/`outstanding`. */
+function supplierHeadroom(billId) {
+  const bill = get("SELECT total FROM purchases WHERE id=? AND status='received'", billId);
+  if (!bill) return 0;
+  const credits = round2(get("SELECT COALESCE(SUM(amount),0) s FROM purchase_credits WHERE purchase_id=?", billId).s);
+  const legacy = round2(get("SELECT COALESCE(SUM(amount),0) s FROM purchase_payments WHERE purchase_id=?", billId).s);
+  const confirmed = round2(get(`SELECT COALESCE(SUM(a.amount),0) s FROM account_allocations a
+    JOIN account_payments p ON p.id=a.payment_id
+    WHERE a.bill_id=? AND p.party_type='supplier' AND p.state='confirmed'`, billId).s);
+  const pending = round2(get(`SELECT COALESCE(SUM(a.amount),0) s FROM account_allocations a
+    JOIN account_payments p ON p.id=a.payment_id
+    WHERE a.bill_id=? AND p.party_type='supplier' AND p.state='pending'`, billId).s);
+  return Math.max(0, round2(bill.total - credits - legacy - confirmed - pending));
+}
 function customerDocuments(ledger = "official") {
   return all("SELECT * FROM bills WHERE status='posted' AND deleted_at IS NULL ORDER BY invoice_date,id").map(b => {
     const credits = all('SELECT * FROM credit_notes WHERE bill_id=? ORDER BY created_at', b.id);
@@ -261,7 +276,7 @@ function recordPayment(input, user) {
       const d = data.documents.find(d => d.id === a.billId && d.partyId === partyId);
       if (!d) throw new HttpError(400, 'Each bill must belong to this exact account');
       if (type === 'supplier') {
-        if (a.amount > d.available) throw new HttpError(409, 'An amount exceeds the available bill balance. Refresh the account.');
+        if (a.amount > supplierHeadroom(a.billId)) throw new HttpError(409, 'An amount exceeds the available bill balance. Refresh the account.');
         appliedSplits.set(a.billId, { official: a.amount, actual: 0 });
       } else {
         const totals = appliedTotals(get("SELECT * FROM bills WHERE id=?", a.billId));
@@ -340,7 +355,7 @@ function creditBill(input, user) {
   return transaction(() => {
     const d = overview(type).documents.find(d => d.id === input.billId && d.partyId === String(input.partyId));
     if (!d) throw new HttpError(404, 'Bill not found for this account');
-    if (amount > d.available) throw new HttpError(409, 'Credit exceeds the available bill balance');
+    if (amount > (type === 'supplier' ? supplierHeadroom(d.id) : d.available)) throw new HttpError(409, 'Credit exceeds the available bill balance');
     if (creditDate < d.date || creditDate > isoDate()) throw new HttpError(400, 'Credit date must be between bill date and today');
     let id;
     if (type === 'customer') {
