@@ -226,7 +226,7 @@ CREATE TABLE IF NOT EXISTS suppliers (
 );
 CREATE TABLE IF NOT EXISTS inventory_accounts (
   product_id INTEGER PRIMARY KEY REFERENCES products(id),
-  quantity REAL NOT NULL DEFAULT 0 CHECK(quantity >= 0),
+  quantity REAL NOT NULL DEFAULT 0,
   average_cost REAL NOT NULL DEFAULT 0 CHECK(average_cost >= 0),
   reorder_level REAL NOT NULL DEFAULT 0 CHECK(reorder_level >= 0)
 );

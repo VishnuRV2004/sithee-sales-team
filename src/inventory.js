@@ -36,10 +36,12 @@ function movement(productId, delta, cost, kind, reference, reason, user) {
   run('INSERT OR IGNORE INTO inventory_accounts(product_id) VALUES(?)', p.id);
   const account = get('SELECT * FROM inventory_accounts WHERE product_id=?', p.id);
   const balance = quantity(account.quantity + delta);
-  if (balance < 0) throw new HttpError(409, `Insufficient stock for ${p.name}: available ${account.quantity} ${p.unit}`);
+  // A sale may take stock below zero so billing never stops; later receipts bring it back up.
+  if (balance < 0 && delta < 0 && kind !== 'sale') throw new HttpError(409, `Insufficient stock for ${p.name}: available ${account.quantity} ${p.unit}`);
   const unitCost = delta > 0 ? cost : account.average_cost;
-  const average = delta > 0 && balance > 0
-    ? Math.round((account.quantity * account.average_cost + delta * cost) / balance * 1000000) / 1000000
+  const onHand = Math.max(0, account.quantity); // oversold units carry no cost into the average
+  const average = delta > 0
+    ? Math.round((onHand * account.average_cost + delta * cost) / (onHand + delta) * 1000000) / 1000000
     : account.average_cost;
   run('UPDATE inventory_accounts SET quantity=?,average_cost=? WHERE product_id=?', balance, average, p.id);
   run(`INSERT INTO stock_movements(product_id,kind,reference,quantity,unit_cost,balance,reason,actor,created_at)

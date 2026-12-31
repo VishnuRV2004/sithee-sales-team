@@ -5,6 +5,7 @@ const { get, all, run, transaction } = require("./db");
 
 const APPLIED_SPLIT_BACKFILL = 1;
 const CREDIT_LEDGER_PARITY = 2;
+const NEGATIVE_STOCK = 3;
 const round2 = n => Math.round(Number(n || 0) * 100) / 100;
 
 function cashFromPlan(bill) {
@@ -58,7 +59,7 @@ function repairSplitAllocations() {
 
 function migrate() {
   let version = get("PRAGMA user_version")?.user_version || 0;
-  if (version >= CREDIT_LEDGER_PARITY) return;
+  if (version >= NEGATIVE_STOCK) return;
 
   if (version < APPLIED_SPLIT_BACKFILL) {
     transaction(() => {
@@ -83,6 +84,21 @@ function migrate() {
       run(`PRAGMA user_version = ${CREDIT_LEDGER_PARITY}`);
     });
   }
+
+  // SQLite cannot drop a CHECK in place, so rebuild the table without quantity >= 0.
+  transaction(() => {
+    run(`CREATE TABLE inventory_accounts_new (
+      product_id INTEGER PRIMARY KEY REFERENCES products(id),
+      quantity REAL NOT NULL DEFAULT 0,
+      average_cost REAL NOT NULL DEFAULT 0 CHECK(average_cost >= 0),
+      reorder_level REAL NOT NULL DEFAULT 0 CHECK(reorder_level >= 0)
+    )`);
+    run(`INSERT INTO inventory_accounts_new(product_id,quantity,average_cost,reorder_level)
+      SELECT product_id,quantity,average_cost,reorder_level FROM inventory_accounts`);
+    run("DROP TABLE inventory_accounts");
+    run("ALTER TABLE inventory_accounts_new RENAME TO inventory_accounts");
+    run(`PRAGMA user_version = ${NEGATIVE_STOCK}`);
+  });
 }
 
-module.exports = { run: migrate, APPLIED_SPLIT_BACKFILL, CREDIT_LEDGER_PARITY };
+module.exports = { run: migrate, APPLIED_SPLIT_BACKFILL, CREDIT_LEDGER_PARITY, NEGATIVE_STOCK };

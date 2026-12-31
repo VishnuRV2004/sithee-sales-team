@@ -109,11 +109,10 @@ test("saved drafts: full edits, undo/redo, reopen, soft deletion, restore and do
       await login("main"); assert.ok(!(await request("/api/accounts")).documents.some(d => d.id === bill.id));
       await request(`/api/inventory/${product.id}/adjust`, "POST", { quantity: 99, reason: "Other goods dispatched", mode: "remove" }, 201);
       await login("prep");
-      await request(`/api/bills/${bill.id}/restore`, "POST", { expectedUpdatedAt: bill.updatedAt }, 409);
-      assert.ok((await request(`/api/bills/${bill.id}`)).bill.deletedAt); assert.equal(await stock(), 1);
+      await change("restore"); assert.equal(await stock(), -14);
       await login("main"); await request(`/api/inventory/${product.id}/adjust`, "POST", { quantity: 99, unitCost: 10, reason: "Goods received again", mode: "add" }, 201);
-      await login("prep"); await change("restore"); assert.equal(await stock(), 85);
-      await change("delete", { reason: "Second reversible cycle" }); assert.equal(await stock(), 100);
+      assert.equal(await stock(), 85);
+      await login("prep"); await change("delete", { reason: "Second reversible cycle" }); assert.equal(await stock(), 100);
       await change("restore"); assert.equal(await stock(), 85);
     });
     await t.test("later account receipts prevent overwriting the sale they settle", async () => {
