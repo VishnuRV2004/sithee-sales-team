@@ -10,6 +10,8 @@ const STATES = require("../util").STATES;
 const bills = require("../bills");
 const ai = require("../ai");
 const regeneration = require("../regeneration");
+const dualValue = require("../dual-value");
+const accounts = require("../accounts");
 const { normalizePaymentPlan } = require("../payment-plan");
 
 const loginAttempts = new Map();
@@ -288,6 +290,35 @@ function registerRoutes(router) {
   register(router, "POST", "/api/bills/:id/regeneration/discard", ["l2"], (req, res, ctx) => ({
     status: 200, body: { ok: true, bill: regeneration.discard(ctx.params.id, ctx.user) }
   }));
+
+  /* ---------- value split ---------- */
+  register(router, "GET", "/api/bills/:id/dual", ["l1", "l2", "l3"], (req, res, ctx) => ({
+    status: 200, body: { ok: true, dual: dualValue.summary(bills.getBill(ctx.params.id, { includeDeleted: true })) }
+  }));
+  register(router, "POST", "/api/bills/:id/dual/analyze", ["l1", "l2"], (req, res, ctx) => ({
+    status: 200, body: { ok: true, analysis: dualValue.analyse(ctx.params.id, ctx.user) }
+  }));
+  register(router, "POST", "/api/bills/:id/dual/preview", ["l1", "l2"], (req, res, ctx) => ({
+    status: 200, body: { ok: true, preview: dualValue.preview(ctx.params.id, ctx.body.targetTotal, ctx.user) }
+  }));
+  register(router, "POST", "/api/bills/:id/dual/apply", ["l1", "l2"], (req, res, ctx) => ({
+    status: 200, body: { ok: true, bill: dualValue.apply(ctx.params.id, ctx.body, ctx.user), message: "Value split applied — both copies can be printed" }
+  }));
+  register(router, "POST", "/api/bills/:id/dual/push", ["l1", "l2"], (req, res, ctx) => {
+    const result = dualValue.push(ctx.params.id, ctx.user);
+    return { status: 200, body: { ok: true, ...result, message: result.alreadyPushed ? "Already added to main" : "Sales added to main" } };
+  });
+  register(router, "POST", "/api/bills/:id/dual/revert", ["l1", "l2"], (req, res, ctx) => ({
+    status: 200, body: { ok: true, bill: dualValue.revert(ctx.params.id, ctx.user), message: "Value split undone" }
+  }));
+  register(router, "GET", "/api/credit-accounts", ["l1", "l2", "l3"], (req, res, ctx) => {
+    const ledger = ctx.user.role === "l2" ? "actual" : "official";
+    return { status: 200, body: { ok: true, ledger, data: accounts.overview("customer", ledger) } };
+  });
+  register(router, "POST", "/api/bills/:id/receipt", ["l1", "l2"], (req, res, ctx) => ({
+    status: 201, body: { ok: true, receipt: accounts.receipt(ctx.params.id, ctx.body, ctx.user), message: "Receipt recorded" }
+  }));
+
   register(router, "POST", "/api/bills/:id/ai-analyze", ["l2"], (req, res, ctx) => {
     const row = bills.getBill(ctx.params.id);
     bills.assertLogin2Bill(row);
