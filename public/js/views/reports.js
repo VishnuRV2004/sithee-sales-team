@@ -161,8 +161,9 @@ function salesReport(products) {
 
 function purchaseReport({ suppliers, purchases }) {
   const bills = purchases.map(purchase => reportRow(purchase.supplier_name, {
-    meta: [purchase.invoice_no, purchase.purchase_date].filter(Boolean).map(esc).join(' · '),
+    meta: fmtDate(purchase.purchase_date),
     facts: [
+      ['Bill number', esc(purchase.invoice_no || 'Not added')],
       ['Bill total', money2(purchase.total)], ['Current balance', signedMoney(purchase.outstanding)],
       ['Payments made', money2(purchase.paid)], ['Supplier credit notes', money2(purchase.creditTotal)]
     ],
