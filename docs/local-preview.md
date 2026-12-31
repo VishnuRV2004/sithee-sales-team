@@ -1,6 +1,6 @@
 # Updating the local application
 
-Use one checkout for port 3004. On this computer it is `C:\Projects\sithee-sales-accounts-pr`; other project directories are references or separate workspaces. Merging a PR on GitHub does not update a running local server or an already open page.
+Use a clean checkout of `main` for team reviews. The default address is [http://127.0.0.1:3004](http://127.0.0.1:3004). A GitHub merge takes effect locally after refreshing the preview and reloading the browser.
 
 With Node.js 24+ and Git available, run this in the chosen checkout:
 
@@ -12,7 +12,9 @@ This fetches `origin/main`, checks for a safe fast-forward, backs up the configu
 
 The command refuses local edits, feature branches, divergent commits and an unknown process using the port. It never resets a branch, deletes records or stops another project's server. A legacy server started manually must be stopped manually once before adopting this command. Keep using this command afterwards.
 
-For an explicit local-code preview, use `npm run preview -- --no-update`. This does not fetch or change branches. Stop a managed server with `npm run preview -- --stop`.
+The sidebar shows **Team preview** and the running commit. Use `npm run preview -- --status` to compare that server with GitHub `main` without restarting it. When reporting a difference, share the revision, login role, page, and sample bill or record state. Each installation has its own database, so reproducing a workflow also requires equivalent sample records.
+
+Use `npm run preview -- --no-update` on a separate port with a separate sandbox database to review an open PR or local edits. The sidebar labels this **Local preview**. Share the PR link and revision so teammates can review the same code. Stop a managed server with `npm run preview -- --stop`.
 
 ## Preserve an existing database
 
@@ -21,7 +23,7 @@ Configuration is local and ignored by Git: `data/preview.local.json`. Paths may 
 ```json
 {
   "port": 3004,
-  "database": "C:/Projects/sithee-sales-pr-login1-billing/data/sithee.db"
+  "database": "data/team-sandbox.db"
 }
 ```
 

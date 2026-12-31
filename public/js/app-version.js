@@ -14,8 +14,9 @@ export function startVersionMonitor(doc = document, win = window, request = fetc
       const current = await response.json();
       if (stopped) return;
       loaded ||= current;
-      label.textContent = `v${current.version} · ${revision(current)}`;
-      label.title = `Server commit: ${current.commit || "local copy"}\nPage loaded from: ${revision(loaded)}\nStarted: ${current.startedAt}`;
+      const preview = loaded.previewMode === "main" ? "Team preview" : loaded.previewMode === "branch" ? "Local preview" : `v${loaded.version}`;
+      label.textContent = `${preview} · ${revision(loaded)}`;
+      label.title = `Version: ${current.version}\nServer commit: ${current.commit || "local copy"}\nPage loaded from: ${revision(loaded)}\nStarted: ${current.startedAt}`;
       const needsReload = current.instanceId !== loaded.instanceId;
       const key = current.instanceId + (current.restartRequired ? ":restart" : "");
       banner.hidden = !current.restartRequired && !needsReload || dismissed === key;

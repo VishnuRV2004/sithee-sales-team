@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 const require = createRequire(import.meta.url);
 const { createAppVersion, checkoutId } = require('../src/app-version');
-const { startPreview, stopPreview, prepareUpdate } = require('../scripts/preview.cjs');
+const { startPreview, stopPreview, prepareUpdate, previewStatus } = require('../scripts/preview.cjs');
 
 function temporary(t, cleanup = true) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sithee-preview-'));
@@ -107,6 +107,8 @@ http.createServer((req,res)=>{res.setHeader('X-Sithee-Instance',version.build.in
   const db = new DatabaseSync(dbPath); db.exec('CREATE TABLE sample (value TEXT); INSERT INTO sample VALUES (\'preserve me\')'); db.close();
   const first = await startPreview(root);
   assert.equal(first.build.commit, git(root, 'rev-parse', 'HEAD'));
+  assert.equal(first.build.previewMode, 'main');
+  assert.equal((await previewStatus(root)).current, true);
   const backup = new DatabaseSync(first.backup, { readOnly: true });
   assert.equal(backup.prepare('SELECT value FROM sample').get().value, 'preserve me'); backup.close();
   const second = await startPreview(root);
@@ -118,11 +120,18 @@ http.createServer((req,res)=>{res.setHeader('X-Sithee-Instance',version.build.in
   const other = path.join(base, 'writer'); git(base, 'clone', '-b', 'main', remote, other);
   git(other, 'config', 'user.name', 'Preview test'); git(other, 'config', 'user.email', 'preview@example.invalid');
   write(other, 'public/new.js', '// newly merged feature'); git(other, 'add', '.'); git(other, 'commit', '-m', 'feature'); git(other, 'push', 'origin', 'main');
+  const stale = await previewStatus(root);
+  assert.equal(stale.mainCommit, git(other, 'rev-parse', 'HEAD'));
+  assert.equal(stale.build.instanceId, second.instanceId);
+  assert.match(stale.message, /out of sync/);
+  assert.equal(git(root, 'rev-parse', 'HEAD'), second.build.commit);
+
   const latest = await startPreview(root);
   assert.equal(latest.build.commit, git(other, 'rev-parse', 'HEAD'));
   assert.equal(fs.readFileSync(path.join(root, 'public/new.js'), 'utf8'), '// newly merged feature');
   write(root, 'public/new.js', '// unfinished local edits');
   await assert.rejects(startPreview(root), /Local edits/);
+  assert.match((await previewStatus(root)).message, /out of sync/);
   assert.equal((await (await fetch(latest.url + '/api/version')).json()).instanceId, latest.instanceId);
   git(root, 'restore', 'public/new.js'); git(root, 'switch', '-c', 'feature');
   assert.throws(() => prepareUpdate(root), /require main/);
@@ -136,6 +145,12 @@ http.createServer((req,res)=>{res.setHeader('X-Sithee-Instance',version.build.in
   await assert.rejects(stopPreview(root, port), /another preview/);
   assert.equal((await fetch(latest.url)).status, 200);
   fs.writeFileSync(recordFile, record);
+  await stopPreview(root, port);
+  assert.match((await previewStatus(root)).message, /No preview is running/);
+
+  const feature = await startPreview(root, { update: false });
+  assert.equal(feature.build.previewMode, 'branch');
+  assert.match((await previewStatus(root)).message, /out of sync/);
   await stopPreview(root, port);
   unknown = net.createServer(); await new Promise(resolve => unknown.listen(port, '127.0.0.1', resolve));
   await assert.rejects(stopPreview(root, port), /unmanaged process/);
