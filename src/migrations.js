@@ -4,6 +4,7 @@
 const { get, all, run, transaction } = require("./db");
 
 const APPLIED_SPLIT_BACKFILL = 1;
+const CREDIT_LEDGER_PARITY = 2;
 const round2 = n => Math.round(Number(n || 0) * 100) / 100;
 
 function cashFromPlan(bill) {
@@ -25,7 +26,7 @@ function repairSplitAllocations() {
     const cash = cashFromPlan(bill);
     const prepaid = round2(d.prepaid);
     let official = round2(d.official_total - credits - cash);
-    let actual = round2(d.actual_total - cash - prepaid);
+    let actual = round2(d.actual_total - credits - cash - prepaid);
 
     for (const r of all("SELECT id, amount FROM customer_receipts WHERE bill_id=? ORDER BY receipt_date, id", d.bill_id)) {
       const off = round2(Math.min(Number(r.amount), Math.max(0, official)));
@@ -56,18 +57,32 @@ function repairSplitAllocations() {
 }
 
 function migrate() {
-  if ((get("PRAGMA user_version")?.user_version || 0) >= APPLIED_SPLIT_BACKFILL) return;
-  transaction(() => {
-    // Without a split both ledgers carry the invoice value, so a collection settles both.
-    run(`UPDATE customer_receipts SET applied_official=amount, applied_actual=amount
-      WHERE bill_id NOT IN (SELECT bill_id FROM bill_dual_values)`);
-    run(`UPDATE account_allocations SET applied_official=amount, applied_actual=amount
-      WHERE bill_id NOT IN (SELECT bill_id FROM bill_dual_values)`);
-    repairSplitAllocations();
-    run(`UPDATE bills SET dual_state='pushed'
-      WHERE dual_state IS NULL AND id IN (SELECT bill_id FROM bill_dual_values WHERE state='pushed')`);
-    run(`PRAGMA user_version = ${APPLIED_SPLIT_BACKFILL}`);
-  });
+  let version = get("PRAGMA user_version")?.user_version || 0;
+  if (version >= CREDIT_LEDGER_PARITY) return;
+
+  if (version < APPLIED_SPLIT_BACKFILL) {
+    transaction(() => {
+      // Without a split both ledgers carry the invoice value, so a collection settles both.
+      run(`UPDATE customer_receipts SET applied_official=amount, applied_actual=amount
+        WHERE bill_id NOT IN (SELECT bill_id FROM bill_dual_values)`);
+      run(`UPDATE account_allocations SET applied_official=amount, applied_actual=amount
+        WHERE bill_id NOT IN (SELECT bill_id FROM bill_dual_values)`);
+      repairSplitAllocations();
+      run(`UPDATE bills SET dual_state='pushed'
+        WHERE dual_state IS NULL AND id IN (SELECT bill_id FROM bill_dual_values WHERE state='pushed')`);
+      run(`PRAGMA user_version = ${APPLIED_SPLIT_BACKFILL}`);
+    });
+    version = APPLIED_SPLIT_BACKFILL;
+  }
+
+  if (version < CREDIT_LEDGER_PARITY) {
+    // Credit notes now reduce the customer's actual balance as well as the invoice value,
+    // so collections already applied to a credited split bill are re-shared.
+    transaction(() => {
+      repairSplitAllocations();
+      run(`PRAGMA user_version = ${CREDIT_LEDGER_PARITY}`);
+    });
+  }
 }
 
-module.exports = { run: migrate, APPLIED_SPLIT_BACKFILL };
+module.exports = { run: migrate, APPLIED_SPLIT_BACKFILL, CREDIT_LEDGER_PARITY };
