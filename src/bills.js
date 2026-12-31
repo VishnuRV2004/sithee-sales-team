@@ -153,6 +153,7 @@ function serialize(row, ctx = {}) {
       !row.customer_gstin && !get("SELECT gstin FROM customers WHERE id=?", row.customer_id)?.gstin &&
       !row.active_regeneration_id && !row.invoice_no && !row.irn && !row.ewb_no,
     dual: require("./dual-value").summary(row),
+        dualState: row.dual_state || null,
     canSplitValue: createdRole === "l2" && !row.customer_gstin && ["preparing", "posted"].includes(row.status) &&
       !row.irn && !(row.ewb_no && row.ewb_status !== "CNL") && !row.deleted_at &&
       !get("SELECT id FROM credit_notes WHERE bill_id=? LIMIT 1", row.id),
