@@ -134,7 +134,7 @@ function apply(id, input, user) {
     const current = dualRow(id);
     if (current && current.state === "pushed") throw new HttpError(400, "This split is already in the sales register");
     const computed = calculate(row, input.targetTotal);
-    const { threshold } = thresholdOf(row);
+    const threshold = thresholdOf(row);
 
     // Cash already taken above the value to show becomes a prepayment on the actual ledger.
     const before = row.payment_plan ? JSON.parse(row.payment_plan) : null;
