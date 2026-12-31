@@ -71,9 +71,10 @@ export async function render(root, ctx) {
           ${b.ewbNo ? `<a class="btn" href="#/eway-bill/${encodeURIComponent(b.id)}?print=1">${icon("print")} Print E-way Bill</a>` : ""}
           ${canReview ? `<button class="btn" id="return-btn">Return</button>` : ""}
           ${canIssue ? `<button class="btn btn-primary" id="continue-issuing">${icon("arrowRight")} Continue to ${continuesToDocuments(b) ? "documents" : "posting"}</button>` : ""}
-          ${b.canGenerateIrn ? `<button class="btn btn-primary" id="irn-btn">${icon("shield")} Generate e-invoice</button>` : ""}
-          ${b.canGenerateEwb ? `<button class="btn ${b.canGenerateIrn ? "" : "btn-primary"}" id="ewb-btn">${icon("truck")} Generate e-way bill</button>` : ""}
+          ${role === "l1" && b.canGenerateIrn && tab !== "documents" ? `<button class="btn btn-primary" data-generate-irn>${icon("shield")} Generate e-invoice</button>` : ""}
+          ${role === "l1" && b.canGenerateEwb ? `<button class="btn ${b.canGenerateIrn ? "" : "btn-primary"}" id="ewb-btn">${icon("truck")} Generate e-way bill</button>` : ""}
           ${role === "l1" && b.status === "approved" ? `<button class="btn btn-primary" id="post-btn" ${b.canPost ? "" : "disabled"} title="${b.canPost ? "" : esc(postBlockReason(b))}">Post sale</button>` : ""}
+          ${posted && !b.assessment.einvRequired && !b.irnActive ? `<button type="button" class="btn" id="download-tax-invoice">${icon("download")} Download invoice PDF</button>` : ""}
           <a class="btn" href="#/invoice/${b.id}" target="_blank" rel="noopener">${icon("print")} ${posted ? 'Print invoice' : 'Print draft'}</a>
           ${posted && ['l1','l3','admin'].includes(role) ? `<a class="btn" href="#/accounts?type=customer&id=${encodeURIComponent(b.customerId || 'name:' + b.customerName)}">${icon('bank')} Customer account</a>` : ''}
           ${role === "l1" && posted ? `<button class="btn" id="cn-btn">${icon("invoice")} Credit note</button>` : ""}
@@ -167,10 +168,10 @@ export async function render(root, ctx) {
         <div class="stack">
           <div class="card card-pad">
             <div class="card-title">GST assessment</div>
-            <div class="card-sub mb-2">Evaluated independently for this bill</div>
+            <div class="card-sub mb-2">Invoice registration and goods transport have separate rules.</div>
             <div class="stat-line"><div><b>e-Invoice (IRN)</b><div class="tiny muted">${esc(a.einvReason)}</div></div><span class="pill ${a.einvRequired ? "warn" : "ok"}">${a.einvRequired ? "Required" : "Not required"}</span></div>
             <div class="stat-line"><div><b>e-Way bill</b><div class="tiny muted">${esc(a.ewbReason)}</div></div><span class="pill ${a.ewbRequired ? "warn" : "ok"}">${a.ewbRequired ? "Required" : "Not required"}</span></div>
-            ${a.reviewFlag ? `<div class="alert-strip mt-1">${icon("warning")}<div>Unregistered bill above ₹${a.reviewThreshold.toLocaleString("en-IN")} — review flag. It does not change document eligibility.</div></div>` : ""}
+            ${a.reviewFlag ? `<div class="alert-strip mt-1">${icon("warning")}<div>Flagged for review because the unregistered sale reached ₹${a.reviewThreshold.toLocaleString("en-IN")}. The e-way bill requirements are shown above.</div></div>` : ""}
           </div>
 
           <div class="card card-pad">
@@ -297,7 +298,9 @@ export async function render(root, ctx) {
             <div class="detail-line"><span>Status</span><b>${esc(b.irnStatus || "—")}</b></div>
             ${b.signedQr ? `<div class="mt-2" style="text-align:center"><img src="/api/bills/${b.id}/qr.svg" alt="Signed QR code" style="width:130px;height:130px;border:1px solid var(--border);border-radius:8px;background:#fff;padding:6px"><div class="tiny muted">Signed QR — scan to verify</div></div>` : ""}
             ${b.irnPayload ? `<details class="mt-2"><summary class="tiny muted" style="cursor:pointer">IRN request payload</summary><pre class="audit-json">${esc(JSON.stringify(b.irnPayload, null, 2))}</pre></details>` : ""}
-          ` : `<p class="muted mt-2">${b.assessment.einvRequired ? (b.status === "awaiting" ? "Approve the bill first, then generate the e-invoice." : "Not generated yet. Use “Generate e-invoice” in the actions above.") : "Not required — the buyer is unregistered (B2C)."}</p>`}
+          ` : `<p class="muted mt-2">${esc(b.assessment.einvReason)}</p>
+            ${b.assessment.einvRequired && !posted && ["preparing", "awaiting"].includes(b.status) ? '<p class="muted mt-1">Continue issuing the bill to make e-invoice generation available.</p>' : ""}`}
+          ${role === "l1" && b.canGenerateIrn ? `<button type="button" class="btn btn-primary mt-2" data-generate-irn>${icon("shield")} Generate e-invoice</button>` : ""}
         </div>
 
         <div class="card card-pad">
@@ -372,8 +375,17 @@ export async function render(root, ctx) {
         await reload("overview"); await ctx.refreshMeta(); toast("Original working bill restored");
       } catch (error) { toast(error.message, "err"); }
     };
-    const irn = root.querySelector("#irn-btn");
+    const irn = root.querySelector("[data-generate-irn]");
     if (irn) irn.onclick = () => doIrn(irn);
+    const invoicePdf = root.querySelector("#download-tax-invoice");
+    if (invoicePdf) invoicePdf.onclick = async () => {
+      setBusy(invoicePdf, true, "Preparing PDF…");
+      try {
+        const { downloadBillDocument } = await import("../bill-document-download.js");
+        await downloadBillDocument(data.bill.id, "invoice", ctx.state);
+      } catch (error) { toast(error.message, "err"); }
+      finally { setBusy(invoicePdf, false); }
+    };
     const ewbBtn = root.querySelector("#ewb-btn");
     if (ewbBtn) ewbBtn.onclick = () => ewbModal();
     const post = root.querySelector("#post-btn");

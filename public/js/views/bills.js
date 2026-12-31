@@ -154,9 +154,10 @@ function row(b, role) {
       ? `<div class="sales-register-documents">${b.irn || b.assessment?.einvRequired ? docChip('irn', b) : ''}${b.ewbNo || b.assessment?.ewbRequired ? docChip('ewb', b) : ''}</div>` : ''}</td>
     <td class="actions"><div class="btn-row">
       ${canIssue ? `<button type="button" class="btn btn-sm btn-primary" data-continue-issuing>Continue to ${documentsNext ? "documents" : "posting"}</button>` : ""}
-      ${readyToContinue && !b.canPost && documentsNext ? `<a class="btn btn-sm btn-primary" href="${billUrl}?tab=documents">Continue to documents</a>` : ""}
+      ${readyToContinue && !b.canPost && documentsNext ? `<a class="btn btn-sm btn-primary" href="${billUrl}?tab=documents">${b.canGenerateIrn ? "Generate e-invoice" : "Continue to documents"}</a>` : ""}
       ${ownDraft && !canIssue ? `<a class="btn btn-sm" href="#/new-bill?id=${encodeURIComponent(b.id)}">Continue billing</a>` : `<a class="btn btn-sm" href="${billUrl}">View bill</a>`}
-      ${b.irn && b.irnStatus === "ACT" && b.hasSignedQr ? `<button type="button" class="btn btn-sm" data-download-document="irn">${icon("download")} Download e-invoice</button>` : ""}
+      ${b.irn && b.irnStatus === "ACT" && b.hasSignedQr ? `<button type="button" class="btn btn-sm" data-download-document="irn">${icon("download")} Download e-invoice</button>` :
+        b.status === "posted" ? `<button type="button" class="btn btn-sm" data-download-document="invoice">${icon("download")} Download invoice PDF</button>` : ""}
       ${b.ewbNo ? `<button type="button" class="btn btn-sm" data-download-document="ewb">${icon("download")} Download e-way bill</button>` : ""}
       <a class="btn btn-sm" href="#/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">${icon("print")} ${b.status === "posted" ? "Print invoice" : "Print draft"}</a>
     </div></td>

@@ -46,17 +46,19 @@ function invoiceCompany(company, seller) {
 export async function downloadBillDocument(id, kind, state) {
   const { bill } = await get(`/api/bills/${encodeURIComponent(id)}`);
   const eInvoice = kind === "irn";
-  if (bill.deletedAt || (eInvoice ? !bill.irnActive || !bill.signedQr : !bill.ewbNo)) {
-    throw new Error(eInvoice ? "An active e-invoice with a signed QR is required" : "Generate the e-way bill before downloading it");
-  }
+  const eWay = kind === "ewb";
+  if (bill.deletedAt) throw new Error("This bill has been deleted");
+  if (eInvoice && (!bill.irnActive || !bill.signedQr)) throw new Error("An active e-invoice with a signed QR is required");
+  if (eWay && !bill.ewbNo) throw new Error("Generate the e-way bill before downloading it");
+  if (!eInvoice && !eWay && bill.status !== "posted") throw new Error("Post the sale before downloading the tax invoice");
   const stage = document.createElement("div");
   stage.className = "bill-pdf-stage";
   stage.setAttribute("aria-hidden", "true");
   const states = state.meta?.states || {};
-  stage.innerHTML = eInvoice
-    ? invoiceMarkup(bill, invoiceCompany(state.company, bill.irnPayload?.SellerDtls), states, "official",
-      { eInvoice: true, sandbox: bill.irnSimulated || state.gstMode === "sandbox" })
-    : ewayBillMarkup(bill, states);
+  stage.innerHTML = eWay
+    ? ewayBillMarkup(bill, states)
+    : invoiceMarkup(bill, invoiceCompany(state.company, bill.irnPayload?.SellerDtls), states, "official",
+      { eInvoice, sandbox: bill.irnSimulated || state.gstMode === "sandbox" });
   const sheet = stage.firstElementChild;
   sheet.classList.add("bill-pdf-sheet");
   const qr = sheet.querySelector('img[src^="/api/"]');
@@ -66,10 +68,11 @@ export async function downloadBillDocument(id, kind, state) {
   try {
     await Promise.all([...sheet.querySelectorAll("img")].map(image => image.decode()));
     await document.fonts.ready;
-    const identifier = eInvoice ? bill.invoiceNo || bill.id : bill.ewbNo;
+    const identifier = eWay ? bill.ewbNo : bill.invoiceNo || bill.id;
+    const documentName = eInvoice ? "e-invoice" : eWay ? "e-way-bill" : "tax-invoice";
     await html2pdf().set({
       margin: 10,
-      filename: `${eInvoice ? "e-invoice" : "e-way-bill"}-${String(identifier).replace(/[^a-z0-9._-]/gi, "_")}.pdf`,
+      filename: `${documentName}-${String(identifier).replace(/[^a-z0-9._-]/gi, "_")}.pdf`,
       image: { type: "png" },
       html2canvas: { scale: 2, windowWidth: 1024, scrollY: 0, logging: false },
       jsPDF: { unit: "mm", format: "a4", orientation: "portrait", compress: true },
