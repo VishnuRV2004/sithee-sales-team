@@ -2,6 +2,7 @@
 
 import { get, post } from "../api.js";
 import { openRegeneration } from "../regeneration.js";
+import { mountValueSplit } from "./value-split.js";
 import { showRevisionDetails, historyForRole, workspaceText } from "../presentation.js";
 import { activityTimeline } from "../activity-timeline.js";
 import {
@@ -104,6 +105,7 @@ export async function render(root, ctx) {
       </div>`;
 
     bind();
+    mountValueSplit(root, b, ctx).catch(() => {});
   };
 
   function stateName(code) {
@@ -700,3 +702,4 @@ export async function render(root, ctx) {
   paint();
   if (ctx.query.regenerate === "1" && role === "l2" && data.bill.canRegenerate) openRegeneration(data.bill, ctx, () => reload("overview"));
 }
+
