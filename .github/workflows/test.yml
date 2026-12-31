@@ -15,11 +15,16 @@ jobs:
           node-version: '24'
       - run: npm run test:operations
       - run: npm run test:accounts
+      - run: npm run test:preview
+      - run: npm run test:ui
       - name: Check browser modules
         run: |
           node --input-type=module --check < public/js/views/accounts.js
           node --input-type=module --check < public/js/views/accounts-markup.js
           node --input-type=module --check < public/js/views/inventory.js
+          node --input-type=module --check < public/js/app.js
+          node --input-type=module --check < public/js/app-version.js
+          node --input-type=module --check < public/js/billing-shortcuts.js
       - run: npm run test:purchases
       - run: npm run test:sessions
       - run: npm run test:billing

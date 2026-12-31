@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { setImmediate } from 'node:timers/promises';
+
+// Import the real browser modules without a bundler or DOM dependency.
+const urls = new Map();
+async function moduleUrl(file) {
+  const url = new URL(file, import.meta.url).href;
+  if (!urls.has(url)) urls.set(url, (async () => {
+    let source = await readFile(new URL(url), 'utf8');
+    for (const match of [...source.matchAll(/from\s+(['"])(\.[^'"]+)\1/g)]) {
+      source = source.replace(match[0], `from ${JSON.stringify(await moduleUrl(new URL(match[2], url)))}`);
+    }
+    return `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+  })());
+  return urls.get(url);
+}
+const load = async file => import(await moduleUrl(file));
+const { accountsMarkup } = await load('../public/js/views/accounts-markup.js');
+const { accountsOverview } = await load('../public/js/views/accounts-overview.js');
+const { billingShortcut } = await load('../public/js/billing-shortcuts.js');
+const { startVersionMonitor } = await load('../public/js/app-version.js');
+const billsView = await load('../public/js/views/bills.js');
+
+test('Accounts retains Overview, Receivables, payments and the linked collection workflow', () => {
+  const tabs = [...accountsMarkup.matchAll(/role="tab"[^>]*>([^<]+)<\/button>/g)].map(match => match[1]);
+  assert.deepEqual(tabs, ['Overview', 'Receivables', 'Payables', 'Payments', 'Expenses']);
+  assert.match(accountsMarkup, /id="tab-overview" aria-selected="true"/);
+  const customers = {
+    documents: [{ id: 'B-1', invoiceNo: 'SN-1', partyName: 'Sample buyer', outstanding: 600, dueDate: '2026-12-20', receipts: [] }],
+    parties: [{ id: 1, name: 'Sample buyer', balance: 600, documents: 1 }],
+    totals: { overdue: 600, paid: 400 }, ageing: { '1–30 days': 600 }
+  };
+  const html = accountsOverview({ today: '2026-12-31', customers, payments: [] }, 'customer');
+  for (const label of ['Money to collect', 'Collections queue', 'Unpaid balances by age', 'Largest outstanding accounts', 'Recent customer receipts', 'Sample buyer', 'SN-1']) assert.ok(html.includes(label), label);
+  assert.match(html, /href="#\/accounts\?type=customer&amp;tab=bills&amp;bill=B-1"/);
+  assert.match(html, /href="#\/accounts\?type=customer&amp;tab=directory&amp;account=1"/);
+});
+
+test('Sales Register renders status navigation and required/generated document badges, with working search', async t => {
+  const old = { window: globalThis.window, document: globalThis.document, location: globalThis.location, fetch: globalThis.fetch };
+  const win = new EventTarget(), doc = new EventTarget();
+  doc.hidden = false; doc.activeElement = null;
+  Object.assign(globalThis, { window: win, document: doc, location: { hash: '#/bills' } });
+  t.after(() => { win.dispatchEvent(new Event('hashchange')); Object.assign(globalThis, old); });
+  const fixtures = [
+    { id: 'B-1', invoiceNo: 'SN-1', customerName: 'Registered buyer', status: 'posted', invoiceDate: '2026-12-31', total: 112000, irn: 'generated', irnStatus: 'ACT', ewbNo: '331234567890', ewbStatus: 'ACT' },
+    { id: 'B-2', invoiceNo: 'SN-2', customerName: 'Pending buyer', status: 'approved', invoiceDate: '2026-12-31', total: 112000, assessment: { einvRequired: true, ewbRequired: true } }
+  ];
+  let requested;
+  globalThis.fetch = async url => { requested = url; return new Response(JSON.stringify({ bills: fixtures })); };
+  const rows = fixtures.map(bill => ({ dataset: { search: bill.id }, textContent: `${bill.invoiceNo} ${bill.customerName}` }));
+  const tbody = { rows, contains: () => false }, results = { isConnected: true, querySelector: () => tbody };
+  const search = { value: '' }, count = {}, noMatches = {};
+  const elements = { '#bill-search': search, '#bill-results': results, '#result-count': count, '#bill-no-matches': noMatches };
+  const root = { innerHTML: '', querySelectorAll: () => [], querySelector: selector => elements[selector] };
+  await billsView.render(root, { query: { status: 'approved' }, state: { user: { role: 'l1' } } });
+  assert.equal(requested, '/api/bills?status=approved');
+  for (const label of ['All records', 'Awaiting review', 'Approved', 'In preparation', 'Posted', 'IRN active', 'E-way active', 'IRN pending', 'E-way pending']) assert.ok(root.innerHTML.includes(label), label);
+  assert.match(root.innerHTML, /href="#\/bills\?status=approved" aria-current="page"/);
+  search.value = 'pending buyer'; search.oninput();
+  assert.equal(count.textContent, '1 bill'); assert.equal(rows[0].hidden, true); assert.equal(rows[1].hidden, false);
+  search.value = 'unknown'; search.oninput(); assert.equal(noMatches.hidden, false);
+});
+
+function shortcutFixture() {
+  const state = { billing: true, overlay: false, modal: false, preview: false, editing: false, disabled: false, calls: [], prevented: 0 };
+  const desk = { querySelector: selector => {
+    if (selector.startsWith('dialog[')) return state.overlay;
+    if (selector === '#billing-print-area') return { open: state.preview };
+    return { click: () => state.calls.push(selector) };
+  } };
+  const doc = {
+    body: { classList: { contains: () => state.billing } },
+    querySelector: () => state.overlay,
+    getElementById: id => id === 'view' ? { querySelector: () => desk } : id === 'modal-root' ? { children: { length: state.modal ? 1 : 0 } } :
+      { get disabled() { return state.disabled; }, closest: () => false, focus: () => state.calls.push('search') }
+  };
+  const event = patch => ({ key: 'p', ctrlKey: true, target: { closest: () => state.editing }, preventDefault: () => state.prevented++, ...patch });
+  return { state, doc, event };
+}
+test('billing Ctrl/Cmd+P uses the application preview and respects open payment/document dialogs', () => {
+  const { state, doc, event } = shortcutFixture();
+  billingShortcut(event(), doc); assert.deepEqual(state.calls, ['#billing-print']);
+  state.preview = true; billingShortcut(event({ ctrlKey: false, metaKey: true }), doc);
+  assert.deepEqual(state.calls, ['#billing-print', '#billing-preview-print']);
+  for (const guard of ['overlay', 'modal']) { state[guard] = true; billingShortcut(event(), doc); state[guard] = false; }
+  billingShortcut(event({ repeat: true }), doc); billingShortcut(event({ isComposing: true }), doc);
+  assert.equal(state.calls.length, 2);
+  state.billing = false; billingShortcut(event(), doc); assert.equal(state.calls.length, 2);
+});
+test('slash focuses product search without interrupting typed input or open dialogs', () => {
+  const { state, doc, event } = shortcutFixture();
+  billingShortcut(event({ key: '/', ctrlKey: false }), doc); assert.deepEqual(state.calls, ['search']);
+  for (const guard of ['editing', 'overlay', 'modal', 'disabled']) {
+    state[guard] = true; billingShortcut(event({ key: '/', ctrlKey: false }), doc); state[guard] = false;
+  }
+  assert.deepEqual(state.calls, ['search']);
+});
+
+test('version changes offer explicit reload, keep unfinished work and distinguish source drift', async t => {
+  const elements = Object.fromEntries(['app-version', 'version-update', 'version-update-message', 'version-reload', 'version-later'].map(id => [id, { hidden: true, dataset: {} }]));
+  const doc = new EventTarget(), win = new EventTarget();
+  doc.getElementById = id => elements[id];
+  let reloads = 0, checks = 0;
+  win.location = { reload: () => reloads++ }; win.setInterval = () => 1; win.clearInterval = () => {};
+  let current = { version: '2.0.0', commit: '1234567890', sourceHash: 'abcdef', instanceId: 'first', startedAt: 'today', restartRequired: false };
+  const monitor = startVersionMonitor(doc, win, async (url, options) => {
+    assert.equal(url, '/api/version'); assert.equal(options.cache, 'no-store'); checks++;
+    return { ok: true, json: async () => ({ ...current }) };
+  });
+  t.after(() => monitor.stop());
+  await setImmediate();
+  assert.equal(elements['app-version'].textContent, 'v2.0.0 · 1234567');
+  assert.equal(elements['version-update'].hidden, true);
+  // Simulate a server restart while an unsaved bill remains in the document.
+  doc.unsavedBill = 'unchanged'; current.instanceId = 'second'; await monitor.check();
+  assert.equal(elements['version-update'].hidden, false); assert.equal(reloads, 0); assert.equal(doc.unsavedBill, 'unchanged');
+  elements['version-later'].onclick(); await monitor.check(); assert.equal(elements['version-update'].hidden, true);
+  current.restartRequired = true; await monitor.check();
+  assert.equal(elements['version-update'].hidden, false); assert.equal(elements['version-reload'].hidden, true);
+  assert.match(elements['version-update-message'].textContent, /Restart with npm run preview/);
+  current.restartRequired = false; current.instanceId = 'third'; await monitor.check();
+  assert.equal(elements['version-reload'].hidden, false); assert.equal(reloads, 0);
+  elements['version-reload'].onclick(); assert.equal(reloads, 1);
+  monitor.stop(); const before = checks; await monitor.check(); assert.equal(checks, before);
+});

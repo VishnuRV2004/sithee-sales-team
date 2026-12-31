@@ -14,6 +14,8 @@ end-to-end without live portal credentials. Live connectivity is wired through c
 
 ## Quick start
 
+For an up-to-date local preview on port **3004**, use `npm run preview` (Node.js 24+). It safely fast-forwards main, preserves and backs up the configured database, and restarts only its own preview. See [Local preview updates](docs/local-preview.md) for existing databases and local edits. Save unfinished work and reload the browser after an update.
+
 Requirements: **Node.js 22.5+** (uses the built-in `node:sqlite` driver). No `npm install` is required.
 
 ```bash

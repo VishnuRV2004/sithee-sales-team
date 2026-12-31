@@ -9,6 +9,8 @@ const { getSession } = require("./src/auth");
 const { readJson, sendJson, sendText, HttpError, parseQuery } = require("./src/http");
 const { buildRouter } = require("./src/routes");
 const seed = require("./src/seed");
+const { createAppVersion } = require("./src/app-version");
+const appVersion = createAppVersion(__dirname);
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || "0.0.0.0";
@@ -89,6 +91,7 @@ async function handleApi(req, res, pathname) {
 }
 
 const server = http.createServer(async (req, res) => {
+  res.setHeader("X-Sithee-Instance", appVersion.build.instanceId);
   let pathname = "/";
   try {
     pathname = decodeURIComponent((req.url || "/").split("?")[0]);
@@ -97,6 +100,10 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   try {
+    if (pathname === "/api/version" && ["GET", "HEAD"].includes(req.method)) {
+      sendJson(res, 200, appVersion.current());
+      return;
+    }
     if (pathname.startsWith("/api/")) {
       await handleApi(req, res, pathname);
     } else if (req.method === "GET" || req.method === "HEAD") {
@@ -112,6 +119,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`Sithee GST sales system running on http://${HOST}:${PORT}`);
+  console.log(`Version ${appVersion.build.version} · ${appVersion.build.commit?.slice(0, 7) || appVersion.build.sourceHash.slice(0, 7)}${appVersion.build.modified ? " + local edits" : ""}`);
 });
 
 function shutdown() {
