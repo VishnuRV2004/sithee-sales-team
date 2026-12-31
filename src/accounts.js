@@ -45,9 +45,14 @@ function remaining(t) {
     actual: Math.max(0, round2(t.actualTotal - t.credits - t.actualPaid))
   };
 }
-function allocate(t, amount) {
+/* `reserved` is money already committed by uncleared cheques: it is still outstanding
+   but cannot be allocated twice. */
+function allocate(t, amount, reserved = 0) {
   const r = remaining(t);
-  return { official: Math.min(amount, r.official), actual: Math.min(amount, r.actual) };
+  return {
+    official: Math.min(amount, Math.max(0, round2(r.official - reserved))),
+    actual: Math.min(amount, Math.max(0, round2(r.actual - reserved)))
+  };
 }
 /* Free supplier headroom, computed from the ledger itself so it does not depend on
    how a payment list nets pending cheques into `paid`/`outstanding`. */
