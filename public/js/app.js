@@ -13,8 +13,6 @@ import * as billing from "./views/billing.js";
 import * as owner from "./views/owner.js";
 import * as reports from "./views/reports.js";
 import * as contacts from "./views/contacts.js";
-import * as documents from "./views/documents.js";
-import * as audit from "./views/audit.js";
 import * as settings from "./views/settings.js";
 import * as invoice from "./views/invoice.js";
 import * as ewayBill from "./views/eway-bill.js";
@@ -46,9 +44,7 @@ const routes = [
   { pattern: /^\/inventory$/, view: "inventory", title: "Inventory", roles: ["l1", "l2", "l3", "admin"] },
   { pattern: /^\/purchases$/, view: "purchases", title: "Purchases", roles: ["l1", "l3", "admin"] },
   { pattern: /^\/accounts$/, view: "accounts", title: "Accounts", roles: ["l1", "l3", "admin"] },
-  { pattern: /^\/documents$/, view: "documents", title: "Documents", roles: ["l1", "l3", "admin"] },
   { pattern: /^\/contacts$/, view: "contacts", title: "Contacts", roles: ["l1", "l2", "l3", "admin"] },
-  { pattern: /^\/audit$/, view: "audit", title: "Audit trail", roles: ["l1", "l3", "admin"] },
   { pattern: /^\/settings$/, view: "settings", title: "Settings", roles: ["l1", "admin"] },
   { pattern: /^\/invoice\/([^/]+)$/, view: "invoice", title: "Invoice", roles: ["l1", "l2", "l3", "admin"], bare: true },
   { pattern: /^\/eway-bill\/([^/]+)$/, view: "ewayBill", title: "E-way bill", roles: ["l1", "l2", "l3", "admin"], bare: true }
@@ -59,7 +55,6 @@ const navFor = {
     { label: "Dashboard", icon: "dashboard", href: "#/dashboard" },
     { label: "Billing", icon: "plus", href: "#/new-bill" },
     { label: "Sales register", icon: "register", href: "#/bills" },
-    { label: "Documents", icon: "documents", href: "#/documents" },
     { label: "Contacts", icon: "customers", href: "#/contacts" },
     { label: "Inventory", icon: "building", href: "#/inventory" },
     { label: "Purchases", icon: "truck", href: "#/purchases" },
@@ -88,7 +83,7 @@ navFor.admin = navFor.l1;
 
 const viewModules = {
   dashboard, bills, bill: billDetail, preparation, "new-bill": newBill,
-  owner, reports, contacts, documents, audit, settings, invoice, ewayBill, inventory, purchases, accounts
+  owner, reports, contacts, settings, invoice, ewayBill, inventory, purchases, accounts
 };
 
 const $ = id => document.getElementById(id);
@@ -413,6 +408,10 @@ async function route() {
   purchases.closeDialogs();
   accounts.closeDialogs();
   const { path, query } = parseHash();
+  if (path === "/documents" || path === "/audit") {
+    location.replace(path === "/audit" ? "#/reports?tab=audit" : "#/bills");
+    return;
+  }
   if (path === "/customers" || (path === "/purchases" && query.tab === "suppliers")) {
     location.replace(path === "/customers" ? "#/contacts" : "#/contacts?tab=suppliers");
     return;

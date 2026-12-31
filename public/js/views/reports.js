@@ -6,13 +6,15 @@ import {
 import { activityPeriod, activityPeriods, previousActivityRange } from '../operations-overview.js';
 import { fmtDate } from '../ui.js';
 import { inventoryUrl, movementLabels, stockStatus } from './inventory-dashboard.js';
+import { auditTrail, bindAuditSearch } from './audit.js';
 
 const reportTabs = [
   { key: 'overview', label: 'Overview', exportType: 'summary' },
   { key: 'sales', label: 'Sales', exportType: 'sales' },
   { key: 'purchases', label: 'Purchases', exportType: 'purchases' },
   { key: 'inventory', label: 'Stock', exportType: 'inventory' },
-  { key: 'gst', label: 'GST', exportType: 'sales-register' }
+  { key: 'gst', label: 'GST', exportType: 'sales-register' },
+  { key: 'audit', label: 'Audit trail' }
 ];
 
 function reportUrl(tab, dates, month) {
@@ -241,6 +243,18 @@ export async function render(root, ctx) {
   }
 
   const dates = { ...(from && { from }), ...(to && { to }) };
+  const navigation = tabs(reportTabs.map(report => ({ ...report, href: reportUrl(report.key, dates, month) })), tab);
+  if (tab === 'audit') {
+    const activity = await auditTrail(ctx);
+    if (location.hash !== requestedHash) return;
+    renderWorkspace(root, `<div class="simple-page ops-workspace reports-workspace" data-workspace="reports">
+      ${simpleHeader('Reports', 'Review sales, purchases, stock, and GST.')}
+      ${workspaceToolbar(navigation, '')}
+      ${activity}
+    </div>`);
+    bindAuditSearch(root);
+    return;
+  }
   const query = new URLSearchParams(dates);
   const gst = tab === 'gst', overview = tab === 'overview';
   const previousDates = overview ? previousActivityRange(from, to) : null;
@@ -255,7 +269,6 @@ export async function render(root, ctx) {
     const range = activityPeriod(today, key);
     return key !== 'all' && range.from === from && range.to === to;
   })?.[0] || 'custom');
-  const navigation = tabs(reportTabs.map(report => ({ ...report, href: reportUrl(report.key, dates, month) })), tab);
   const controls = gst
     ? select('Invoice month', 'gst-month', option('', 'All months', month) +
       data.months.map(item => option(item.key, item.label, month)).join(''))

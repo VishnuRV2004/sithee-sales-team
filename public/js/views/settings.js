@@ -18,7 +18,7 @@ export async function render(root, ctx) {
         <div class="page-title">Settings</div>
         <div class="page-sub">Company profile, GST integration and users</div>
       </div>
-      <a class="btn" href="#/audit">${icon("audit")} Audit trail</a>
+      <a class="btn" href="#/reports?tab=audit">${icon("audit")} Audit trail</a>
     </div>
 
     <div class="settings-layout">
@@ -150,7 +150,7 @@ function gstPanel(panel, s, states, ctx) {
 
         <div class="btn-row mt-2">
           <button type="button" class="btn" id="test-gst">${icon("refresh")} Test connection</button>
-          <a class="btn" href="#/audit">${icon("audit")} API call log</a>
+          <a class="btn" href="#/reports?tab=audit">${icon("audit")} API call log</a>
         </div>
         <div id="test-result"></div>
       </div>

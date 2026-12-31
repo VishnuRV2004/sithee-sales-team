@@ -5,23 +5,24 @@ import { activityTimeline } from "../activity-timeline.js";
 import { historyForRole, workspaceText } from "../presentation.js";
 import { esc, fmtDateTime, icon, emptyState } from "../ui.js";
 
-export async function render(root, ctx) {
+export async function auditTrail(ctx) {
   const role = ctx.state.user.role;
+  const showApiLogs = role === "l1" || role === "admin";
   const audit = await get("/api/audit?limit=100");
   audit.audit = historyForRole(audit.audit, role);
   let logs = [];
-  if (role === "l1" || role === "admin") {
+  if (showApiLogs) {
     try { logs = (await get("/api/api-logs?limit=30")).logs; } catch (_) { logs = []; }
   }
 
-  root.innerHTML = `
+  return `
     <div class="page-head">
       <div>
-        <div class="page-title">Audit trail</div>
-        <div class="page-sub">Sales, purchases, stock, account activity and GST API calls</div>
+        <h2 class="section-title">Audit trail</h2>
+        <div class="page-sub">Sales, purchases, stock and account activity${showApiLogs ? ", plus GST API calls" : ""}</div>
       </div>
       <div class="filters">
-        <div class="search">${icon("search")}<input class="input" id="audit-search" placeholder="Filter by bill, actor, action…"></div>
+        <div class="search">${icon("search")}<input class="input" id="audit-search" type="search" aria-label="Search audit trail" placeholder="Filter by bill, actor, action…"></div>
       </div>
     </div>
 
@@ -34,7 +35,7 @@ export async function render(root, ctx) {
         </div>` : emptyState("No audit events", "Actions on bills will appear here.", "audit")}
       </div>
 
-      ${role === "l1" || role === "admin" ? `
+      ${showApiLogs ? `
       <div class="card">
         <div class="card-head"><div><div class="card-title">GST API call log</div><div class="card-sub">Requests sent to the IRP / e-way bill portal</div></div><span class="pill ${ctx.state.gstMode === "sandbox" ? "info" : "ok"}">${ctx.state.gstMode}</span></div>
         ${logs.length ? `<div class="card-pad" style="padding-top:4px">
@@ -46,7 +47,9 @@ export async function render(root, ctx) {
         </div>` : `<div class="empty">No API calls logged yet.</div>`}
       </div>` : ""}
     </div>`;
+}
 
+export function bindAuditSearch(root) {
   const search = root.querySelector("#audit-search");
   if (search) search.oninput = () => {
     const term = search.value.trim().toLowerCase();
