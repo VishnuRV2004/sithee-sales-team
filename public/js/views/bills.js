@@ -1,6 +1,7 @@
 /* Sales register with status filters, search and CSV export. */
 
 import { get, downloadCsv } from "../api.js";
+import { canContinueIssuing, continuesToDocuments, continueIssuing } from "../billing-next-step.js";
 import { renderWorkspace, tabs, workspaceToolbar } from "../operations-ui.js";
 import {
   esc, money, fmtDate, statusPill, icon, emptyState, toast, docChip
@@ -22,11 +23,16 @@ export async function render(root, ctx) {
   const { bills } = await get(endpoint);
   if (location.hash !== requestedHash) return;
 
+  const role = ctx.state.user.role;
+  const renderRow = bill => row(bill, role);
+  let rendered = bills.map(renderRow).join("");
+  let currentBills = new Map(bills.map(bill => [bill.id, bill]));
+
   renderWorkspace(root, `<div class="sales-register ops-workspace" data-workspace="bills">
       <div class="page-head">
         <div>
           <h1 class="page-title">${status === "awaiting" ? "Review queue" : "Sales register"}</h1>
-          <div class="page-sub">Find a bill, view its details or print it.</div>
+          <div class="page-sub">View bills, continue issuing, and download GST documents.</div>
         </div>
         <div class="btn-row">
           ${ctx.state.user.role !== "l2" ? `<button class="btn" id="export-btn">${icon("download")} Export CSV</button>` : ""}
@@ -46,7 +52,7 @@ export async function render(root, ctx) {
             <th>Bill / invoice</th><th>Customer</th><th>Date</th>
             <th class="num">Total</th><th>Status</th><th class="actions">Actions</th>
           </tr></thead>
-          <tbody>${bills.map(row).join("")}</tbody>
+          <tbody>${rendered}</tbody>
         </table></div>
         <div id="bill-empty" ${bills.length ? "hidden" : ""}>${emptyState("No bills in this view", "Change the filter or create a new bill.", "register")}</div>
       </div>
@@ -74,7 +80,6 @@ export async function render(root, ctx) {
   const controller = new AbortController();
   const { signal } = controller;
   let refreshing = false;
-  let rendered = bills.map(row).join("");
   const timer = setInterval(refreshRows, 15000);
   signal.addEventListener("abort", () => clearInterval(timer), { once: true });
   window.addEventListener("hashchange", () => controller.abort(), { signal });
@@ -89,7 +94,8 @@ export async function render(root, ctx) {
     try {
       const { bills: next } = await get(endpoint, { signal });
       if (!results.isConnected || signal.aborted || tbody.contains(document.activeElement)) return;
-      const markup = next.map(row).join("");
+      const markup = next.map(renderRow).join("");
+      currentBills = new Map(next.map(bill => [bill.id, bill]));
       if (markup === rendered) return;
       rendered = markup;
       tbody.innerHTML = markup;
@@ -100,6 +106,30 @@ export async function render(root, ctx) {
     finally { refreshing = false; }
   }
 
+  root.querySelector("#bill-table")?.addEventListener("click", async event => {
+    const button = event.target.closest("button[data-download-document], button[data-continue-issuing]");
+    if (!button || button.disabled) return;
+    const bill = currentBills.get(button.closest("tr").dataset.id);
+    if (!bill) return;
+    button.disabled = true;
+    try {
+      if (button.dataset.downloadDocument) {
+        const { downloadBillDocument } = await import("../bill-document-download.js");
+        await downloadBillDocument(bill.id, button.dataset.downloadDocument, ctx.state);
+      } else {
+        const next = await continueIssuing(bill);
+        if (location.hash === requestedHash) {
+          location.hash = "#/bills/" + encodeURIComponent(next.id) + (continuesToDocuments(next) ? "?tab=documents" : "");
+        }
+        ctx.refreshMeta?.();
+      }
+    } catch (error) {
+      toast(error.message, "err");
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   root.querySelector("#export-btn")?.addEventListener("click", async () => {
     try {
       await downloadCsv("/api/reports/export" + query, `sithee-register-${new Date().toISOString().slice(0, 10)}.csv`);
@@ -108,8 +138,13 @@ export async function render(root, ctx) {
   });
 }
 
-function row(b) {
+function row(b, role) {
   const billUrl = "#/bills/" + encodeURIComponent(b.id);
+  const ownDraft = ["l1", "l2"].includes(role) && b.createdRole === role &&
+    ["preparing", "awaiting"].includes(b.status);
+  const canIssue = canContinueIssuing(b, role);
+  const documentsNext = continuesToDocuments(b);
+  const readyToContinue = role === "l1" && b.status === "approved";
   return `<tr data-id="${esc(b.id)}" data-search="${esc(b.id)}">
     <td><a class="sales-register-invoice" href="${billUrl}">${esc(b.invoiceNo || b.id)}</a>${!b.invoiceNo ? '<div class="tiny muted">Draft invoice</div>' : ""}</td>
     <td class="customer"><b>${esc(b.customerName)}</b></td>
@@ -117,6 +152,14 @@ function row(b) {
     <td class="num strong">${money(b.total)}</td>
     <td>${statusPill(b.status)}${b.status !== 'preparing' && (b.irn || b.ewbNo || b.assessment?.einvRequired || b.assessment?.ewbRequired)
       ? `<div class="sales-register-documents">${b.irn || b.assessment?.einvRequired ? docChip('irn', b) : ''}${b.ewbNo || b.assessment?.ewbRequired ? docChip('ewb', b) : ''}</div>` : ''}</td>
-    <td class="actions"><div class="btn-row"><a class="btn btn-sm" href="${billUrl}">${b.status === "awaiting" ? "Review bill" : "View bill"}</a><a class="btn btn-sm" href="#/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">${icon('print')} ${b.status === 'posted' ? 'Print invoice' : 'Print draft'}</a></div></td>
+    <td class="actions"><div class="btn-row">
+      ${canIssue ? `<button type="button" class="btn btn-sm btn-primary" data-continue-issuing>Continue to ${documentsNext ? "documents" : "posting"}</button>` : ""}
+      ${readyToContinue && !b.canPost && documentsNext ? `<a class="btn btn-sm btn-primary" href="${billUrl}?tab=documents">${b.canGenerateIrn ? "Generate e-invoice" : "Continue to documents"}</a>` : ""}
+      ${ownDraft && !canIssue ? `<a class="btn btn-sm" href="#/new-bill?id=${encodeURIComponent(b.id)}">Continue billing</a>` : `<a class="btn btn-sm" href="${billUrl}">View bill</a>`}
+      ${b.irn && b.irnStatus === "ACT" && b.hasSignedQr ? `<button type="button" class="btn btn-sm" data-download-document="irn">${icon("download")} Download e-invoice</button>` :
+        b.status === "posted" ? `<button type="button" class="btn btn-sm" data-download-document="invoice">${icon("download")} Download invoice PDF</button>` : ""}
+      ${b.ewbNo ? `<button type="button" class="btn btn-sm" data-download-document="ewb">${icon("download")} Download e-way bill</button>` : ""}
+      <a class="btn btn-sm" href="#/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">${icon("print")} ${b.status === "posted" ? "Print invoice" : "Print draft"}</a>
+    </div></td>
   </tr>`;
 }

@@ -30,3 +30,17 @@ test("Tamil Nadu ordinary intra-state threshold is separate from interstate thre
   assert.equal(assess(localBill, company, {}).ewbRequired, false);
   assert.equal(assess(localBill, company, { tnIntraEwbThreshold: 75000 }).ewbRequired, true);
 });
+
+test("the e-way bill value threshold does not determine IRN eligibility", () => {
+  const retail = assess({ place_of_supply: "33", taxable: 137850, cgst: 8271.02, sgst: 8270.99 }, company, gst);
+  assert.equal(retail.ewbRequired, true);
+  assert.equal(retail.reviewFlag, true);
+  assert.equal(retail.einvRequired, false);
+  assert.match(retail.einvReason, /regular tax invoice/);
+
+  const business = { customer_gstin: "33AACCA2211F1ZK", place_of_supply: "33", taxable: 25000 };
+  const covered = assess(business, company, gst);
+  assert.equal(covered.einvRequired, true);
+  assert.equal(covered.ewbRequired, false);
+  assert.equal(assess(business, { ...company, turnoverOver5Cr: false }, gst).einvRequired, false);
+});

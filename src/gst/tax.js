@@ -126,10 +126,10 @@ function assess(bill, company, gstConfig) {
 
   const einvRequired = registered && overTurnover;
   const einvReason = !registered
-    ? "Not required — buyer is unregistered (B2C sale)"
+    ? "Unregistered buyer (B2C). Issue a regular tax invoice. This sale is ineligible for an IRN."
     : overTurnover
-      ? "Required — registered buyer and supplier turnover above ₹5 crore"
-      : "Not required — supplier turnover below ₹5 crore";
+      ? "GST-registered buyer and supplier marked as eligible for e-invoicing."
+      : "The supplier is marked below the e-invoicing turnover threshold.";
 
   const ewbRequired = value > ewbThreshold;
   const ewbReason = ewbRequired

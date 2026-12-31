@@ -287,7 +287,7 @@ function recordPayment(input, user) {
       if (!d) throw new HttpError(400, 'Each bill must belong to this exact account');
       if (type === 'supplier') {
         if (a.amount > supplierHeadroom(a.billId)) throw new HttpError(409, 'An amount exceeds the available bill balance. Refresh the account.');
-        appliedSplits.set(a.billId, allocate(totals, a.amount, d.pending));
+        appliedSplits.set(a.billId, { official: a.amount, actual: a.amount });
       } else {
         const totals = appliedTotals(get("SELECT * FROM bills WHERE id=?", a.billId));
         const sides = remaining(totals);
