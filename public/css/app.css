@@ -571,10 +571,12 @@ p { margin: 0; }
 .tab.on { color: var(--accent-ink); border-bottom-color: var(--accent); font-weight: 650; }
 
 /* ---------------- bill detail ---------------- */
-.bill-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+.bill-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-bottom: 18px; }
 .bill-id { font-size: 26px; font-weight: 680; letter-spacing: -.03em; }
 .bill-meta { color: var(--ink-3); font-size: 12.5px; margin-top: 3px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.bill-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.bill-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 20px; }
+.bill-action-group { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; }
+.bill-action-group .btn { min-height: 40px; }
 .summary-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; margin-bottom: 18px; }
 .summary-cell { padding: 13px 16px; border-right: 1px solid var(--border); }
 .summary-cell:last-child { border-right: 0; }
@@ -906,7 +908,6 @@ body.document-preview .view { max-width: none; }
   .kpi-grid, .grid-3, .doc-hero, .inv-parties, .inv-totals, .inv-foot, .mode-options { grid-template-columns: 1fr; }
   .kpi-value { font-size: 20px; }
   .page-title { font-size: 22px; }
-  .bill-actions { justify-content: flex-start; width: 100%; }
   .summary-cell { border-right: 0; }
   .summary-cell:nth-child(3) { border-bottom: 1px solid var(--border); }
   .hero-value { font-size: 31px; }

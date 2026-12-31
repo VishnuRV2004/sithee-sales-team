@@ -64,23 +64,28 @@ export async function render(root, ctx) {
           </div>
         </div>
         <div class="bill-actions">
-          ${canEdit ? `<a class="btn" href="#/new-bill?id=${b.id}">${icon("edit")} Edit draft</a>` : ""}
-          ${canEdit && role === "l2" ? `<button class="btn" id="ai-btn">${icon("sparkles")} AI assist</button>` : ""}
-          ${role === "l2" && b.canRegenerate ? `<button class="btn btn-primary" id="regenerate-btn">${icon("sparkles")} AI regenerate bill</button>` : ""}
-          ${role === "l2" && b.status === "preparing" && b.activeRegenerationId ? `<button class="btn" id="discard-regeneration">Discard regenerated draft</button>` : ""}
-          ${b.ewbNo ? `<a class="btn" href="#/eway-bill/${encodeURIComponent(b.id)}?print=1">${icon("print")} Print E-way Bill</a>` : ""}
-          ${canReview ? `<button class="btn" id="return-btn">Return</button>` : ""}
-          ${canIssue ? `<button class="btn btn-primary" id="continue-issuing">${icon("arrowRight")} Continue to ${continuesToDocuments(b) ? "documents" : "posting"}</button>` : ""}
-          ${role === "l1" && b.canGenerateIrn && tab !== "documents" ? `<button class="btn btn-primary" data-generate-irn>${icon("shield")} Generate e-invoice</button>` : ""}
-          ${role === "l1" && b.canGenerateEwb ? `<button class="btn ${b.canGenerateIrn ? "" : "btn-primary"}" id="ewb-btn">${icon("truck")} Generate e-way bill</button>` : ""}
-          ${role === "l1" && b.status === "approved" ? `<button class="btn btn-primary" id="post-btn" ${b.canPost ? "" : "disabled"} title="${b.canPost ? "" : esc(postBlockReason(b))}">Post sale</button>` : ""}
-          ${posted && !b.assessment.einvRequired && !b.irnActive ? `<button type="button" class="btn" id="download-tax-invoice">${icon("download")} Download invoice PDF</button>` : ""}
-          <a class="btn" href="#/invoice/${b.id}" target="_blank" rel="noopener">${icon("print")} ${posted ? 'Print invoice' : 'Print draft'}</a>
-          ${posted && ['l1','l3','admin'].includes(role) ? `<a class="btn" href="#/accounts?type=customer&id=${encodeURIComponent(b.customerId || 'name:' + b.customerName)}">${icon('bank')} Customer account</a>` : ''}
-          ${role === "l1" && posted ? `<button class="btn" id="cn-btn">${icon("invoice")} Credit note</button>` : ""}
-          ${irnCancellable ? `<button class="btn btn-outline-danger" id="cancel-irn">Cancel IRN</button>` : ""}
-          ${ewbCancellable ? `<button class="btn" id="extend-btn" ${canExtend ? "" : "disabled"} title="${canExtend ? "" : "Extension opens 8 hours before expiry"}">${icon("calendar")} Extend e-way</button><button class="btn btn-outline-danger" id="cancel-ewb">Cancel e-way</button>` : ""}
-          ${ewbCancellable ? `<button class="btn" id="transporter-btn">${icon("truck")} Update transporter</button>` : ""}
+          <div class="bill-action-group" role="group" aria-label="Bill actions">
+            ${canEdit ? `<a class="btn" href="#/new-bill?id=${b.id}">${icon("edit")} Edit draft</a>` : ""}
+            ${canEdit && role === "l2" ? `<button class="btn" id="ai-btn">${icon("sparkles")} AI assist</button>` : ""}
+            ${role === "l2" && b.canRegenerate ? `<button class="btn btn-primary" id="regenerate-btn">${icon("sparkles")} AI regenerate bill</button>` : ""}
+            ${role === "l2" && b.status === "preparing" && b.activeRegenerationId ? `<button class="btn" id="discard-regeneration">Discard regenerated draft</button>` : ""}
+            ${b.ewbNo ? `<a class="btn" href="#/eway-bill/${encodeURIComponent(b.id)}?print=1">${icon("print")} Print E-way Bill</a>` : ""}
+            ${canReview ? `<button class="btn" id="return-btn">Return</button>` : ""}
+            ${canIssue ? `<button class="btn btn-primary" id="continue-issuing">${icon("arrowRight")} Continue to ${continuesToDocuments(b) ? "documents" : "posting"}</button>` : ""}
+            ${role === "l1" && b.canGenerateIrn && tab !== "documents" ? `<button class="btn btn-primary" data-generate-irn>${icon("shield")} Generate e-invoice</button>` : ""}
+            ${role === "l1" && b.canGenerateEwb ? `<button class="btn ${b.canGenerateIrn ? "" : "btn-primary"}" id="ewb-btn">${icon("truck")} Generate e-way bill</button>` : ""}
+            ${role === "l1" && b.status === "approved" ? `<button class="btn btn-primary" id="post-btn" ${b.canPost ? "" : "disabled"} title="${b.canPost ? "" : esc(postBlockReason(b))}">Post sale</button>` : ""}
+            ${posted && !b.assessment.einvRequired && !b.irnActive ? `<button type="button" class="btn" id="download-tax-invoice">${icon("download")} Download invoice PDF</button>` : ""}
+            <a class="btn" href="#/invoice/${b.id}" target="_blank" rel="noopener">${icon("print")} ${posted ? 'Print invoice' : 'Print draft'}</a>
+            ${posted && ['l1','l3','admin'].includes(role) ? `<a class="btn" href="#/accounts?type=customer&id=${encodeURIComponent(b.customerId || 'name:' + b.customerName)}">${icon('bank')} Customer account</a>` : ''}
+            ${role === "l1" && posted ? `<button class="btn" id="cn-btn">${icon("invoice")} Credit note</button>` : ""}
+          </div>
+          ${irnCancellable || ewbCancellable ? `
+            <div class="bill-action-group" role="group" aria-label="GST document actions">
+              ${irnCancellable ? `<button class="btn btn-outline-danger" id="cancel-irn">Cancel IRN</button>` : ""}
+              ${ewbCancellable ? `<button class="btn" id="extend-btn" ${canExtend ? "" : "disabled"} title="${canExtend ? "" : "Extension opens 8 hours before expiry"}">${icon("calendar")} Extend e-way</button><button class="btn btn-outline-danger" id="cancel-ewb">Cancel e-way</button>` : ""}
+              ${ewbCancellable ? `<button class="btn" id="transporter-btn">${icon("truck")} Update transporter</button>` : ""}
+            </div>` : ""}
         </div>
       </div>
 
