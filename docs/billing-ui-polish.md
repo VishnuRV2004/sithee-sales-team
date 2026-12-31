@@ -65,7 +65,7 @@ History additions preserve the existing green/neutral palette, readable numeric 
 The PR integrates the localhost billing desk into the latest main without removing its Inventory, Purchases, Accounts, reports or Login 1 billing page.
 
 - Catalog product IDs survive edits and regeneration so stock remains linked after descriptions change.
-- Reopen/delete/restore use transactional stock reversal movements and preserve the ledger. Insufficient stock leaves restoration unapplied.
+- Reopen/delete/restore use transactional stock reversal movements and preserve the ledger. Restoration may take stock below zero.
 - Confirmed paid-now allocations appear in Accounts and cash activity exactly once; subsequent receipts settle only the remaining balance.
 - Bills with later account receipts require the recorded adjustment workflow, preserving existing settlements.
 - Shared confirmation dialogs treat Escape and the close button as cancellation, allowing History editing to continue.

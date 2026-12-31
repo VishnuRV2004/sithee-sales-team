@@ -359,7 +359,7 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
       assert.equal(edited.total, 336);
       await request(`/api/purchases/${draft.id}/cancel`, 'POST', {}, 201);
     });
-    await t.test('posted sales deduct identified products exactly once; failures roll back all lines', async () => {
+    await t.test('posted sales deduct identified products exactly once', async () => {
       customer = (await request('/api/customers', 'POST', { name: 'Operations customer', state_code: '33', billing_address: 'Test address', city: 'Erode', pin: '638001' }, 201)).customer;
       const line = (p, qty) => ({ productId: p.id, description: p.name, hsn: p.hsn, unit: p.unit, qty, rate: p.rate, gstRate: p.gst_rate });
       sale = (await request('/api/bills', 'POST', { customerId: customer.id, invoiceDate: today, items: [line(product, 4)] }, 201)).bill;
@@ -368,17 +368,30 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
       assert.equal((await stock(product.id)).quantity, 11);
       await request(`/api/bills/${sale.id}/post`, 'POST', {}, 400);
       assert.equal((await stock(product.id)).quantity, 11);
-      const insufficient = (await request('/api/bills', 'POST', { customerId: customer.id, items: [line(product, 1), line(other, 3)] }, 201)).bill;
-      await approve(insufficient);
-      await request(`/api/bills/${insufficient.id}/post`, 'POST', {}, 409);
-      assert.equal((await stock(product.id)).quantity, 11); assert.equal((await stock(other.id)).quantity, 2);
-      assert.equal((await request(`/api/bills/${insufficient.id}`)).bill.status, 'approved');
       const movements = (await request('/api/inventory/movements?productId=' + product.id)).movements;
       assert.equal(movements.filter(m => m.kind === 'sale').length, 1);
       const precise = (await request('/api/bills', 'POST', { customerId: customer.id, items: [line(product, 0.0001)] }, 201)).bill;
       await approve(precise);
       await request(`/api/bills/${precise.id}/post`, 'POST', {}, 400);
       assert.equal((await stock(product.id)).quantity, 11);
+    });
+    await t.test('sales beyond stock post and leave a negative balance that later receipts settle', async () => {
+      const buyer = (await request('/api/customers', 'POST', { name: 'Oversold customer', state_code: '33', billing_address: 'Test address', city: 'Erode', pin: '638001' }, 201)).customer;
+      const item = { productId: other.id, description: other.name, hsn: other.hsn, unit: other.unit, qty: 5, rate: other.rate, gstRate: other.gst_rate };
+      const oversold = (await request('/api/bills', 'POST', { customerId: buyer.id, items: [item] }, 201)).bill;
+      await approve(oversold); await request(`/api/bills/${oversold.id}/post`, 'POST');
+      assert.equal((await request(`/api/bills/${oversold.id}`)).bill.status, 'posted');
+      const short = await stock(other.id);
+      assert.equal(short.quantity, -3); assert.equal(short.low_stock, true); assert.equal(short.average_cost, 30);
+
+      // Counting mistakes are still caught: only a sale may take stock below zero.
+      await request(`/api/inventory/${other.id}/adjust`, 'POST', { mode: 'remove', quantity: 1 }, 409);
+
+      await request(`/api/inventory/${other.id}/adjust`, 'POST', { mode: 'add', quantity: 1, unitCost: 40 }, 201);
+      assert.equal((await stock(other.id)).quantity, -2);
+      await request(`/api/inventory/${other.id}/adjust`, 'POST', { mode: 'add', quantity: 10, unitCost: 50 }, 201);
+      const settled = await stock(other.id);
+      assert.equal(settled.quantity, 8); assert.equal(settled.average_cost, 50);
     });
     await t.test('receipts, due dates and customer credit notes update credit accounts', async () => {
       const r = await request(`/api/accounts/receipts/${sale.id}`, 'POST', { amount: 100, receiptDate: today, reference: 'CUSTOMER-BANK-1' }, 201);

@@ -68,7 +68,7 @@ The existing sales system now includes four connected workspaces. Each page uses
 
 Login 1 manages these records. The owner can inspect inventory, purchases, accounts and reports without changing them. Bill preparation can inspect inventory; purchase and account records remain restricted to main records and the owner.
 
-**Starting stock:** products from older installations remain untracked until an opening balance, stock setting or purchase receipt is recorded. Opening balances are entered from the physical count. Historical invoices are preserved without inventing stock history. Once tracking starts, posting a sale deducts its product quantities; insufficient stock rolls back the entire posting. Draft sales do not reserve stock. Stock units cannot be changed after tracking starts.
+**Starting stock:** products from older installations remain untracked until an opening balance, stock setting or purchase receipt is recorded. Opening balances are entered from the physical count. Historical invoices are preserved without inventing stock history. Once tracking starts, posting a sale deducts its product quantities. A sale is never blocked by low stock: the balance goes below zero until goods are received or stock is added. Manual stock removals still cannot exceed the current stock. Draft sales do not reserve stock. Stock units cannot be changed after tracking starts.
 
 **Purchases:** choose **Add purchase**, save a draft, add the supplier invoice number, then choose **Goods have arrived** after all goods arrive. The confirmation updates stock and the supplier payable in one transaction. A supplier invoice cannot be received twice. Received purchases are locked; cancellation is available for drafts. This workflow records a full receipt rather than partial deliveries.
 
@@ -155,8 +155,8 @@ minimum/maximum total, place of supply, tax mode, e-way state, discount, origina
   The earlier complete record is retained; reopening moves the bill back to preparation, excludes it from posted totals until completion,
   and requires payment review and **Print & save sale** again. The same transaction is counted once.
 - Reopening or deleting a posted bill restores its recorded stock quantities using traceable reverse movements.
-  Reposting deducts the edited quantities once. Restoring a deleted sale reapplies only the stock movements originally reversed;
-  insufficient stock rolls back the restoration and leaves the bill recoverable in Deleted. Legacy untracked sales do not gain invented stock history.
+  Reposting deducts the edited quantities once. Restoring a deleted sale reapplies only the stock movements originally reversed,
+  even when that takes the balance below zero. Legacy untracked sales do not gain invented stock history.
 - Issued IRNs cannot be overwritten. An e-way bill must be cancelled through its API before the bill can be reopened or deleted.
   **Cancel e-way** requires an explicit reason and respects the cancellation window. Expired/out-of-window documents need the official correction process.
   Cancelled document details remain recorded. No automatic document cancellation occurs when Edit or Delete is selected.

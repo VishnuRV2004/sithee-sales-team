@@ -721,6 +721,7 @@ p { margin: 0; }
 .kv-list dd { margin: 0; font-weight: 550; }
 
 /* ---------------- print ---------------- */
+.print-root { display: none; }
 .print-page { max-width: 820px; margin: 0 auto; padding: 20px 0 60px; }
 .print-toolbar { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 14px; align-items: center; }
 .invoice-sheet { background: #fff; color: #17211f; border: 1px solid #e3e4dd; border-radius: 4px; padding: 34px 38px; box-shadow: var(--shadow); font-size: 12px; line-height: 1.5; position: relative; }
@@ -822,7 +823,9 @@ p { margin: 0; }
 @media print {
   body { background: #fff; }
   .sidebar, .topbar, .print-toolbar, .toast-root, .modal-backdrop, .no-print { display: none !important; }
-  .app-main { margin-left: 0; }
+  body:has(> .print-root) > :not(.print-root) { display: none !important; }
+  .print-root { display: block; }
+  .app-main { display: block; margin-left: 0; }
   .view { padding: 0; max-width: none; }
   .invoice-sheet { border: 0; box-shadow: none; padding: 0; }
   .invoice-print-bundle > .eway-sheet { break-before: page; page-break-before: always; margin-top: 0; }
