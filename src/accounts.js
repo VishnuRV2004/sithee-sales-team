@@ -22,7 +22,54 @@ function aged(amount, due) {
   return { daysOverdue: days, overdue: days > 0 ? Math.max(0, amount) : 0,
     bucket: amount <= 0 ? 'Settled / credit' : !due ? 'No due date' : !days ? 'Current' : days <= 30 ? '1–30 days' : days <= 60 ? '31–60 days' : days <= 90 ? '61–90 days' : '90+ days' };
 }
-function customerDocuments() {
+function appliedTotals(b) {
+  const plan = b.payment_plan ? JSON.parse(b.payment_plan) : null;
+  const cashNow = plan && !plan.needsReview
+    ? round2(plan.parts.filter(p => p.method !== "credit").reduce((s, p) => s + p.amount, 0)) : 0;
+  const d = get("SELECT * FROM bill_dual_values WHERE bill_id=?", b.id);
+  const receipts = all("SELECT applied_official,applied_actual FROM customer_receipts WHERE bill_id=?", b.id);
+  const allocs = all("SELECT a.applied_official,a.applied_actual FROM account_allocations a JOIN account_payments p ON p.id=a.payment_id WHERE a.bill_id=? AND p.party_type='customer' AND p.state='confirmed'", b.id);
+  const credits = round2(all("SELECT amount FROM credit_notes WHERE bill_id=?", b.id).reduce((s, c) => s + c.amount, 0));
+  const sum = (rows, key) => round2(rows.reduce((s, r) => s + Number(r[key] || 0), 0));
+  return {
+    dual: d, credits,
+    officialTotal: b.total,
+    actualTotal: d ? d.actual_total : b.total,
+    officialPaid: round2(cashNow + sum(receipts, "applied_official") + sum(allocs, "applied_official")),
+    actualPaid: round2(cashNow + (d ? d.prepaid : 0) + sum(receipts, "applied_actual") + sum(allocs, "applied_actual"))
+  };
+}
+function remaining(t) {
+  return {
+    official: Math.max(0, round2(t.officialTotal - t.credits - t.officialPaid)),
+    actual: Math.max(0, round2(t.actualTotal - t.credits - t.actualPaid))
+  };
+}
+/* `reserved` is money already committed by uncleared cheques: it is still outstanding
+   but cannot be allocated twice. */
+function allocate(t, amount, reserved = 0) {
+  const r = remaining(t);
+  return {
+    official: Math.min(amount, Math.max(0, round2(r.official - reserved))),
+    actual: Math.min(amount, Math.max(0, round2(r.actual - reserved)))
+  };
+}
+/* Free supplier headroom, computed from the ledger itself so it does not depend on
+   how a payment list nets pending cheques into `paid`/`outstanding`. */
+function supplierHeadroom(billId) {
+  const bill = get("SELECT total FROM purchases WHERE id=? AND status='received'", billId);
+  if (!bill) return 0;
+  const credits = round2(get("SELECT COALESCE(SUM(amount),0) s FROM purchase_credits WHERE purchase_id=?", billId).s);
+  const legacy = round2(get("SELECT COALESCE(SUM(amount),0) s FROM purchase_payments WHERE purchase_id=?", billId).s);
+  const confirmed = round2(get(`SELECT COALESCE(SUM(a.amount),0) s FROM account_allocations a
+    JOIN account_payments p ON p.id=a.payment_id
+    WHERE a.bill_id=? AND p.party_type='supplier' AND p.state='confirmed'`, billId).s);
+  const pending = round2(get(`SELECT COALESCE(SUM(a.amount),0) s FROM account_allocations a
+    JOIN account_payments p ON p.id=a.payment_id
+    WHERE a.bill_id=? AND p.party_type='supplier' AND p.state='pending'`, billId).s);
+  return Math.max(0, round2(bill.total - credits - legacy - confirmed - pending));
+}
+function customerDocuments(ledger = "official") {
   return all("SELECT * FROM bills WHERE status='posted' AND deleted_at IS NULL ORDER BY invoice_date,id").map(b => {
     const credits = all('SELECT * FROM credit_notes WHERE bill_id=? ORDER BY created_at', b.id);
     const plan = b.payment_plan ? JSON.parse(b.payment_plan) : null;
@@ -34,13 +81,18 @@ function customerDocuments() {
     })) : [];
     const receipts = [...billingReceipts, ...all('SELECT * FROM customer_receipts WHERE bill_id=? ORDER BY receipt_date,id', b.id), ...paymentRows.rows('customer', b.id)];
     const pendingPayments = paymentRows.rows('customer', b.id, 'pending');
-    const creditTotal = round2(credits.reduce((s, c) => s + c.amount, 0));
-    const paid = round2(receipts.reduce((s, r) => s + r.amount, 0));
-    const outstanding = round2(b.total - creditTotal - paid);
+    const t = appliedTotals(b);
+    // A credit note is a real reduction of what the customer owes, on both ledgers.
+    const creditTotal = t.credits;
+    const paid = ledger === "actual" ? t.actualPaid : t.officialPaid;
+    const total = ledger === "actual" ? t.actualTotal : t.officialTotal;
+    const outstanding = round2(total - creditTotal - paid);
     const due = dueDate(b);
     return { id: b.id, partyId: b.customer_id ? String(b.customer_id) : `name:${b.customer_name}`, partyName: b.customer_name,
-      invoiceNo: b.invoice_no, date: b.invoice_date, dueDate: due, total: b.total, creditTotal, paid, outstanding,
-      receipts, credits, pendingPayments, items: JSON.parse(b.items), ...aged(outstanding, due) };
+      invoiceNo: b.invoice_no, date: b.invoice_date, dueDate: due, total, creditTotal, paid, outstanding, ledger,
+      fullValue: t.actualTotal, invoiceValue: t.officialTotal, split: !!t.dual,
+      receipts, credits, pendingPayments: paymentRows.rows('customer', b.id, 'pending'),
+      items: JSON.parse(b.items), ...aged(outstanding, due) };
   });
 }
 function supplierDocuments() {
@@ -50,9 +102,9 @@ function supplierDocuments() {
     payments: p.payments, pendingPayments: p.pendingPayments, items: p.items, credits: p.credits, ...aged(p.outstanding, p.due_date)
   }));
 }
-function overview(type = 'customer') {
+function overview(type = 'customer', ledger = 'official') {
   if (!['customer', 'supplier'].includes(type)) throw new HttpError(400, 'Choose customer or supplier accounts');
-  const documents = (type === 'customer' ? customerDocuments() : supplierDocuments()).map(document => {
+  const documents = (type === 'customer' ? customerDocuments(ledger) : supplierDocuments()).map(document => {
     const pending = round2(document.pendingPayments.reduce((sum, p) => sum + p.amount, 0));
     const entries = [...(document.receipts || document.payments).map(p => ({ date: p.receipt_date || p.payment_date, amount: p.amount })),
       ...document.credits.map(c => ({ date: c.credit_date || c.created_at.slice(0, 10), amount: c.amount }))].sort((a, b) => a.date.localeCompare(b.date));
@@ -81,8 +133,8 @@ function overview(type = 'customer') {
   for (const d of documents) if (d.outstanding > 0) ageing[d.bucket] = round2((ageing[d.bucket] || 0) + d.outstanding);
   return { type, parties, documents, totals, ageing };
 }
-function statement(type, id, from, to) {
-  const data = overview(type);
+function statement(type, id, from, to, ledger = 'official') {
+  const data = overview(type, ledger);
   const party = data.parties.find(p => p.id === String(id));
   if (!party) throw new HttpError(404, 'Account not found');
   if (from) purchases.date(from, 'From date');
@@ -114,10 +166,14 @@ function receipt(billId, input, user) {
     if (!bill) throw new HttpError(400, 'Receipts apply only to posted sales');
     const d = customerDocuments().find(b => b.id === billId);
     const reserved = round2(d.pendingPayments.reduce((sum, p) => sum + p.amount, 0));
-    if (amount > round2(d.outstanding - reserved)) throw new HttpError(400, 'Receipt exceeds the available outstanding invoice amount');
+    const sides = remaining(appliedTotals(get("SELECT * FROM bills WHERE id=?", billId)));
+    if (amount > Math.max(sides.official, sides.actual) - reserved) throw new HttpError(400, 'Receipt exceeds the available balance on both ledgers');
+    const applied = allocate(appliedTotals(get("SELECT * FROM bills WHERE id=?", billId)), amount);
     if (receiptDate < bill.invoice_date || receiptDate > isoDate()) throw new HttpError(400, 'Receipt date must be between invoice date and today');
     if ([...d.receipts, ...d.pendingPayments].some(p => paymentRows.references(p).includes(paymentRows.referenceKey(reference)))) throw new HttpError(409, 'This receipt reference is already recorded for this invoice');
-    run('INSERT INTO customer_receipts(bill_id,amount,receipt_date,reference,actor,created_at) VALUES(?,?,?,?,?,?)', billId, amount, receiptDate, reference, user.username, isoNow());
+    run(`INSERT INTO customer_receipts(bill_id,amount,receipt_date,reference,actor,created_at,ledger,applied_official,applied_actual)
+      VALUES(?,?,?,?,?,?,?,?,?)`, billId, amount, receiptDate, reference, user.username, isoNow(),
+      input.ledger === 'actual' ? 'actual' : 'official', applied.official, applied.actual);
     stock.audit(user, 'Customer receipt recorded', { billId, amount, reference });
     return customerDocuments().find(b => b.id === billId);
   });
@@ -194,7 +250,7 @@ function expenses() {
 }
 function workspace() {
   const customers = overview('customer'), suppliers = overview('supplier');
-  return { customers, suppliers, payments: history(customers, suppliers), expenses: expenses(), categories, today: isoDate() };
+  return { customers, customersActual: overview('customer', 'actual'), suppliers, payments: history(customers, suppliers), expenses: expenses(), categories, today: isoDate() };
 }
 function recordPayment(input, user) {
   const type = input.type;
@@ -220,11 +276,20 @@ function recordPayment(input, user) {
       return payment(previous.id);
     }
     const data = overview(type);
+    const appliedSplits = new Map();
     if (!data.parties.some(p => p.id === partyId)) throw new HttpError(400, 'Account not found');
     for (const a of allocations) {
       const d = data.documents.find(d => d.id === a.billId && d.partyId === partyId);
       if (!d) throw new HttpError(400, 'Each bill must belong to this exact account');
-      if (a.amount > d.available) throw new HttpError(409, 'An amount exceeds the available bill balance. Refresh the account.');
+      if (type === 'supplier') {
+        if (a.amount > supplierHeadroom(a.billId)) throw new HttpError(409, 'An amount exceeds the available bill balance. Refresh the account.');
+        appliedSplits.set(a.billId, { official: a.amount, actual: 0 });
+      } else {
+        const totals = appliedTotals(get("SELECT * FROM bills WHERE id=?", a.billId));
+        const sides = remaining(totals);
+        if (a.amount > round2(Math.max(sides.official, sides.actual) - d.pending)) throw new HttpError(409, 'An amount exceeds the available bill balance. Refresh the account.');
+        appliedSplits.set(a.billId, allocate(totals, a.amount));
+      }
       if (paymentDate < d.date) throw new HttpError(400, 'Payment date cannot precede the bill date');
     }
     if (reference && get("SELECT id FROM account_payments WHERE party_type=? AND party_id=? AND reference=? COLLATE NOCASE AND state<>'reversed'", type, partyId, reference)) throw new HttpError(409, 'This reference is already recorded for this account');
@@ -235,7 +300,11 @@ function recordPayment(input, user) {
     const id = nextReference('account_payment', type === 'customer' ? 'RCPT-' : 'PAY-');
     run(`INSERT INTO account_payments(id,request_id,request_body,party_type,party_id,amount,payment_date,method,reference,account,parts,state,settled_date,note,actor,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, requestId, payload, type, partyId, amount, paymentDate, method, reference, account, JSON.stringify(parts), state, settledDate, note, user.username, isoNow());
-    for (const a of allocations) run('INSERT INTO account_allocations(payment_id,bill_id,amount) VALUES(?,?,?)', id, a.billId, a.amount);
+    for (const a of allocations) {
+      const split = appliedSplits.get(a.billId);
+      run(`INSERT INTO account_allocations(payment_id,bill_id,amount,ledger,applied_official,applied_actual)
+        VALUES(?,?,?,?,?,?)`, id, a.billId, a.amount, type === 'customer' && input.ledger === 'actual' ? 'actual' : 'official', split.official, split.actual);
+    }
     stock.audit(user, 'Account payment recorded', { id, type, partyId, amount, method, state, allocations });
     return payment(id);
   });
@@ -292,7 +361,7 @@ function creditBill(input, user) {
   return transaction(() => {
     const d = overview(type).documents.find(d => d.id === input.billId && d.partyId === String(input.partyId));
     if (!d) throw new HttpError(404, 'Bill not found for this account');
-    if (amount > d.available) throw new HttpError(409, 'Credit exceeds the available bill balance');
+    if (amount > (type === 'supplier' ? supplierHeadroom(d.id) : d.available)) throw new HttpError(409, 'Credit exceeds the available bill balance');
     if (creditDate < d.date || creditDate > isoDate()) throw new HttpError(400, 'Credit date must be between bill date and today');
     let id;
     if (type === 'customer') {

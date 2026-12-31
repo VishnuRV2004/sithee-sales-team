@@ -370,9 +370,32 @@ function run(sql, ...params) {
   return db.prepare(sql).run(...params);
 }
 
-/** Run `fn` inside a transaction; rolls back on any error. */
+let transactionDepth = 0;
+let savepointSeq = 0;
+
+/**
+ * Run `fn` inside a transaction; rolls back on any error.
+ * Re-entrant: nested calls open a savepoint so a caller may wrap functions that
+ * already transact (approval reserves an invoice number, posting moves stock).
+ */
 function transaction(fn) {
+  if (transactionDepth > 0) {
+    const name = `sp_${++savepointSeq}`;
+    transactionDepth += 1;
+    db.exec(`SAVEPOINT ${name}`);
+    try {
+      const result = fn();
+      db.exec(`RELEASE ${name}`);
+      return result;
+    } catch (e) {
+      try { db.exec(`ROLLBACK TO ${name}`); db.exec(`RELEASE ${name}`); } catch (_) {}
+      throw e;
+    } finally {
+      transactionDepth -= 1;
+    }
+  }
   db.exec("BEGIN IMMEDIATE");
+  transactionDepth = 1;
   try {
     const result = fn();
     db.exec("COMMIT");
@@ -380,6 +403,8 @@ function transaction(fn) {
   } catch (e) {
     try { db.exec("ROLLBACK"); } catch (_) {}
     throw e;
+  } finally {
+    transactionDepth = 0;
   }
 }
 
@@ -406,3 +431,57 @@ function parse(row, fields) {
 module.exports = {
   db, DB_PATH, get, all, run, prepare, transaction, nextCounter, parse
 };
+
+/* ---------------- value split ----------------
+   One bill, two ledgers: the actual value for the customer account, the official
+   invoice value for the register, GST reports and the e-way assessment. */
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS bill_dual_values (
+  bill_id           TEXT PRIMARY KEY REFERENCES bills(id),
+  state             TEXT NOT NULL CHECK (state IN ('applied','pushed')),
+  threshold         REAL NOT NULL,
+  threshold_basis   TEXT NOT NULL,
+  safety_margin     REAL NOT NULL,
+  actual_total      REAL NOT NULL,
+  actual_taxable    REAL NOT NULL,
+  actual_cgst       REAL NOT NULL,
+  actual_sgst       REAL NOT NULL,
+  actual_igst       REAL NOT NULL,
+  actual_cess       REAL NOT NULL,
+  actual_round_off  REAL NOT NULL,
+  actual_discount   REAL NOT NULL,
+  actual_items      TEXT NOT NULL,
+  actual_plan       TEXT,
+  official_total    REAL NOT NULL,
+  official_taxable  REAL NOT NULL,
+  official_discount REAL NOT NULL,
+  target_total      REAL NOT NULL,
+  prepaid           REAL NOT NULL DEFAULT 0,
+  analysis          TEXT NOT NULL,
+  reason            TEXT NOT NULL,
+  reviewer          TEXT NOT NULL,
+  pushed_at         TEXT,
+  pushed_by         TEXT,
+  main_invoice_no   TEXT,
+  created_by        TEXT NOT NULL,
+  created_at        TEXT NOT NULL,
+  updated_at        TEXT NOT NULL
+);
+`);
+
+const dualBillColumns = new Set(db.prepare("PRAGMA table_info(bills)").all().map(c => c.name));
+if (!dualBillColumns.has("dual_state")) db.exec("ALTER TABLE bills ADD COLUMN dual_state TEXT");
+for (const [table, columns] of [
+  ["customer_receipts", { ledger: "TEXT NOT NULL DEFAULT 'official'", applied_official: "REAL NOT NULL DEFAULT 0", applied_actual: "REAL NOT NULL DEFAULT 0" }],
+  ["account_allocations", { ledger: "TEXT NOT NULL DEFAULT 'official'", applied_official: "REAL NOT NULL DEFAULT 0", applied_actual: "REAL NOT NULL DEFAULT 0" }]
+]) {
+  const present = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name));
+  for (const [column, type] of Object.entries(columns)) {
+    if (!present.has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
+}
+// Collections recorded before the split existed settle the invoice value of their time.
+// Versioned (PRAGMA user_version): a genuine zero on one ledger is indistinguishable
+// from an un-backfilled row, so the pass must run exactly once and repair, not patch zeros.
+require("./migrations").run();

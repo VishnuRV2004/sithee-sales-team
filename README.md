@@ -384,3 +384,19 @@ settings masking.
 
 This system is a Phase I sales and GST document workflow tool. It is not a GSTR filing application; always confirm
 liability and filing with a qualified accountant.
+
+### Value split (full value and invoice value)
+
+An unregistered bill can carry two values. The full value stays on the customer's account and is collected there;
+the invoice value is what prints on the tax invoice, posts to the sales register and drives the e-way assessment,
+so an ordinary delivery can stay below the threshold.
+
+1. Save the bill at its full value and confirm payment.
+2. Enter the value to show, choose **Analyse** — stock cost, discount band, GST mix and threshold are checked — then **Apply value split**.
+3. Print either copy: the full-value customer copy or the tax invoice.
+4. Choose **Add sale to main**. It posts once, without review, and is tagged **Sales added to main**.
+
+Quantities, HSN and GST rates never change; only the discount moves. A receipt collected in either workspace reduces both
+ledgers, capped per side, so no rupee is collected twice and none is missed. A split is refused once an IRN, an active
+e-way bill, a credit note or a receipt exists. Run `npm run test:dual`.
+
