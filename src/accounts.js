@@ -91,7 +91,7 @@ function customerDocuments(ledger = "official") {
     const outstanding = round2(total - creditTotal - paid);
     const due = dueDate(b);
     return { id: b.id, partyId: b.customer_id ? String(b.customer_id) : `name:${b.customer_name}`, partyName: b.customer_name,
-      invoiceNo: b.invoice_no, date: b.invoice_date, dueDate: due, total, creditTotal, paid, outstanding, ledger,
+      invoiceNo: b.invoice_no, date: b.invoice_date, postedAt: b.posted_at, createdAt: b.created_at, dueDate: due, total, creditTotal, paid, outstanding, ledger,
       fullValue: t.actualTotal, invoiceValue: t.officialTotal, split: !!t.dual,
       receipts, credits, pendingPayments: paymentRows.rows('customer', b.id, 'pending'),
       items: JSON.parse(b.items), ...aged(outstanding, due) };

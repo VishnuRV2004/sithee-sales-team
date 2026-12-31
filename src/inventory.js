@@ -95,8 +95,12 @@ function validateProduct(input) {
   const rate = inclusiveRate === null ? enteredRate : inclusiveRate / (1 + gstRate / 100);
   return { name, hsn, unit, rate, inclusiveRate, gstRate, barcode, itemCode, description: String(input.description || '').slice(0, 300) };
 }
-function createProduct(input, user) {
-  const p = validateProduct(input);
+function startTracking(id, input, user) {
+  if (input.trackStock !== undefined && typeof input.trackStock !== 'boolean') throw new HttpError(400, 'Track stock must be enabled or disabled');
+  if (get('SELECT product_id FROM inventory_accounts WHERE product_id=?', id)) {
+    if (input.trackStock === false) throw new HttpError(409, 'Stock tracking has already started. Update quantities through Stock levels.');
+    return;
+  }
   const openingStock = input.openingStock == null || input.openingStock === '' ? 0
     : number(input.openingStock, 'Opening stock', { max: 1000000 });
   if (quantity(openingStock) !== openingStock) throw new HttpError(400, 'Opening stock supports up to three decimal places');
@@ -104,7 +108,18 @@ function createProduct(input, user) {
   const reorderLevel = input.reorderLevel == null || input.reorderLevel === '' ? 0
     : number(input.reorderLevel, 'Low-stock warning level', { max: 1000000 });
   if (quantity(reorderLevel) !== reorderLevel) throw new HttpError(400, 'Low-stock warning supports up to three decimal places');
-  if (!openingStock && reorderLevel > 0) throw new HttpError(400, 'Enter opening stock to set a low-stock warning, or set the warning after counting stock');
+  const enabled = input.trackStock ?? openingStock > 0;
+  if (!enabled && (openingStock > 0 || reorderLevel > 0)) throw new HttpError(400, 'Enable Track stock to set an opening quantity or low-stock warning');
+  if (!enabled) return;
+  transaction(() => {
+    run('INSERT INTO inventory_accounts(product_id) VALUES(?)', id);
+    if (openingStock > 0) movement(id, openingStock, unitCost, 'opening', randomUUID(), 'Starting stock (product setup)', user);
+    run('UPDATE inventory_accounts SET reorder_level=? WHERE product_id=?', reorderLevel, id);
+    audit(user, openingStock > 0 ? 'Stock opening' : 'Stock tracking started', { productId: id, quantity: openingStock, unitCost, reorderLevel });
+  });
+}
+function createProduct(input, user) {
+  const p = validateProduct(input);
   if (get('SELECT id FROM products WHERE lower(name)=lower(?)', p.name)) throw new HttpError(409, 'A product with this name already exists');
   if (p.barcode && get('SELECT id FROM products WHERE barcode=?', p.barcode)) throw new HttpError(409, 'This barcode is already assigned to another product');
   if (p.itemCode && get('SELECT id FROM products WHERE item_code=? COLLATE NOCASE', p.itemCode)) throw new HttpError(409, 'This item code is already assigned to another product');
@@ -113,11 +128,7 @@ function createProduct(input, user) {
       p.name, p.description, p.hsn, p.unit, p.rate, p.gstRate, p.barcode, p.itemCode, p.inclusiveRate);
     audit(user, 'Product added', { name: p.name });
     const id = Number(result.lastInsertRowid);
-    if (openingStock > 0) {
-      movement(id, openingStock, unitCost, 'opening', randomUUID(), 'Opening stock (new product)', user);
-      run('UPDATE inventory_accounts SET reorder_level=? WHERE product_id=?', reorderLevel, id);
-      audit(user, 'Stock opening', { productId: id, quantity: openingStock, unitCost, reorderLevel });
-    }
+    startTracking(id, input, user);
     return product(id);
   });
 }
@@ -177,4 +188,4 @@ function activity(query) {
     FROM stock_movements m ${clause} GROUP BY day ORDER BY day`, ...params);
 }
 
-module.exports = { number, quantity, audit, product, list, movement, adjust, updateSettings, validateProduct, createProduct, saleMovements, reverseSaleMovements, restoreSaleMovements, ledger, activity };
+module.exports = { number, quantity, audit, product, list, movement, adjust, updateSettings, validateProduct, createProduct, startTracking, saleMovements, reverseSaleMovements, restoreSaleMovements, ledger, activity };

@@ -3,6 +3,11 @@ export const activityPeriods = [
   ['year', 'This year'], ['all', 'All dates']
 ];
 
+export function latestDocumentFirst(a, b) {
+  const stamp = row => String(row.postedAt || row.createdAt || row.date || '');
+  return stamp(b).localeCompare(stamp(a)) || String(b.id).localeCompare(String(a.id), undefined, { numeric: true });
+}
+
 export const purchaseFilters = [
   ['', 'All purchases'], ['draft', 'Waiting for goods'], ['missing-bill', 'Missing bill number'],
   ['ready', 'Ready to receive'], ['waiting-week', 'Waiting 7+ days'], ['received', 'Goods received'], ['unpaid', 'Unpaid bills'],

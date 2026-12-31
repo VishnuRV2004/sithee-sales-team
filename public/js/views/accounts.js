@@ -2,6 +2,7 @@ import { get, post, put } from '../api.js';
 import { accountsMarkup } from './accounts-markup.js';
 import { accountsOverview, accountsUrl } from './accounts-overview.js';
 import { option, select, slideWorkspaceTab } from '../operations-ui.js';
+import { latestDocumentFirst } from '../operations-overview.js';
 let active, activeExport;
 export function closeDialogs(){if(active){active.querySelector('dialog[open]')?.close();active=null}activeExport?.remove();activeExport=null}
 export async function render(root,ctx){
@@ -22,17 +23,20 @@ const METHODS=['Cash','UPI','Card','Bank transfer','Cheque','Split'];
 
 function allocate(db,partyId,amount,billId){let left=amount;return db.bills.filter(b=>b.partyId===partyId&&(!billId||b.id===billId)).filter(b=>b.available>0).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999')||a.date.localeCompare(b.date)).map(b=>{const n=Math.min(left,b.available);left-=n;return {billId:b.id,amount:n}}).filter(a=>a.amount>0)}
 
-let busy=false, expenseRequestId='';
-async function reloadData(){
+let busy=false, expenseRequestId='', loadRequest=0;
+function editingAccount(){return modal.open||busy||container.querySelector('#list')?.contains(document.activeElement)||container.contains(document.activeElement)&&document.activeElement.matches('input,textarea,select')}
+async function reloadData(background=false){
+  const request=++loadRequest;
   const data=await get('/api/accounts/workspace');
-  if(location.hash!==requestedHash||ctx.state.user!==viewer||active===container&&!container.isConnected)return false;
+  if(request!==loadRequest||location.hash!==requestedHash||ctx.state.user!==viewer||active===container&&!container.isConnected||background&&editingAccount())return false;
+  if(background&&JSON.stringify(data)===JSON.stringify(workspace))return false;
   TODAY=data.today;
   workspace=data;
   db={parties:[],bills:[],events:[],expenses:[],audit:[]};
   for(const [type,group] of [['customer',data.customers],['supplier',data.suppliers]]){
     for(const p of group.parties)db.parties.push({id:type+':'+p.id,sourceId:p.id,type,name:p.name,phone:p.phone||'',city:p.address||''});
     for(const d of group.documents)db.bills.push({id:type+':'+d.id,sourceId:d.id,type,no:d.invoiceNo||d.id,partyId:type+':'+d.partyId,
-      date:d.date,due:d.dueDate,total:Math.round(d.total*100),paid:Math.round(d.paid*100),adjusted:Math.round(d.creditTotal*100),
+      date:d.date,postedAt:d.postedAt,createdAt:d.createdAt,due:d.dueDate,total:Math.round(d.total*100),paid:Math.round(d.paid*100),adjusted:Math.round(d.creditTotal*100),
       balance:Math.round(d.outstanding*100),pending:Math.round(d.pending*100),available:Math.round(d.available*100),closed:d.closedDate,
       status:d.outstanding<=0?'Closed':d.daysOverdue>0?'Overdue':d.paid||d.creditTotal?'Part paid':'Open',items:d.items||[],source:'bill'});
   }
@@ -81,7 +85,7 @@ function total(rows,key='balance'){return rows.reduce((s,r)=>s+r[key],0)}
 function badge(text){return `<span class="badge ${esc(text.toLowerCase().replaceAll(' ','-'))}">${esc(text)}</span>`}
 function matchesText(...values){return !ui.search||values.join(' ').toLowerCase().includes(ui.search.toLowerCase())}
 function dateMatch(d){return (!ui.from||d>=ui.from)&&(!ui.to||d<=ui.to)}
-function visibleBills(){return bAll(ui.tab).filter(b=>{const p=party(b.partyId);return matchesText(p.name,p.phone,p.id,p.city,b.id,b.no,...db.events.filter(e=>e.allocations.some(a=>a.billId===b.id)).map(e=>e.reference))&&dateMatch(b.date)&&(!ui.closedFrom||b.closed&&b.closed>=ui.closedFrom)&&(!ui.closedTo||b.closed&&b.closed<=ui.closedTo)&&(!ui.method||db.events.some(e=>e.state!=='reversed'&&e.method===ui.method&&e.allocations.some(a=>a.billId===b.id)))&&(ui.status==='all'||ui.status==='open'&&b.balance>0||ui.status==='overdue'&&b.balance>0&&daysLate(b.due)>0||ui.status==='partial'&&b.balance>0&&(b.paid>0||b.adjusted>0)||ui.status==='closed'&&b.balance===0||ui.status==='soon'&&b.balance>0&&b.due>=TODAY&&b.due<=day(7)||ui.status==='undated'&&b.balance>0&&!b.due||ui.status==='pending'&&b.pending>0)}).sort((a,b)=>(a.balance===0)-(b.balance===0)||a.due.localeCompare(b.due))}
+function visibleBills(){return bAll(ui.tab).filter(b=>{const p=party(b.partyId);return matchesText(p.name,p.phone,p.id,p.city,b.id,b.no,...db.events.filter(e=>e.allocations.some(a=>a.billId===b.id)).map(e=>e.reference))&&dateMatch(b.date)&&(!ui.closedFrom||b.closed&&b.closed>=ui.closedFrom)&&(!ui.closedTo||b.closed&&b.closed<=ui.closedTo)&&(!ui.method||db.events.some(e=>e.state!=='reversed'&&e.method===ui.method&&e.allocations.some(a=>a.billId===b.id)))&&(ui.status==='all'||ui.status==='open'&&b.balance>0||ui.status==='overdue'&&b.balance>0&&daysLate(b.due)>0||ui.status==='partial'&&b.balance>0&&(b.paid>0||b.adjusted>0)||ui.status==='closed'&&b.balance===0||ui.status==='soon'&&b.balance>0&&b.due>=TODAY&&b.due<=day(7)||ui.status==='undated'&&b.balance>0&&!b.due||ui.status==='pending'&&b.pending>0)}).sort((a,b)=>ui.tab==='customer'?latestDocumentFirst(a,b):(a.balance===0)-(b.balance===0)||a.due.localeCompare(b.due))}
 function visibleEvents(){return db.events.filter(e=>matchesText(party(e.partyId).name,party(e.partyId).phone,e.id,e.reference,e.method,...e.allocations.map(a=>info(a.billId).no))&&dateMatch(e.date)&&(!ui.method||e.method===ui.method)&&(ui.status==='all'||e.state===ui.status)&&(!ui.closedFrom||e.settledDate&&e.settledDate>=ui.closedFrom)&&(!ui.closedTo||e.settledDate&&e.settledDate<=ui.closedTo)).sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt.localeCompare(a.createdAt))}
 function render(){
  const overview=ui.tab==='overview';
@@ -204,4 +208,19 @@ if(tab==='payments'){
 save();render();
 if(ctx.query.bill&&db.bills.some(b=>b.id===ui.tab+':'+ctx.query.bill))showBill(ui.tab+':'+ctx.query.bill);
 else if(initialParty&&db.parties.some(p=>p.id===ui.tab+':'+initialParty))openLedger(ui.tab+':'+initialParty);
+const refreshController=new AbortController(), {signal}=refreshController;
+let refreshing=false;
+async function refreshAccounts(){
+ if(!container.isConnected||active!==container||location.hash!==requestedHash||ctx.state.user!==viewer){refreshController.abort();return}
+ if(document.hidden||refreshing||editingAccount())return;
+ refreshing=true;
+ try{if(await reloadData(true))render()}catch{/* Keep the current records during a connection interruption. */}
+ finally{refreshing=false}
+}
+const refreshTimer=setInterval(refreshAccounts,15000);
+signal.addEventListener('abort',()=>clearInterval(refreshTimer),{once:true});
+window.addEventListener('hashchange',()=>refreshController.abort(),{signal});
+window.addEventListener('auth:expired',()=>refreshController.abort(),{signal});
+window.addEventListener('focus',refreshAccounts,{signal});
+document.addEventListener('visibilitychange',refreshAccounts,{signal});
 }

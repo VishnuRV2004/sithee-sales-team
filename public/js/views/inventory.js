@@ -209,16 +209,18 @@ export async function render(root, ctx) {
           </div>
         </div>
       </fieldset>
-      ${!product.id ? `<fieldset class="inventory-product-section"><legend>Opening stock <span>Optional</span></legend>
-        <div class="inventory-product-grid inventory-product-three">
-          ${field('Opening quantity', 'openingStock', '', 'number', 'min="0" max="1000000" step="0.001" placeholder="e.g. 100"')}
+      <fieldset class="inventory-product-section"><legend>Stock</legend>
+        <label class="inventory-price-check inventory-stock-check"><input type="checkbox" name="trackStock" ${product.tracked ? 'checked disabled' : ''} ${product.tracked ? '' : 'aria-controls="product-stock-fields"'}> Track stock</label>
+        ${product.tracked ? `<p class="inventory-product-help">Current stock: ${qty(product.quantity)} ${esc(product.unit)}. Use Stock levels to update quantities.</p>` : `<div id="product-stock-fields" hidden><div class="inventory-product-grid inventory-product-three">
+          ${field(product.id ? 'Current physical quantity' : 'Opening quantity', 'openingStock', '', 'number', 'min="0" max="1000000" step="0.001" placeholder="e.g. 100" disabled')}
           ${field('Unit cost before GST (₹)', 'unitCost', '', 'number', 'min="0" max="100000000" step="0.01" placeholder="0.00" disabled')}
           ${field('Low-stock warning level', 'reorderLevel', '', 'number', 'min="0" max="1000000" step="0.001" placeholder="e.g. 20" disabled')}
-        </div>
+        </div><p class="inventory-product-help">Enter the stock currently on hand. Earlier sales are already included in this count.</p>
         <p class="inventory-product-value" data-opening-value aria-live="polite" hidden></p>
-      </fieldset>` : ''}`,
+        </div>`}
+      </fieldset>`,
       onSubmit: async (values, submittedForm) => {
-        const price = { ...values, priceIncludesGst: submittedForm.elements.priceIncludesGst.checked };
+        const price = { ...values, priceIncludesGst: submittedForm.elements.priceIncludesGst.checked, trackStock: submittedForm.elements.trackStock.checked };
         if (product.id) await put('/api/products/' + product.id, { ...price, unit: product.tracked ? product.unit : values.unit });
         else await post('/api/inventory/products', price);
         toast(product.id ? 'Product updated' : 'Product created');
@@ -236,20 +238,27 @@ export async function render(root, ctx) {
     gstRate.addEventListener('change', updateBreakdown);
     priceIncludesGst.addEventListener('change', updateBreakdown);
     updateBreakdown();
-    if (!product.id) {
+    if (!product.tracked) {
+      const tracking = form.elements.trackStock;
+      const fields = form.querySelector('#product-stock-fields');
       const opening = form.elements.openingStock;
       const cost = form.elements.unitCost;
       const warning = form.elements.reorderLevel;
       const updateOpening = () => {
-        const tracked = Number(opening.value) > 0;
-        cost.disabled = warning.disabled = !tracked;
-        cost.required = tracked;
+        const tracked = tracking.checked, positive = Number(opening.value) > 0;
+        fields.hidden = !tracked;
+        opening.disabled = warning.disabled = !tracked;
+        opening.required = tracked;
+        cost.disabled = !tracked || !positive;
+        cost.required = tracked && positive;
         const value = form.querySelector('[data-opening-value]');
-        value.hidden = !tracked;
-        value.textContent = tracked ? `Opening stock value: ${money2(Number(opening.value) * Number(cost.value || 0))}` : '';
+        value.hidden = !tracked || !positive;
+        value.textContent = tracked && positive ? `Starting stock value: ${money2(Number(opening.value) * Number(cost.value || 0))}` : '';
       };
+      tracking.addEventListener('change', updateOpening);
       opening.addEventListener('input', updateOpening);
       cost.addEventListener('input', updateOpening);
+      updateOpening();
     }
   }
   root.querySelectorAll('[data-adjust]').forEach(button => button.onclick = () => {

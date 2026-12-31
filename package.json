@@ -10,7 +10,7 @@
   "scripts": {
     "preview": "node scripts/preview.cjs",
     "test:preview": "node --test tests/preview-test.mjs",
-    "test:ui": "node --test tests/ui-contract-test.mjs",
+    "test:ui": "node --test tests/ui-contract-test.mjs tests/recent-bills-test.mjs",
     "start": "node server.js",
     "dev": "node --watch server.js",
     "seed": "node src/seed.js",
@@ -18,7 +18,7 @@
     "test": "node tests/api-test.mjs",
     "test:dual": "node tests/dual-value-test.mjs",
     "test:regeneration": "node --test tests/regeneration-test.mjs tests/einvoice-locality-test.mjs tests/presentation-test.mjs tests/eway-threshold-test.mjs tests/billing-desk-test.mjs tests/bill-history-test.mjs tests/login1-billing-test.mjs",
-    "test:operations": "node --test tests/operations-test.mjs",
+    "test:operations": "node --test tests/operations-test.mjs tests/stock-tracking-test.mjs",
     "test:purchases": "node --test tests/purchase-redesign-test.mjs",
     "test:api:isolated": "node tests/run-api-isolated.mjs",
     "test:billing": "node --test tests/billing-preview-test.mjs tests/eway-print-test.mjs tests/invoice-completion-test.mjs tests/print-document-test.mjs",
