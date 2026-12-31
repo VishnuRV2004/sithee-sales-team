@@ -181,14 +181,18 @@ function apply(id, input, user) {
 function push(id, user) {
   return transaction(() => {
     const row = bills.getBill(id);
-    guard(row, user);
     const d = dualRow(id);
+    // A retried push returns the existing sale, even if a credit note or document now blocks a split.
+    if (d && d.state === "pushed") return { bill: bills.serialize(row), alreadyPushed: true };
+    guard(row, user);
     if (!d) throw new HttpError(400, "Apply a value split before adding the sale to main");
-    if (d.state === "pushed") return { bill: bills.serialize(row), alreadyPushed: true };
     if (row.status !== "posted") {
       bills.requireReviewedPayment(row);
       if (["preparing", "awaiting"].includes(row.status)) {
-        bills.approveBill(id, "Value-split bill approved for the sales register", user);
+        // Main records may push a preparation bill; approve it under its own workspace role.
+        const origin = row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role;
+        bills.approveBill(id, "Value-split bill approved for the sales register",
+          origin === user.role ? user : { ...user, role: origin });
       }
       bills.postBill(id, user);
     }
