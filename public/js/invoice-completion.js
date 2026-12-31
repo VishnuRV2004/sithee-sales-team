@@ -1,4 +1,4 @@
-/* Finalise a confirmed invoice for printing; reprints never create another sale. */
+/* Post a bill with confirmed payment and any required documents. */
 import { post } from "./api.js";
 
 export function savesSaleOnPrint(bill, role) {
@@ -12,9 +12,9 @@ export function missingInvoiceDocuments(bill) {
   ].filter(Boolean);
 }
 
-export async function saveSaleForInvoicePrint(bill, role) {
+export async function postPendingSale(bill, role) {
   if (!savesSaleOnPrint(bill, role)) return bill;
   const missing = missingInvoiceDocuments(bill);
-  if (missing.length) throw new Error(`Generate ${missing.join(" and ")} before printing the final invoice`);
+  if (missing.length) throw new Error(`Generate ${missing.join(" and ")} before posting this sale`);
   return (await post(`/api/bills/${encodeURIComponent(bill.id)}/add-to-sales`, { expectedUpdatedAt: bill.updatedAt })).bill;
 }

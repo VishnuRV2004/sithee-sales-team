@@ -1070,8 +1070,11 @@ body.billing-focus .view { flex: 1; min-height: 0; max-width: none; width: 100%;
 .billing-summary > * { flex-shrink: 0; }
 .billing-summary { overflow: hidden; }
 .billing-summary > .billing-summary-content { flex: 1 1 auto; min-height: 0; overflow: auto; }
-.billing-summary-footer { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 12px; }
+.billing-summary-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; padding-top: 12px; }
 .billing-summary-footer .btn { width: 100%; min-height: 44px; font-size: 16px; }
+.billing-summary-footer:has(#billing-post-sale:not([hidden])) [data-undo-payment] { flex: 0 0 auto; width: auto; }
+.billing-summary-footer #billing-post-sale { white-space: normal; }
+.value-split > summary { cursor: pointer; }
 .billing-eway-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
 .billing-summary > .billing-section-head > h2 { font-size: 16px; color: var(--ink); }
 .billing-summary b { font-weight: 500; }

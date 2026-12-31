@@ -646,14 +646,16 @@ function postBill(id, user) {
 }
 
 function addToSales(id, input, user) {
-  const row = getBill(id);
-  assertBillingOwner(row, user);
-  // A retried request returns the same sale without posting stock or payment twice.
-  if (row.status === "posted") return serialize(row);
-  requireReviewedPayment(row);
-  if (input.expectedUpdatedAt && input.expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before adding it to sales");
-  if (["preparing", "awaiting"].includes(row.status)) approveBill(id, "Approved for shared sales", user);
-  return postBill(id, user);
+  return transaction(() => {
+    const row = getBill(id);
+    assertBillingOwner(row, user);
+    // A retried request returns the same sale without posting stock or payment twice.
+    if (row.status === "posted") return serialize(row);
+    requireReviewedPayment(row);
+    if (input.expectedUpdatedAt && input.expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before adding it to sales");
+    if (["preparing", "awaiting"].includes(row.status)) approveBill(id, "Approved for shared sales", user);
+    return postBill(id, user);
+  });
 }
 
 function addCreditNote(id, input, user) {

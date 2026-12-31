@@ -3,7 +3,7 @@ import { esc, money2, fmtDate, fmtDateTime, confirmDialog, toast, paymentTypeLab
 import { historyForRole, workspaceText } from "../presentation.js";
 import { activityTimeline } from "../activity-timeline.js";
 
-const statusName = status => ({ preparing: "Draft", awaiting: "Needs approval", approved: "Approved", posted: "Completed" }[status] || status);
+const statusName = status => ({ preparing: "Draft", awaiting: "Awaiting review", approved: "Approved", posted: "Completed" }[status] || status);
 const select = (label, name, options) => `<label class="field"><span>${label}</span><select class="select" name="${name}"><option value="">All</option>${options.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("")}</select></label>`;
 const input = (label, name, type = "text") => `<label class="field"><span>${label}</span><input class="input" name="${name}" type="${type}" ${type === "number" ? 'min="0" step="0.01"' : ""}></label>`;
 const snapshotView = snapshot => `<p>${esc(snapshot.customer_name)} · ${esc(snapshot.invoice_date)}</p><table class="billing-history-table"><thead><tr><th>Product / HSN</th><th>Qty</th><th>Rate</th><th>GST</th></tr></thead><tbody>${JSON.parse(snapshot.items).map(i => `<tr><td>${esc(i.description)}<small>${esc(i.hsn)} · ${esc(i.unit)}</small></td><td>${esc(i.qty)}</td><td>${money2(i.rate)}</td><td>${esc(i.gstRate)}%</td></tr>`).join("")}</tbody></table><p>Discount ${money2(snapshot.discount)} · Total ${money2(snapshot.total)}</p><p>${snapshot.payment_plan ? JSON.parse(snapshot.payment_plan).parts.map(p => `${esc(p.method.toUpperCase())} ${money2(p.amount)}`).join(" · ") : "Payment not selected"}</p>`;
