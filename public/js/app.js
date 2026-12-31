@@ -40,7 +40,7 @@ const routes = [
   { pattern: /^\/bills$/, view: "bills", title: "Sales register", roles: ["l1", "l2", "l3", "admin"] },
   { pattern: /^\/bills\/([^/]+)$/, view: "bill", title: "Bill record", roles: ["l1", "l2", "l3", "admin"] },
   { pattern: /^\/preparation$/, view: "preparation", title: "Bill preparation", roles: ["l1", "l2", "admin"] },
-  { pattern: /^\/new-bill$/, view: "new-bill", title: "New bill", roles: ["l1", "l2", "admin"] },
+  { pattern: /^\/new-bill$/, view: "new-bill", title: "Billing", roles: ["l1", "l2", "admin"] },
   { pattern: /^\/owner$/, view: "owner", title: "Owner view", roles: ["l3", "l1", "admin"] },
   { pattern: /^\/reports$/, view: "reports", title: "Reports", roles: ["l1", "l3", "admin"] },
   { pattern: /^\/inventory$/, view: "inventory", title: "Inventory", roles: ["l1", "l2", "l3", "admin"] },
@@ -57,7 +57,7 @@ const routes = [
 const navFor = {
   l1: [
     { label: "Dashboard", icon: "dashboard", href: "#/dashboard" },
-    { label: "New bill", icon: "plus", href: "#/new-bill" },
+    { label: "Billing", icon: "plus", href: "#/new-bill" },
     { label: "Sales register", icon: "register", href: "#/bills" },
     { label: "Documents", icon: "documents", href: "#/documents" },
     { label: "Contacts", icon: "customers", href: "#/contacts" },
@@ -70,7 +70,7 @@ const navFor = {
   l2: [
     { label: "Inventory", icon: "building", href: "#/inventory" },
     { label: "Bill preparation", icon: "preparation", href: "#/preparation", count: "preparing" },
-    { label: "New bill", icon: "plus", href: "#/new-bill" },
+    { label: "Billing", icon: "plus", href: "#/new-bill" },
     { label: "Contacts", icon: "customers", href: "#/contacts" },
     { label: "Sales register", icon: "register", href: "#/bills" }
   ],
