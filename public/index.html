@@ -80,7 +80,7 @@
     <button type="button" class="btn sidebar-customize" id="sidebar-customize" aria-label="Customize sidebar" title="Customize sidebar" aria-haspopup="dialog"></button>
     <div class="sidebar-foot">
       <div class="gst-mode" id="gst-mode"></div>
-      <div class="sb-version">Phase I · v2.0</div>
+      <div class="sb-version" id="app-version">Checking version…</div>
     </div>
   </aside>
 
@@ -134,6 +134,11 @@
 
 <div id="modal-root"></div>
 <div id="toast-root" class="toast-root"></div>
+<aside id="version-update" class="version-update no-print" role="status" hidden>
+  <span id="version-update-message"></span>
+  <button type="button" class="btn btn-sm" id="version-reload">Reload</button>
+  <button type="button" class="btn btn-sm" id="version-later">Later</button>
+</aside>
 <script type="module" src="/js/app.js"></script>
 </body>
 </html>

@@ -21,6 +21,10 @@ import * as ewayBill from "./views/eway-bill.js";
 import * as inventory from "./views/inventory.js";
 import * as purchases from "./views/purchases.js";
 import * as accounts from "./views/accounts.js";
+import { billingShortcut } from "./billing-shortcuts.js";
+import { startVersionMonitor } from "./app-version.js";
+
+startVersionMonitor();
 
 export const state = {
   user: null,
@@ -98,22 +102,7 @@ function applyTheme() {
 }
 applyTheme();
 document.addEventListener("keydown", event => {
-  if (event.defaultPrevented || event.isComposing || !document.body.classList.contains("billing-focus")) return;
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "p") {
-    const desk = $("view").querySelector(".billing-desk");
-    if (!desk) return;
-    event.preventDefault();
-    if (event.repeat || desk.querySelector("dialog[open]:not(#billing-print-area), .billing-overlay:not([hidden])") || $("modal-root").children.length) return;
-    const printButton = desk.querySelector("#billing-print-area").open ? "#billing-preview-print" : "#billing-print";
-    desk.querySelector(printButton).click();
-    return;
-  }
-  if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
-  if (document.querySelector("dialog[open], .billing-overlay:not([hidden])") || $("modal-root").children.length) return;
-  const search = document.getElementById("billing-product-search");
-  if (!search || search.disabled || search.closest("fieldset:disabled")) return;
-  event.preventDefault(); search.focus({ preventScroll: true });
+  billingShortcut(event, document);
 });
 
 
