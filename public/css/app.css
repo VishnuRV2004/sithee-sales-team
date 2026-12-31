@@ -570,6 +570,8 @@ p { margin: 0; }
 .tab:hover { color: var(--ink); }
 .tab.on { color: var(--accent-ink); border-bottom-color: var(--accent); font-weight: 650; }
 
+.prep-row-actions { justify-content: flex-end; gap: 6px; }
+
 /* ---------------- bill detail ---------------- */
 .bill-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-bottom: 18px; }
 .bill-id { font-size: 26px; font-weight: 680; letter-spacing: -.03em; }

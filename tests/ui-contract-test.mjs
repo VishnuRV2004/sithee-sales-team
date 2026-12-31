@@ -74,6 +74,32 @@ test('Sales Register renders status navigation and required/generated document b
   search.value = 'unknown'; search.oninput(); assert.equal(noMatches.hidden, false);
 });
 
+test('Bill preparation shows inline approval and posting actions for the appropriate bill states', async t => {
+  const previous = { location: globalThis.location, fetch: globalThis.fetch };
+  t.after(() => Object.assign(globalThis, previous));
+  const paymentPlan = { method: 'upi', total: 95, needsReview: false };
+  const fixture = { createdRole: 'l2', registered: false, customerName: 'Retail buyer', invoiceDate: '2026-12-31', total: 95, sourceTotal: 95 };
+  globalThis.location = { hash: '#/preparation' };
+  globalThis.fetch = async () => new Response(JSON.stringify({ bills: [
+    { ...fixture, id: 'unpaid', status: 'preparing' },
+    { ...fixture, id: 'ready', status: 'preparing', paymentPlan },
+    { ...fixture, id: 'approved', status: 'approved', paymentPlan, assessment: {}, canPost: true },
+    { ...fixture, id: 'eway', status: 'approved', paymentPlan, assessment: { ewbRequired: true }, canGenerateEwb: true, canPost: false },
+    { ...fixture, id: 'posted', status: 'posted' }
+  ] }));
+  const view = await load('../public/js/views/preparation.js');
+  const root = { innerHTML: '', querySelector: selector => selector === 'tbody' ? null : {} };
+  await view.render(root, { state: { user: { role: 'l2' } } });
+  const row = id => root.innerHTML.match(new RegExp('<tr[^>]+data-id="' + id + '"[\\s\\S]*?</tr>'))[0];
+  assert.match(row('unpaid'), /Continue billing/);
+  assert.doesNotMatch(row('unpaid'), /data-prep-action/);
+  assert.match(row('ready'), /<button[^>]+data-prep-action="approve">Approve<\/button>/);
+  assert.match(row('approved'), /data-prep-action="post"\s*>Post sale/);
+  assert.match(row('eway'), /data-prep-action="eway"/);
+  assert.match(row('eway'), /data-prep-action="post" disabled/);
+  assert.match(row('posted'), /View invoice/);
+});
+
 function shortcutFixture() {
   const state = { billing: true, overlay: false, modal: false, preview: false, editing: false, disabled: false, calls: [], prevented: 0 };
   const desk = { querySelector: selector => {

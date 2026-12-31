@@ -1,9 +1,12 @@
 /* Bill preparation — bill preparation workspace. */
 
 import { get } from "../api.js";
+import { continueIssuing } from "../billing-next-step.js";
+import { openEwayGeneration } from "../eway-generation.js";
+import { postPendingSale, savesSaleOnPrint } from "../invoice-completion.js";
 import { showRevisionDetails } from "../presentation.js";
 import {
-  esc, money, fmtDate, statusPill, icon, emptyState
+  esc, money, money2, fmtDate, statusPill, icon, emptyState, confirmDialog, setBusy, toast
 } from "../ui.js";
 
 export async function render(root, ctx) {
@@ -12,10 +15,19 @@ export async function render(root, ctx) {
   if (location.hash !== requestedHash) return;
   const role = ctx.state.user.role;
   const all = role === "l2" ? data.bills.filter(b => b.createdRole === "l2" && !b.registered) : data.bills;
-  const preparing = all.filter(b => b.status === "preparing");
-  const paymentConfirmed = all.filter(b => b.status !== "posted" && b.paymentPlan && !b.paymentPlan.needsReview);
-  const posted = all.filter(b => b.status === "posted");
-  const aiCount = all.filter(b => b.aiRevised).length;
+  const bills = new Map(all.map(b => [b.id, b]));
+  const pendingActions = new Set();
+  const paymentSaved = bill => Boolean(bill.paymentPlan && !bill.paymentPlan.needsReview);
+  const stats = () => {
+    const listed = [...bills.values()];
+    return {
+      preparing: listed.filter(b => b.status === "preparing").length,
+      confirmed: listed.filter(b => b.status !== "posted" && paymentSaved(b)).length,
+      posted: listed.filter(b => b.status === "posted").length,
+      revised: listed.filter(b => b.aiRevised).length,
+      approved: listed.filter(b => b.status === "approved").length,
+    };
+  };
   const showRevisions = showRevisionDetails(role);
   const billHref = b => {
     const id = encodeURIComponent(b.id);
@@ -24,11 +36,44 @@ export async function render(root, ctx) {
       ? "#/new-bill?id=" + id : "#/bills/" + id;
   };
 
+  const actionMarkup = b => {
+    const href = billHref(b);
+    if (role !== "l2") return `<a class="btn btn-sm" data-bill-action href="${href}">Open bill</a>`;
+    if (b.status === "posted") return `<a class="btn btn-sm" data-bill-action href="${href}">View invoice</a>`;
+    if (!paymentSaved(b)) return `<a class="btn btn-sm btn-primary" data-bill-action href="${href}">Continue billing</a>`;
+    const secondary = `<a class="btn btn-sm" data-bill-action href="${href}">${b.status === "preparing" ? "Edit bill" : "Open bill"}</a>`;
+    if (["preparing", "awaiting"].includes(b.status)) {
+      return secondary + `<button type="button" class="btn btn-sm btn-primary" data-prep-action="approve">Approve</button>`;
+    }
+    if (b.status !== "approved") return secondary;
+    const needsEway = b.assessment.ewbRequired && b.canGenerateEwb;
+    return secondary + (needsEway ? `<button type="button" class="btn btn-sm btn-primary" data-prep-action="eway">Generate e-way bill</button>` : "") +
+      `<button type="button" class="btn btn-sm ${needsEway ? "" : "btn-primary"}" data-prep-action="post" ${b.canPost ? "" : 'disabled title="Complete the required GST documents before posting"'}>Post sale</button>`;
+  };
+
+  function rowMarkup(b) {
+    return `
+      <tr class="table-click" data-id="${esc(b.id)}" data-status="${esc(b.status)}" data-search="${esc([b.id, b.invoiceNo, b.customerName].filter(Boolean).join(" ").toLowerCase())}">
+        <td><span class="mono">${esc(b.id)}</span>${b.invoiceNo ? `<div class="tiny muted">${esc(b.invoiceNo)}</div>` : ""}</td>
+        <td class="customer"><b>${esc(b.customerName)}</b><small>${b.registered ? esc(b.customerGstin) : "Unregistered"}</small></td>
+        <td>${fmtDate(b.invoiceDate)}</td>
+        ${showRevisions ? `<td class="num">${money(b.sourceTotal)}</td>` : ""}
+        <td class="num strong">${money(b.total)}</td>
+        ${showRevisions ? `<td>${b.aiRevised ? '<span class="pill gold">Revised</span>' : '<span class="muted">—</span>'}</td>` : ""}
+        <td>${statusPill(b.status)}</td>
+        <td class="actions"><div class="btn-row prep-row-actions">
+          ${role === "l2" && b.status === "preparing" && b.canRegenerate ? `<a class="btn btn-sm" href="${billHref(b)}&amp;regenerate=1">AI regenerate</a>` : ""}
+          ${actionMarkup(b)}
+        </div></td>
+      </tr>`;
+  }
+
+  const counts = stats();
   root.innerHTML = `
     <div class="page-head">
       <div>
         <div class="page-title">Bill preparation</div>
-        <div class="page-sub">Open a draft, confirm payment and post it to the shared Sales Register.</div>
+        <div class="page-sub">${role === "l2" ? "Confirm payment in Billing, then approve and post the sale from this list." : "Open a bill to review its status and documents."}</div>
       </div>
       <div class="btn-row">
         <a class="btn" href="#/contacts">${icon("customers")} Contacts</a>
@@ -37,10 +82,10 @@ export async function render(root, ctx) {
     </div>
 
     <div class="kpi-grid ops-metrics">
-      <div class="kpi"><div class="kpi-label">In preparation</div><div class="kpi-value">${preparing.length}</div><div class="kpi-sub">editable drafts</div></div>
-      <div class="kpi"><div class="kpi-label">Payment confirmed</div><div class="kpi-value">${paymentConfirmed.length}</div><div class="kpi-sub">unposted bills</div></div>
-      <div class="kpi"><div class="kpi-label">Posted</div><div class="kpi-value">${posted.length}</div><div class="kpi-sub">completed sales</div></div>
-      ${showRevisions ? `<div class="kpi"><div class="kpi-label">AI-assisted</div><div class="kpi-value">${aiCount}</div><div class="kpi-sub">revised drafts</div></div>` : `<div class="kpi"><div class="kpi-label">Approved</div><div class="kpi-value">${all.filter(b => b.status === "approved").length}</div><div class="kpi-sub">ready for documents</div></div>`}
+      <div class="kpi"><div class="kpi-label">In preparation</div><div class="kpi-value" data-prep-count="preparing">${counts.preparing}</div><div class="kpi-sub">editable drafts</div></div>
+      <div class="kpi"><div class="kpi-label">Payment confirmed</div><div class="kpi-value" data-prep-count="confirmed">${counts.confirmed}</div><div class="kpi-sub">unposted bills</div></div>
+      <div class="kpi"><div class="kpi-label">Posted</div><div class="kpi-value" data-prep-count="posted">${counts.posted}</div><div class="kpi-sub">completed sales</div></div>
+      ${showRevisions ? `<div class="kpi"><div class="kpi-label">AI-assisted</div><div class="kpi-value" data-prep-count="revised">${counts.revised}</div><div class="kpi-sub">revised drafts</div></div>` : `<div class="kpi"><div class="kpi-label">Approved</div><div class="kpi-value" data-prep-count="approved">${counts.approved}</div><div class="kpi-sub">ready for documents</div></div>`}
     </div>
 
     <div class="card">
@@ -57,28 +102,16 @@ export async function render(root, ctx) {
       <p class="card-pad muted" id="prep-no-matches" hidden>No bills match your search and status.</p>
       ${all.length ? `<div class="table-wrap"><table class="table">
         <thead><tr><th>Bill</th><th>Customer</th><th>Date</th>${showRevisions ? '<th class="num">Original invoice</th>' : ""}<th class="num">Invoice total</th>${showRevisions ? "<th>AI</th>" : ""}<th>Status</th><th class="actions">Actions</th></tr></thead>
-        <tbody>${all.map(b => `
-          <tr class="table-click" data-id="${esc(b.id)}" data-status="${esc(b.status)}" data-search="${esc([b.id, b.invoiceNo, b.customerName].filter(Boolean).join(" ").toLowerCase())}">
-            <td><span class="mono">${b.id}</span>${b.invoiceNo ? `<div class="tiny muted">${esc(b.invoiceNo)}</div>` : ""}</td>
-            <td class="customer"><b>${esc(b.customerName)}</b><small>${b.registered ? esc(b.customerGstin) : "Unregistered"}</small></td>
-            <td>${fmtDate(b.invoiceDate)}</td>
-            ${showRevisions ? `<td class="num">${money(b.sourceTotal)}</td>` : ""}
-            <td class="num strong">${money(b.total)}</td>
-            ${showRevisions ? `<td>${b.aiRevised ? '<span class="pill gold">Revised</span>' : '<span class="muted">—</span>'}</td>` : ""}
-            <td>${statusPill(b.status)}</td>
-            <td class="actions">
-              ${role === "l2" && b.status === "preparing" && b.canRegenerate ? `<a class="btn btn-sm" href="${billHref(b)}&regenerate=1">AI regenerate</a>` : ""}
-              <a class="btn btn-sm ${b.status === "posted" ? "" : "btn-primary"}" data-bill-action href="${billHref(b)}">${role === "l2" ? b.status === "posted" ? "View invoice" : "Continue billing" : "Open bill"}</a>
-            </td>
-          </tr>`).join("")}</tbody>
+        <tbody>${all.map(rowMarkup).join("")}</tbody>
       </table></div>` : emptyState("No bills yet", "Create the first original bill to start the workflow.", "preparation")}
     </div>`;
 
   const search = root.querySelector("#prep-search"), status = root.querySelector("#prep-status");
-  const rows = [...root.querySelectorAll("tr[data-id]")];
+  const tbody = root.querySelector("tbody");
   function filterBills() {
     const term = search.value.trim().toLowerCase();
     let visible = 0;
+    const rows = tbody?.rows || [];
     for (const row of rows) {
       row.hidden = (status.value && row.dataset.status !== status.value) || !row.dataset.search.includes(term);
       if (!row.hidden) visible++;
@@ -87,9 +120,69 @@ export async function render(root, ctx) {
     root.querySelector("#prep-no-matches").hidden = !rows.length || visible > 0;
   }
   search.oninput = status.onchange = filterBills;
-  rows.forEach(row => {
-    row.onclick = event => {
+  function updateBill(row, next) {
+    if (!row.isConnected || location.hash !== requestedHash) return;
+    const previous = bills.get(next.id);
+    const updated = { ...previous, ...next };
+    bills.set(next.id, updated);
+    const template = document.createElement("template");
+    template.innerHTML = `<table><tbody>${rowMarkup(updated)}</tbody></table>`;
+    const replacement = template.content.querySelector("tr");
+    row.replaceWith(replacement);
+    if (status.value === previous.status && previous.status !== updated.status) status.value = updated.status;
+    const nextCounts = stats();
+    root.querySelectorAll("[data-prep-count]").forEach(el => { el.textContent = nextCounts[el.dataset.prepCount]; });
+    filterBills();
+    (replacement.querySelector("[data-prep-action]:enabled") || replacement.querySelector("[data-bill-action]")).focus({ preventScroll: true });
+    ctx.refreshMeta?.();
+  }
+
+  tbody?.addEventListener("click", async event => {
+    const row = event.target.closest("tr[data-id]");
+    if (!row || !tbody.contains(row)) return;
+    const button = event.target.closest("button[data-prep-action]");
+    if (!button) {
       if (!event.target.closest("button, a")) location.hash = row.querySelector("[data-bill-action]").hash;
-    };
+      return;
+    }
+    const bill = bills.get(row.dataset.id);
+    if (role !== "l2" || button.disabled || pendingActions.has(bill.id) || !savesSaleOnPrint(bill, role)) return;
+    pendingActions.add(bill.id);
+    const action = button.dataset.prepAction;
+    setBusy(button, true, action === "approve" ? "Approving…" : action === "eway" ? "Loading…" : "Posting…");
+    try {
+      if (action === "approve") {
+        const next = await continueIssuing(bill, "Approved in Bill preparation");
+        updateBill(row, next);
+        toast("Bill approved", "ok", next.invoiceNo);
+      } else if (action === "post") {
+        const confirmed = await confirmDialog({
+          title: "Post sale?",
+          message: `Record ${money2(bill.total)} in the shared Sales Register.`,
+          confirmLabel: "Post sale",
+        });
+        if (!confirmed || !row.isConnected) return;
+        const next = await postPendingSale(bill, role);
+        updateBill(row, next);
+        toast("Sale posted", "ok", next.invoiceNo);
+      } else {
+        const { bill: fresh } = await get(`/api/bills/${encodeURIComponent(bill.id)}`);
+        if (!row.isConnected) return;
+        if (!fresh.canGenerateEwb || fresh.status !== "approved" || !paymentSaved(fresh)) {
+          updateBill(row, fresh);
+          return;
+        }
+        openEwayGeneration(fresh, ctx.state.meta?.transporter, next => updateBill(row, next));
+      }
+    } catch (error) {
+      toast(error.message, "err");
+      if (error.status === 409 && row.isConnected) {
+        const { bill: fresh } = await get(`/api/bills/${encodeURIComponent(bill.id)}`).catch(() => ({}));
+        if (fresh) updateBill(row, fresh);
+      }
+    } finally {
+      pendingActions.delete(bill.id);
+      if (button.isConnected) setBusy(button, false);
+    }
   });
 }
