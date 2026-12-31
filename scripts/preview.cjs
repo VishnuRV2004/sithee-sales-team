@@ -37,6 +37,25 @@ async function version(port) {
   if (!response.ok) throw Error("Version endpoint unavailable");
   return response.json();
 }
+async function previewStatus(root) {
+  git(root, "fetch", "origin", "main");
+  const mainCommit = git(root, "rev-parse", "origin/main");
+  const { port } = config(root);
+  if (!await portBusy(port)) return { port, mainCommit, message: "No preview is running. Run npm run preview." };
+
+  let build;
+  try { build = await version(port); }
+  catch { return { port, mainCommit, message: "This port is in use, but the Sithee version endpoint did not respond." }; }
+
+  const result = { port, mainCommit, build };
+  if (build.checkoutId !== checkoutId(root)) {
+    return { ...result, message: "This port is serving a different checkout." };
+  }
+  if (build.previewMode !== "main" || build.commit !== mainCommit || build.modified || build.restartRequired) {
+    return { ...result, message: "This server is out of sync with the team preview. Run npm run preview from the main checkout." };
+  }
+  return { ...result, current: true, message: "Team preview matches origin/main." };
+}
 async function stopPreview(root, port) {
   if (!await portBusy(port)) return;
   let saved, current;
@@ -81,7 +100,8 @@ async function startPreview(root, { update = true } = {}) {
   try {
     child = spawn(process.execPath, ["server.js"], {
       cwd: root, detached: true, windowsHide: true, stdio: ["ignore", output, errors],
-      env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), SITHEE_DB: database }
+      env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), SITHEE_DB: database,
+        SITHEE_PREVIEW_MODE: update ? "main" : "branch" }
     });
   } finally { fs.closeSync(output); fs.closeSync(errors); }
   let failed;
@@ -105,7 +125,17 @@ async function startPreview(root, { update = true } = {}) {
 async function main() {
   const root = path.resolve(__dirname, "..");
   const args = process.argv.slice(2);
-  if (args.some(arg => !["--stop", "--no-update"].includes(arg))) throw Error("Usage: npm run preview -- [--no-update | --stop]");
+  const [option] = args;
+  if (args.length > 1 || (option && !["--stop", "--no-update", "--status"].includes(option))) {
+    throw Error("Usage: npm run preview -- [--status | --no-update | --stop]");
+  }
+  if (option === "--status") {
+    const status = await previewStatus(root);
+    const running = status.build?.commit || status.build?.sourceHash || "unavailable";
+    console.log(`Port ${status.port}\nRunning revision: ${running}\nGitHub main: ${status.mainCommit}\n${status.message}`);
+    if (!status.current) process.exitCode = 1;
+    return;
+  }
   fs.mkdirSync(path.join(root, "data"), { recursive: true });
   const lock = path.join(root, "data", "preview.lock");
   let handle;
@@ -119,5 +149,5 @@ async function main() {
     console.log("Save unfinished work, then reload your browser to load this version.");
   } finally { fs.closeSync(handle); fs.rmSync(lock, { force: true }); }
 }
-module.exports = { config, prepareUpdate, startPreview, stopPreview, backupDatabase };
+module.exports = { config, prepareUpdate, previewStatus, startPreview, stopPreview, backupDatabase };
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });

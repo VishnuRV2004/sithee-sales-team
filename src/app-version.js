@@ -33,9 +33,11 @@ function createAppVersion(root) {
     modified = Boolean(git(["status", "--porcelain", "--untracked-files=no"]));
   } catch { /* Downloaded projects also have a content-based build identity. */ }
   const capturedHash = sourceHash(root);
+  const mode = process.env.SITHEE_PREVIEW_MODE;
+  const previewMode = mode === "main" || mode === "branch" ? mode : null;
   const build = Object.freeze({
     version: JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version,
-    commit, modified, sourceHash: capturedHash, checkoutId: checkoutId(root),
+    commit, modified, previewMode, sourceHash: capturedHash, checkoutId: checkoutId(root),
     instanceId: randomUUID(), startedAt: new Date().toISOString()
   });
   return { build, current: () => ({ ...build, restartRequired: sourceHash(root) !== capturedHash }) };

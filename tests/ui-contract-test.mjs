@@ -141,17 +141,21 @@ test('version changes offer explicit reload, keep unfinished work and distinguis
   doc.getElementById = id => elements[id];
   let reloads = 0, checks = 0;
   win.location = { reload: () => reloads++ }; win.setInterval = () => 1; win.clearInterval = () => {};
-  let current = { version: '2.0.0', commit: '1234567890', sourceHash: 'abcdef', instanceId: 'first', startedAt: 'today', restartRequired: false };
+  let current = { version: '2.0.0', previewMode: 'branch', commit: '1234567890', sourceHash: 'abcdef', instanceId: 'first', startedAt: 'today', restartRequired: false };
   const monitor = startVersionMonitor(doc, win, async (url, options) => {
     assert.equal(url, '/api/version'); assert.equal(options.cache, 'no-store'); checks++;
     return { ok: true, json: async () => ({ ...current }) };
   });
   t.after(() => monitor.stop());
   await setImmediate();
-  assert.equal(elements['app-version'].textContent, 'v2.0.0 · 1234567');
+  assert.equal(elements['app-version'].textContent, 'Local preview · 1234567');
   assert.equal(elements['version-update'].hidden, true);
   // Simulate a server restart while an unsaved bill remains in the document.
-  doc.unsavedBill = 'unchanged'; current.instanceId = 'second'; await monitor.check();
+  doc.unsavedBill = 'unchanged';
+  current = { ...current, previewMode: 'main', commit: '9876543210', instanceId: 'second' };
+  await monitor.check();
+  assert.equal(elements['app-version'].textContent, 'Local preview · 1234567');
+  assert.match(elements['app-version'].title, /Server commit: 9876543210/);
   assert.equal(elements['version-update'].hidden, false); assert.equal(reloads, 0); assert.equal(doc.unsavedBill, 'unchanged');
   elements['version-later'].onclick(); await monitor.check(); assert.equal(elements['version-update'].hidden, true);
   current.restartRequired = true; await monitor.check();
