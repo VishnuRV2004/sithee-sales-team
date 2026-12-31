@@ -457,6 +457,6 @@ for (const [table, columns] of [
   }
 }
 // Collections recorded before the split existed settle the invoice value of their time.
-db.exec("UPDATE customer_receipts SET applied_official = amount WHERE applied_official = 0 AND applied_actual = 0");
-db.exec("UPDATE account_allocations SET applied_official = amount WHERE applied_official = 0 AND applied_actual = 0");
-db.exec("UPDATE bills SET dual_state = 'pushed' WHERE id IN (SELECT bill_id FROM bill_dual_values WHERE state = 'pushed')");
+// Versioned (PRAGMA user_version): a genuine zero on one ledger is indistinguishable
+// from an un-backfilled row, so the pass must run exactly once and repair, not patch zeros.
+require("./migrations").run();
