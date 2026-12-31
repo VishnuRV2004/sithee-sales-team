@@ -62,11 +62,16 @@ test('Sales Register renders status navigation and required/generated document b
   assert.equal(requested, '/api/bills?status=approved');
   for (const label of ['All records', 'Awaiting review', 'Approved', 'In preparation', 'Posted', 'IRN active', 'E-way active', 'IRN pending', 'E-way pending']) assert.ok(root.innerHTML.includes(label), label);
   assert.match(root.innerHTML, /href="#\/bills\?status=approved" aria-current="page"/);
-  assert.match(root.innerHTML, /<details class="filter-disclosure" open>/);
+  assert.match(root.innerHTML, /<details class="filter-disclosure">/);
+  assert.match(root.innerHTML, /class="sales-register-filter-value">Approved</);
   assert.match(root.innerHTML, /<summary class="btn filter-button">/);
   const issuedRow = root.innerHTML.match(/<tr data-id="B-1"[\s\S]*?<\/tr>/)[0];
   const pendingRow = root.innerHTML.match(/<tr data-id="B-2"[\s\S]*?<\/tr>/)[0];
-  assert.match(issuedRow, /Download e-invoice/);
+  assert.match(issuedRow, /aria-label="More actions for SN-1"/);
+  const [registeredPrimary, registeredActions] = issuedRow.split('<dialog class="sales-register-actions-dialog"');
+  assert.match(registeredPrimary, /View bill/);
+  assert.doesNotMatch(registeredPrimary, /Download|Print/);
+  assert.match(registeredActions, /Download e-invoice/);
   assert.match(issuedRow, /Download e-way bill/);
   assert.doesNotMatch(pendingRow, /Download e-/);
   assert.match(pendingRow, /href="#\/bills\/B-2\?tab=documents">Generate e-invoice/);

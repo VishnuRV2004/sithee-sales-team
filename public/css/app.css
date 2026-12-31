@@ -59,7 +59,7 @@ body {
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 h1, h2, h3, h4 { margin: 0; letter-spacing: -.02em; font-weight: 650; }
 p { margin: 0; }
 [hidden] { display: none !important; }
@@ -330,7 +330,8 @@ details[open] > .btn.filter-button, .btn.filter-button[aria-expanded="true"] {
 .icon-btn svg { width: 17px; height: 17px; }
 .btn-group { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .link { background: none; border: 0; padding: 0; color: var(--accent); font-size: inherit; }
-.link:hover { text-decoration: underline; }
+.link:hover { background: var(--accent-soft); border-radius: 3px; }
+.link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .dashboard-quick-actions {
   grid-area: quick; container: quick-actions / inline-size;
@@ -1330,21 +1331,115 @@ body.billing-focus .view { flex: 1; min-height: 0; max-width: none; width: 100%;
 .item-edit-row > * { min-width: 0; }
 .item-edit-row .input, .item-edit-row .select { min-width: 0; width: 100%; }
 
-/* Sales register: essential invoice information and direct actions. */
-.sales-register .ops-toolbar-actions .search { flex: 1; min-width: 180px; }
-.sales-register .ops-toolbar-actions .search input { width: 100%; }
-.sales-register #result-count { white-space: nowrap; font-size: 13px; }
+/* Sales register */
+.app-main:has(> .view > .sales-register) #crumb { display: none; }
+.ops-workspace.sales-register { max-width: none; container: register / inline-size; }
+.sales-register .page-head { margin-bottom: 16px; }
+.sales-register .page-head .btn { min-height: 42px; }
+.sales-register-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 360px) auto 1fr;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.sales-register-toolbar .search { min-width: 0; }
+.sales-register-toolbar .search input { min-height: 44px; width: 100%; }
+.sales-register-toolbar .filter-disclosure { position: relative; }
+.sales-register-toolbar .filter-options {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 100%;
+  width: min(380px, calc(100vw - 48px));
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+.sales-register-toolbar .ops-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); }
+.sales-register-toolbar .ops-tabs a { justify-content: flex-start; }
+.sales-register-results {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--record-ink);
+  font-size: var(--record-detail);
+}
+.sales-register-filter-value { font-weight: var(--record-name-weight); }
+.sales-register .table { table-layout: fixed; }
+.register-col-invoice { width: 13%; }
+.register-col-customer { width: 20%; }
+.register-col-date { width: 16%; }
+.register-col-total { width: 12%; }
+.register-col-status { width: 18%; }
+.register-col-actions { width: 21%; }
+.sales-register .table td { padding: 13px 16px; line-height: var(--record-line-height); }
+.sales-register .table th { padding: 11px 16px; }
+.sales-register .sales-register-invoice {
+  display: inline-block;
+  white-space: nowrap;
+  font-weight: var(--record-name-weight);
+  font-variant-numeric: tabular-nums;
+}
+.sales-register :is(.register-customer-cell, .register-status-cell) { overflow-wrap: anywhere; }
+.sales-register .register-date-cell time { white-space: nowrap; }
 .sales-register-documents { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
-.sales-register .table { font-size: 14px; }
-.sales-register .table td { padding: 16px 14px; }
-.sales-register .table th { padding: 12px 14px; }
-.sales-register .table .btn-row { justify-content: flex-end; }
-.sales-register-invoice { font-weight: 650; text-underline-offset: 3px; }
-.sales-register-invoice:hover { text-decoration: underline; }
-.sales-register-empty { padding: 24px; text-align: center; color: var(--ink-3); }
-@media (max-width: 640px) {
-  .sales-register .ops-toolbar-actions .search { min-width: 0; }
-  .sales-register .table { min-width: 720px; }
+.sales-register-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.sales-register-row-actions .btn { min-height: 36px; padding: 5px 10px; }
+.sales-register-actions-dialog {
+  width: min(400px, calc(100vw - 28px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--record-ink);
+  text-align: left;
+  white-space: normal;
+  box-shadow: var(--shadow-lg);
+}
+.sales-register-actions-dialog::backdrop { background: rgba(8, 18, 16, .5); }
+.sales-register-dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.sales-register-dialog-heading h2 { margin: 0; font-size: 18px; }
+.sales-register-dialog-heading .record-detail { margin: 3px 0 0; overflow-wrap: anywhere; }
+.sales-register-dialog-actions { display: grid; gap: 8px; margin-top: 14px; }
+.sales-register-dialog-actions .btn { justify-content: flex-start; min-height: 44px; }
+.sales-register-empty { margin: 0; padding: 24px; text-align: center; color: var(--record-ink); }
+@container register (max-width: 860px) {
+  .sales-register .table :is(tbody, tr) { display: block; }
+  .sales-register .table colgroup { display: none; }
+  .sales-register .table thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .sales-register .table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "invoice total" "customer date" "status status" "actions actions";
+    gap: 7px 12px;
+    padding: 12px 16px;
+  }
+  .sales-register .table tbody tr:not(:last-child) { border-bottom: 1px solid var(--border); }
+  .sales-register .table td { min-width: 0; padding: 0; border: 0; }
+  .register-invoice-cell { grid-area: invoice; }
+  .register-customer-cell { grid-area: customer; }
+  .register-date-cell { grid-area: date; text-align: right; }
+  .register-total-cell { grid-area: total; }
+  .register-status-cell { grid-area: status; display: flex; flex-wrap: wrap; gap: 4px; }
+  .register-action-cell { grid-area: actions; }
+  .sales-register-documents { margin: 0; }
+  .sales-register-row-actions { justify-content: flex-start; }
+  .sales-register-row-actions .btn { min-height: 44px; }
+}
+@container register (max-width: 580px) {
+  .sales-register-toolbar { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 12px; }
+  .sales-register-results { grid-column: 1 / -1; justify-content: flex-start; }
+  .sales-register-toolbar .filter-options { inset-inline-end: 0; }
+  .sales-register .table tbody tr { padding-inline: 12px; }
 }
 
 .billing-print-shortcut {

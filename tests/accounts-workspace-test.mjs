@@ -27,9 +27,30 @@ test('persisted account payments, bill allocations, clearance and expenses', asy
     const invoice = () => accounts.overview('customer').documents.find(d => d.id === sale.id);
     const request = (amount, extra = {}) => ({ requestId: randomUUID(), type: 'customer', partyId: String(sale.customer_id),
       date: today, method: 'Card', amount, reference: '', allocations: [{ billId: sale.id, amount }], ...extra });
+    await t.test('billing payments carry the issued bill number without replacing their unique IDs', () => {
+      const plan = {
+        method: 'split',
+        parts: [{ method: 'cash', amount: 30 }, { method: 'upi', amount: 70, reference: 'UTR-123' }],
+        needsReview: false
+      };
+      assert.ok(sale.invoice_no);
+      db.run('UPDATE bills SET payment_plan=? WHERE id=?', JSON.stringify(plan), sale.id);
+      try {
+        const entries = accounts.workspace().payments.filter(p => p.id.startsWith(`legacy:customer:billing:${sale.id}:`));
+        assert.equal(entries.length, 2);
+        assert.equal(new Set(entries.map(p => p.id)).size, 2);
+        assert.deepEqual(entries.map(p => p.billNumber), [sale.invoice_no, sale.invoice_no]);
+        assert.equal(entries.find(p => p.method === 'UPI').reference, 'Billing UPI · UTR-123');
+        assert.deepEqual(entries.map(p => p.allocations[0].billId), [sale.id, sale.id]);
+      } finally {
+        db.run('UPDATE bills SET payment_plan=NULL WHERE id=?', sale.id);
+      }
+    });
     await t.test('optional references work and repeat request cannot create a duplicate', () => {
       const input = request(100);
       const first = accounts.recordPayment(input, user);
+      assert.match(first.id, /^RCPT-\d{6}$/);
+      assert.equal(first.billNumber, undefined);
       assert.equal(invoice().outstanding, 900);
       assert.equal(accounts.recordPayment(input, user).id, first.id);
       assert.equal(invoice().paid, 100);

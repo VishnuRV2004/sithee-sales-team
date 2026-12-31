@@ -234,7 +234,8 @@ function history(customer = overview('customer'), supplier = overview('supplier'
   const result = all('SELECT id FROM account_payments ORDER BY created_at DESC').map(p => payment(p.id));
   for (const [type, data] of [['customer', customer], ['supplier', supplier]]) for (const d of data.documents) {
     for (const p of d.receipts || d.payments) if (p.source !== 'accounts') result.push({
-      id: `legacy:${type}:${p.id}`, partyType: type, partyId: d.partyId, kind: 'payment', amount: p.amount,
+      id: `legacy:${type}:${p.id}`, billNumber: d.invoiceNo || d.id,
+      partyType: type, partyId: d.partyId, kind: 'payment', amount: p.amount,
       date: p.receipt_date || p.payment_date, method: p.method || inferMethod(p.reference), reference: p.reference,
       account: '', parts: [], state: 'confirmed', settledDate: p.receipt_date || p.payment_date,
       note: '', actor: p.actor, createdAt: p.created_at || '', canReverse: false, allocations: [{ billId: d.id, amount: p.amount }]

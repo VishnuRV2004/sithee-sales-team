@@ -54,7 +54,7 @@ export async function render(root, ctx) {
   function rowMarkup(b) {
     return `
       <tr class="table-click" data-id="${esc(b.id)}" data-status="${esc(b.status)}" data-search="${esc([b.id, b.invoiceNo, b.customerName].filter(Boolean).join(" ").toLowerCase())}">
-        <td><span class="mono">${esc(b.id)}</span>${b.invoiceNo ? `<div class="tiny muted">${esc(b.invoiceNo)}</div>` : ""}</td>
+        <td><span class="record-name">${esc(b.invoiceNo || b.id)}</span>${b.invoiceNo ? `<small class="record-detail">${esc(b.id)}</small>` : ""}</td>
         <td class="customer"><b>${esc(b.customerName)}</b><small>${b.registered ? esc(b.customerGstin) : "Unregistered"}</small></td>
         <td>${fmtDate(b.invoiceDate)}</td>
         ${showRevisions ? `<td class="num">${money(b.sourceTotal)}</td>` : ""}
@@ -101,7 +101,7 @@ export async function render(root, ctx) {
       </div>
       <p class="card-pad muted" id="prep-no-matches" hidden>No bills match your search and status.</p>
       ${all.length ? `<div class="table-wrap"><table class="table">
-        <thead><tr><th>Bill</th><th>Customer</th><th>Date</th>${showRevisions ? '<th class="num">Original invoice</th>' : ""}<th class="num">Invoice total</th>${showRevisions ? "<th>AI</th>" : ""}<th>Status</th><th class="actions">Actions</th></tr></thead>
+        <thead><tr><th scope="col">Bill number</th><th>Customer</th><th>Date</th>${showRevisions ? '<th class="num">Original invoice</th>' : ""}<th class="num">Invoice total</th>${showRevisions ? "<th>AI</th>" : ""}<th>Status</th><th class="actions">Actions</th></tr></thead>
         <tbody>${all.map(rowMarkup).join("")}</tbody>
       </table></div>` : emptyState("No bills yet", "Create the first original bill to start the workflow.", "preparation")}
     </div>`;

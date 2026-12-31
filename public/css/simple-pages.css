@@ -95,8 +95,8 @@
 .inventory-history-table th:first-child { width: 46%; }
 .inventory-history-table th:nth-child(2) { width: 18%; }
 .inventory-stock-table tbody tr:hover { background: var(--surface-2); }
-.inventory-product-name { padding: 0; border: 0; background: none; color: var(--accent-ink); font: inherit; font-weight: 650; cursor: pointer; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
-.inventory-product-name:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.inventory-product-name { padding: 0; border: 0; background: none; color: var(--accent-ink); font: inherit; font-weight: 650; cursor: pointer; text-align: left; }
+.inventory-product-name:hover { background: var(--accent-soft); border-radius: 3px; }
 .inventory-product-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
 .inventory-product-code { margin-top: 5px; color: var(--ink-3); font-size: 12px; overflow-wrap: anywhere; }
 .inventory-stock-number { white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -161,7 +161,7 @@ body:has([data-workspace="inventory"]) input[type="number"]::-webkit-outer-spin-
 .ops-toolbar .ops-tabs .btn:hover { background: var(--surface-3); color: var(--ink); }
 .ops-toolbar .ops-tabs .btn:is([aria-current="page"], [aria-selected="true"]) {
   position: relative; color: var(--accent-ink); background: transparent;
-  text-decoration: underline; text-underline-offset: 2px;
+  font-weight: 650;
 }
 .ops-toolbar .ops-tabs .btn:is([aria-current="page"], [aria-selected="true"])::before {
   content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit;
@@ -568,3 +568,83 @@ body:has([data-workspace="inventory"]) input[type="number"]::-webkit-outer-spin-
 .inventory-movement-details summary { cursor: pointer; }
 .inventory-movement-details p { overflow-wrap: anywhere; }
 .inventory-stock-check { clear: both; margin: 0 0 12px; font-size: 14px; }
+/* Record typography shared by lists, tables, and their expanded details. */
+:root {
+  --record-ink: #000;
+  --record-text: 14px;
+  --record-detail: 13px;
+  --record-line-height: 1.45;
+  --record-name-weight: 650;
+}
+
+:is(.ops-record, .ops-record-totals, .stock-dashboard-row, .purchase-queue-row, .accounts-ranked,
+    .table, .main-table, .inventory-stock-table, .billing-history-table) {
+  color: var(--record-ink);
+  font-family: var(--font);
+  font-size: var(--record-text);
+  line-height: var(--record-line-height);
+}
+
+:is(.ops-records .simple-section-head, .card:has(> .table-wrap) .card-head) :is(h2, .card-title) {
+  color: var(--record-ink);
+  font-size: 17px;
+  font-weight: 650;
+}
+
+:is(.record-name, .record-value, .ops-record-name h3, .ops-record-totals dd, .stock-dashboard-row h3,
+    .stock-dashboard-end strong, .purchase-queue-row h3, .purchase-queue-row strong, .accounts-ranked strong,
+    .inventory-stock-table .inventory-product-name, .inventory-stock-table td > strong, .table .customer b,
+    .accounts-module .main-table td strong, .accounts-module .main-table td > .link, .billing-history-table td > b) {
+  color: var(--record-ink);
+  font-size: var(--record-text);
+  line-height: var(--record-line-height);
+  font-weight: var(--record-name-weight);
+}
+
+.record-value { font-variant-numeric: tabular-nums; }
+.record-detail { display: block; margin-top: 3px; }
+
+:is(.ops-records .simple-section-head, .card:has(> .table-wrap) .card-head) :is(p, .card-sub, .field > span),
+:is(.ops-record-info > p, .ops-record-totals dt, .ops-record-more summary, .ops-record-more p,
+    .ops-record-actions .meta, .purchase-module .ops-record-actions .meta, .stock-dashboard-row p,
+    .stock-dashboard-end small, .purchase-queue-row p, .accounts-ranked small, .record-detail) {
+  color: var(--record-ink);
+  font-size: var(--record-detail);
+  line-height: var(--record-line-height);
+}
+
+:is(.table, .accounts-module .main-table, .inventory-stock-table, .billing-history-table) :is(th, td small, td .tiny,
+    td .muted, td .inventory-product-code, td .inventory-movement-details, td .mono) {
+  color: var(--record-ink);
+  font-family: inherit;
+  font-size: var(--record-detail);
+}
+
+:is(.table, .accounts-module .main-table, .inventory-stock-table, .billing-history-table) th {
+  font-weight: 650;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+:is(.ops-record, .stock-dashboard-row, .purchase-queue-row, .table, .main-table, .inventory-stock-table,
+    .billing-history-table) :is(.pill, .badge, .doc-chip, .billing-history-status),
+body.purchase-module .ops-record .ops-record-name .badge, .accounts-module .main-table td .badge {
+  color: var(--record-ink);
+  font-family: inherit;
+  font-size: var(--record-detail);
+  line-height: 1.3;
+}
+
+:is(.purchase-queue-row, .accounts-ranked, .table, .accounts-module .main-table, .inventory-stock-table,
+    .billing-history-table) :is(a:not(.btn), .link, .inventory-product-name) {
+  color: var(--record-ink);
+  text-decoration: none;
+
+  &:hover { background: var(--accent-soft); border-radius: 3px; }
+}
+
+.purchase-bill-record .ops-record-totals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.purchase-bill-identifiers { grid-template-columns: repeat(2, minmax(0, max-content)); gap: 8px 20px; }
+@container (min-width: 741px) {
+  .purchase-bill-record { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.65fr) minmax(8.5rem, .45fr); }
+}

@@ -24,7 +24,7 @@ export async function render(root, ctx) {
     <div class="billing-page">
       <div class="page-head">
         <div><h1 class="page-title">${editing ? 'Edit bill' : 'Make a bill'}</h1><p class="page-sub">Choose a customer. Add products. We’ll do the maths.</p></div>
-        <a class="btn" href="#/preparation">Back to bills</a>
+        <a class="btn" href="#/bills">Back to Sales Register</a>
       </div>
       <ol class="billing-steps" aria-label="Three steps to make a bill">
         <li><span>1</span> Choose customer</li><li><span>2</span> Add products</li><li><span>3</span> Check and save</li>

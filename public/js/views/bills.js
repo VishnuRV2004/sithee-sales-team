@@ -2,7 +2,7 @@
 
 import { get, downloadCsv } from "../api.js";
 import { canContinueIssuing, continuesToDocuments, continueIssuing } from "../billing-next-step.js";
-import { renderWorkspace, tabs, workspaceToolbar } from "../operations-ui.js";
+import { renderWorkspace, tabs } from "../operations-ui.js";
 import {
   esc, money, fmtDate, statusPill, icon, emptyState, filterDisclosure, toast, docChip
 } from "../ui.js";
@@ -24,39 +24,46 @@ export async function render(root, ctx) {
   if (location.hash !== requestedHash) return;
 
   const role = ctx.state.user.role;
+  const activeFilter = status && FILTERS.find(filter => filter.key === status);
   const renderRow = bill => row(bill, role);
   let rendered = bills.map(renderRow).join("");
   let currentBills = new Map(bills.map(bill => [bill.id, bill]));
 
   renderWorkspace(root, `<div class="sales-register ops-workspace" data-workspace="bills">
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">${status === "awaiting" ? "Review queue" : "Sales register"}</h1>
-          <div class="page-sub">View bills, continue issuing, and download GST documents.</div>
-        </div>
+      <header class="page-head">
+        <h1 class="page-title">${status === "awaiting" ? "Review queue" : "Sales register"}</h1>
         <div class="btn-row">
-          ${ctx.state.user.role !== "l2" ? `<button class="btn" id="export-btn">${icon("download")} Export CSV</button>` : ""}
-          ${["l1", "l2", "admin"].includes(ctx.state.user.role) ? `<a class="btn btn-primary" href="#/new-bill">${icon("plus")} New bill</a>` : ""}
+          ${role !== "l2" ? `<button class="btn" id="export-btn">${icon("download")} Export CSV</button>` : ""}
+          ${["l1", "l2", "admin"].includes(role) ? `<a class="btn btn-primary" href="#/new-bill">${icon("plus")} New bill</a>` : ""}
         </div>
-      </div>
+      </header>
 
-      ${workspaceToolbar(filterDisclosure(tabs(FILTERS.map(filter => ({
-        ...filter, href: "#/bills" + (filter.key ? "?status=" + filter.key : "")
-      })), status), Boolean(status)), `<div class="search">
-        ${icon("search")}
-        <input class="input" type="search" id="bill-search" aria-label="Search sales register" placeholder="Search invoice or customer">
-      </div><span class="muted" id="result-count" role="status"></span>`)}
       <div class="card" id="bill-results">
-        <div class="table-wrap" ${bills.length ? "" : "hidden"}><table class="table" id="bill-table">
-          <thead><tr>
-            <th>Bill / invoice</th><th>Customer</th><th>Date</th>
-            <th class="num">Total</th><th>Status</th><th class="actions">Actions</th>
+        <div class="sales-register-toolbar">
+          <div class="search">
+            ${icon("search")}
+            <input class="input" type="search" id="bill-search" aria-label="Search sales register" placeholder="Search invoice or customer">
+          </div>
+          ${filterDisclosure(tabs(FILTERS.map(filter => ({
+            ...filter, href: "#/bills" + (filter.key ? "?status=" + filter.key : "")
+          })), status))}
+          <div class="sales-register-results">
+            ${activeFilter ? `<span class="sales-register-filter-value">${esc(activeFilter.label)}</span>` : ""}
+            <span id="result-count" role="status"></span>
+          </div>
+        </div>
+        <div class="table-wrap" ${bills.length ? "" : "hidden"}><table class="table" id="bill-table" role="table" aria-label="Sales register bills">
+          <colgroup><col class="register-col-invoice"><col class="register-col-customer"><col class="register-col-date">
+            <col class="register-col-total"><col class="register-col-status"><col class="register-col-actions"></colgroup>
+          <thead role="rowgroup"><tr role="row">
+            <th scope="col">Bill number</th><th scope="col">Customer</th><th scope="col">Invoice date</th>
+            <th scope="col" class="num">Total</th><th scope="col">Status</th><th scope="col" class="actions">Actions</th>
           </tr></thead>
-          <tbody>${rendered}</tbody>
+          <tbody role="rowgroup">${rendered}</tbody>
         </table></div>
         <div id="bill-empty" ${bills.length ? "hidden" : ""}>${emptyState("No bills in this view", "Change the filter or create a new bill.", "register")}</div>
+        <p class="sales-register-empty" id="bill-no-matches" hidden>No bills match your search. Try another invoice or customer.</p>
       </div>
-      <div class="sales-register-empty" id="bill-no-matches" hidden>No bills match your search. Try another invoice or customer.</div>
     </div>`);
 
   const search = root.querySelector("#bill-search");
@@ -107,10 +114,15 @@ export async function render(root, ctx) {
   }
 
   root.querySelector("#bill-table")?.addEventListener("click", async event => {
-    const button = event.target.closest("button[data-download-document], button[data-continue-issuing]");
+    const button = event.target.closest("button[data-bill-actions], button[data-download-document], button[data-continue-issuing]");
     if (!button || button.disabled) return;
-    const bill = currentBills.get(button.closest("tr").dataset.id);
+    const row = button.closest("tr");
+    const bill = currentBills.get(row.dataset.id);
     if (!bill) return;
+    if (button.hasAttribute("data-bill-actions")) {
+      row.querySelector("dialog").showModal();
+      return;
+    }
     button.disabled = true;
     try {
       if (button.dataset.downloadDocument) {
@@ -139,27 +151,60 @@ export async function render(root, ctx) {
 }
 
 function row(b, role) {
-  const billUrl = "#/bills/" + encodeURIComponent(b.id);
+  const billId = encodeURIComponent(b.id);
+  const billUrl = "#/bills/" + billId;
+  const invoiceNumber = esc(b.invoiceNo || b.id);
   const ownDraft = ["l1", "l2"].includes(role) && b.createdRole === role &&
     ["preparing", "awaiting"].includes(b.status);
-  const canIssue = canContinueIssuing(b, role);
   const documentsNext = continuesToDocuments(b);
-  const readyToContinue = role === "l1" && b.status === "approved";
-  return `<tr data-id="${esc(b.id)}" data-search="${esc(b.id)}">
-    <td><a class="sales-register-invoice" href="${billUrl}">${esc(b.invoiceNo || b.id)}</a>${!b.invoiceNo ? '<div class="tiny muted">Draft invoice</div>' : ""}</td>
-    <td class="customer"><b>${esc(b.customerName)}</b></td>
-    <td>${fmtDate(b.invoiceDate)}${b.postedAt && b.postedAt.slice(0, 10) !== b.invoiceDate ? `<div class="tiny muted">Posted ${fmtDate(b.postedAt)}</div>` : ''}</td>
-    <td class="num strong">${money(b.total)}</td>
-    <td>${statusPill(b.status)}${b.status !== 'preparing' && (b.irn || b.ewbNo || b.assessment?.einvRequired || b.assessment?.ewbRequired)
-      ? `<div class="sales-register-documents">${b.irn || b.assessment?.einvRequired ? docChip('irn', b) : ''}${b.ewbNo || b.assessment?.ewbRequired ? docChip('ewb', b) : ''}</div>` : ''}</td>
-    <td class="actions"><div class="btn-row">
-      ${canIssue ? `<button type="button" class="btn btn-sm btn-primary" data-continue-issuing>Continue to ${documentsNext ? "documents" : "posting"}</button>` : ""}
-      ${readyToContinue && !b.canPost && documentsNext ? `<a class="btn btn-sm btn-primary" href="${billUrl}?tab=documents">${b.canGenerateIrn ? "Generate e-invoice" : "Continue to documents"}</a>` : ""}
-      ${ownDraft && !canIssue ? `<a class="btn btn-sm" href="#/new-bill?id=${encodeURIComponent(b.id)}">Continue billing</a>` : `<a class="btn btn-sm" href="${billUrl}">View bill</a>`}
-      ${b.irn && b.irnStatus === "ACT" && b.hasSignedQr ? `<button type="button" class="btn btn-sm" data-download-document="irn">${icon("download")} Download e-invoice</button>` :
-        b.status === "posted" ? `<button type="button" class="btn btn-sm" data-download-document="invoice">${icon("download")} Download invoice PDF</button>` : ""}
-      ${b.ewbNo ? `<button type="button" class="btn btn-sm" data-download-document="ewb">${icon("download")} Download e-way bill</button>` : ""}
-      <a class="btn btn-sm" href="#/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">${icon("print")} ${b.status === "posted" ? "Print invoice" : "Print draft"}</a>
-    </div></td>
+  const nextStep = canContinueIssuing(b, role)
+    ? `<button type="button" class="btn btn-primary" data-continue-issuing>Continue to ${documentsNext ? "documents" : "posting"}</button>`
+    : role === "l1" && b.status === "approved" && !b.canPost && documentsNext
+      ? `<a class="btn btn-primary" href="${billUrl}?tab=documents">${b.canGenerateIrn ? "Generate e-invoice" : "Continue to documents"}</a>`
+      : ownDraft ? `<a class="btn" href="#/new-bill?id=${billId}">Continue billing</a>` : "";
+  const viewBill = `<a class="btn" href="${billUrl}">View bill</a>`;
+  const documents = b.status === "preparing" ? "" :
+    (b.irn || b.assessment?.einvRequired ? docChip("irn", b) : "") +
+    (b.ewbNo || b.assessment?.ewbRequired ? docChip("ewb", b) : "");
+  const postedDate = b.postedAt?.slice(0, 10);
+  return `<tr data-id="${esc(b.id)}" data-search="${esc(b.id)}" role="row">
+    <td role="cell" class="register-invoice-cell">
+      <a class="sales-register-invoice" href="${billUrl}">${invoiceNumber}</a>
+      ${!b.invoiceNo ? '<small class="record-detail">Draft invoice</small>' : ""}
+    </td>
+    <td role="cell" class="customer register-customer-cell"><b class="record-name">${esc(b.customerName)}</b></td>
+    <td role="cell" class="register-date-cell">
+      <time datetime="${esc(b.invoiceDate)}">${fmtDate(b.invoiceDate)}</time>
+      ${postedDate && postedDate !== b.invoiceDate ? `<small class="record-detail">Posted ${fmtDate(postedDate)}</small>` : ""}
+    </td>
+    <td role="cell" class="num record-value register-total-cell">${money(b.total)}</td>
+    <td role="cell" class="register-status-cell">
+      ${statusPill(b.status)}
+      ${documents ? `<div class="sales-register-documents">${documents}</div>` : ""}
+    </td>
+    <td role="cell" class="actions register-action-cell">
+      <div class="sales-register-row-actions">
+        ${nextStep || viewBill}
+        <button type="button" class="btn" data-bill-actions aria-haspopup="dialog" aria-label="More actions for ${invoiceNumber}">More</button>
+      </div>
+      ${invoiceActions(b, billId, invoiceNumber, nextStep ? viewBill : "")}
+    </td>
   </tr>`;
+}
+
+function invoiceActions(b, billId, invoiceNumber, viewBill) {
+  return `<dialog class="sales-register-actions-dialog" aria-label="Invoice actions for ${invoiceNumber}">
+    <div class="sales-register-dialog-heading">
+      <div><h2>Invoice actions</h2><p class="record-detail">${invoiceNumber} · ${esc(b.customerName)}</p></div>
+      <form method="dialog"><button class="btn" type="submit" aria-label="Close invoice actions">${icon("x")}</button></form>
+    </div>
+    <div class="sales-register-dialog-actions">
+      ${viewBill}
+      ${b.irn && b.irnStatus === "ACT" && b.hasSignedQr
+        ? `<button type="button" class="btn" data-download-document="irn">${icon("download")} Download e-invoice</button>`
+        : b.status === "posted" ? `<button type="button" class="btn" data-download-document="invoice">${icon("download")} Download invoice PDF</button>` : ""}
+      ${b.ewbNo ? `<button type="button" class="btn" data-download-document="ewb">${icon("download")} Download e-way bill</button>` : ""}
+      <a class="btn" href="#/invoice/${billId}" target="_blank" rel="noopener">${icon("print")} ${b.status === "posted" ? "Print invoice" : "Print draft"}</a>
+    </div>
+  </dialog>`;
 }

@@ -8,7 +8,7 @@ export function purchaseDashboard(summary, suppliers, detailUrl) {
   const queueRow = (p, unpaid = false) => {
     const age = elapsedDays(p.purchase_date, summary.to), overdue = unpaid && p.due_date && p.due_date < summary.to;
     const text = unpaid ? p.due_date ? (overdue ? 'Overdue since ' : 'Due ') + date(p.due_date) : 'No due date' : !p.invoice_no ? 'Bill number required' : `Pending for ${age} days`;
-    return `<a class="summary-row row-button" href="${detailUrl(p.id)}"><div><strong>${esc(p.supplier_name)}</strong><div class="meta">${esc(p.invoice_no || p.id)} · <span class="${overdue || !unpaid && age >= 7 ? 'red' : ''}">${text}</span></div></div><span class="money">${money2(unpaid ? p.outstanding : p.total)}</span></a>`;
+    return `<a class="summary-row row-button" href="${detailUrl(p.id)}"><div><strong>${esc(p.supplier_name)}</strong><div class="record-detail">${p.invoice_no ? 'Bill number' : 'Purchase reference'} <span class="record-name">${esc(p.invoice_no || p.id)}</span></div><div class="meta ${overdue || !unpaid && age >= 7 ? 'red' : ''}">${text}</div></div><span class="money">${money2(unpaid ? p.outstanding : p.total)}</span></a>`;
   };
   const panel = (title, link, action, body) => `<article class="ops-panel"><div class="panel-title ops-panel-head"><h2>${title}</h2><a class="link" href="${link}">${action}</a></div><div class="panel-body">${body}</div></article>`;
   const metric = (label, value, sub) => `<div class="stat kpi"><div class="kpi-label">${label}</div><div class="kpi-value">${money2(value)}</div><small class="kpi-sub">${sub}</small></div>`;
