@@ -1,0 +1,73 @@
+"use strict";
+/* One-time data repairs, tracked by PRAGMA user_version. */
+
+const { get, all, run, transaction } = require("./db");
+
+const APPLIED_SPLIT_BACKFILL = 1;
+const round2 = n => Math.round(Number(n || 0) * 100) / 100;
+
+function cashFromPlan(bill) {
+  if (!bill || !bill.payment_plan) return 0;
+  let plan;
+  try { plan = JSON.parse(bill.payment_plan); } catch (_) { return 0; }
+  if (!plan || plan.needsReview) return 0;
+  return round2((plan.parts || [])
+    .filter(p => p.method !== "credit")
+    .reduce((s, p) => s + Number(p.amount || 0), 0));
+}
+
+/* Reproduce the live allocation rule for a split bill, in collection order. */
+function repairSplitAllocations() {
+  for (const d of all("SELECT bill_id, official_total, actual_total, prepaid FROM bill_dual_values")) {
+    const bill = get("SELECT payment_plan FROM bills WHERE id=?", d.bill_id);
+    if (!bill) continue;
+    const credits = round2(get("SELECT COALESCE(SUM(amount),0) AS s FROM credit_notes WHERE bill_id=?", d.bill_id).s);
+    const cash = cashFromPlan(bill);
+    const prepaid = round2(d.prepaid);
+    let official = round2(d.official_total - credits - cash);
+    let actual = round2(d.actual_total - cash - prepaid);
+
+    for (const r of all("SELECT id, amount FROM customer_receipts WHERE bill_id=? ORDER BY receipt_date, id", d.bill_id)) {
+      const off = round2(Math.min(Number(r.amount), Math.max(0, official)));
+      const act = round2(Math.min(Number(r.amount), Math.max(0, actual)));
+      run("UPDATE customer_receipts SET applied_official=?, applied_actual=? WHERE id=?", off, act, r.id);
+      official = round2(official - off);
+      actual = round2(actual - act);
+    }
+
+    const allocs = all(`SELECT a.payment_id, a.bill_id, a.amount FROM account_allocations a
+      JOIN account_payments p ON p.id=a.payment_id
+      WHERE a.bill_id=? AND p.party_type='customer' AND p.state='confirmed'
+      ORDER BY p.payment_date, p.created_at, a.payment_id`, d.bill_id);
+    for (const a of allocs) {
+      const off = round2(Math.min(Number(a.amount), Math.max(0, official)));
+      const act = round2(Math.min(Number(a.amount), Math.max(0, actual)));
+      run("UPDATE account_allocations SET applied_official=?, applied_actual=? WHERE payment_id=? AND bill_id=?",
+        off, act, a.payment_id, a.bill_id);
+      official = round2(official - off);
+      actual = round2(actual - act);
+    }
+
+    // A pending cheque settles nothing until clearance; the live code re-checks it then.
+    run(`UPDATE account_allocations SET applied_official=0, applied_actual=0 WHERE bill_id=?
+      AND payment_id IN (SELECT id FROM account_payments WHERE party_type='customer' AND state='pending')`,
+      d.bill_id);
+  }
+}
+
+function migrate() {
+  if ((get("PRAGMA user_version")?.user_version || 0) >= APPLIED_SPLIT_BACKFILL) return;
+  transaction(() => {
+    // Without a split both ledgers carry the invoice value, so a collection settles both.
+    run(`UPDATE customer_receipts SET applied_official=amount, applied_actual=amount
+      WHERE bill_id NOT IN (SELECT bill_id FROM bill_dual_values)`);
+    run(`UPDATE account_allocations SET applied_official=amount, applied_actual=amount
+      WHERE bill_id NOT IN (SELECT bill_id FROM bill_dual_values)`);
+    repairSplitAllocations();
+    run(`UPDATE bills SET dual_state='pushed'
+      WHERE dual_state IS NULL AND id IN (SELECT bill_id FROM bill_dual_values WHERE state='pushed')`);
+    run(`PRAGMA user_version = ${APPLIED_SPLIT_BACKFILL}`);
+  });
+}
+
+module.exports = { run: migrate, APPLIED_SPLIT_BACKFILL };
