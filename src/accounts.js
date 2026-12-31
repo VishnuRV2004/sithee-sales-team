@@ -42,7 +42,7 @@ function appliedTotals(b) {
 function remaining(t) {
   return {
     official: Math.max(0, round2(t.officialTotal - t.credits - t.officialPaid)),
-    actual: Math.max(0, round2(t.actualTotal - t.actualPaid))
+    actual: Math.max(0, round2(t.actualTotal - t.credits - t.actualPaid))
   };
 }
 function allocate(t, amount) {
