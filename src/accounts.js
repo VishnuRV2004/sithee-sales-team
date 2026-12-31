@@ -79,7 +79,9 @@ function customerDocuments(ledger = "official") {
       reference: `Billing ${p.method.toUpperCase()}${p.reference ? ' · ' + p.reference : ''}`,
       source: 'billing', actor: b.reviewed_by || b.created_by
     })) : [];
-    const receipts = [...billingReceipts, ...all('SELECT * FROM customer_receipts WHERE bill_id=? ORDER BY receipt_date,id', b.id), ...paymentRows.rows('customer', b.id)];
+    const receiptRows = all('SELECT * FROM customer_receipts WHERE bill_id=? ORDER BY receipt_date,id', b.id)
+      .map(r => ({ ...r, amount: ledger === 'actual' ? r.applied_actual : r.applied_official }));
+    const receipts = [...billingReceipts, ...receiptRows, ...paymentRows.rows('customer', b.id)];
     const pendingPayments = paymentRows.rows('customer', b.id, 'pending');
     const t = appliedTotals(b);
     // A credit note is a real reduction of what the customer owes, on both ledgers.
@@ -166,9 +168,11 @@ function receipt(billId, input, user) {
     if (!bill) throw new HttpError(400, 'Receipts apply only to posted sales');
     const d = customerDocuments().find(b => b.id === billId);
     const reserved = round2(d.pendingPayments.reduce((sum, p) => sum + p.amount, 0));
-    const sides = remaining(appliedTotals(get("SELECT * FROM bills WHERE id=?", billId)));
-    if (amount > Math.max(sides.official, sides.actual) - reserved) throw new HttpError(400, 'Receipt exceeds the available balance on both ledgers');
-    const applied = allocate(appliedTotals(get("SELECT * FROM bills WHERE id=?", billId)), amount);
+    const totals = appliedTotals(get("SELECT * FROM bills WHERE id=?", billId));
+    const sides = remaining(totals);
+    const free = Math.max(0, round2(Math.max(sides.official, sides.actual) - reserved));
+    if (amount > free) throw new HttpError(400, 'Receipt exceeds the available balance on both ledgers');
+    const applied = allocate(totals, amount, reserved);
     if (receiptDate < bill.invoice_date || receiptDate > isoDate()) throw new HttpError(400, 'Receipt date must be between invoice date and today');
     if ([...d.receipts, ...d.pendingPayments].some(p => paymentRows.references(p).includes(paymentRows.referenceKey(reference)))) throw new HttpError(409, 'This receipt reference is already recorded for this invoice');
     run(`INSERT INTO customer_receipts(bill_id,amount,receipt_date,reference,actor,created_at,ledger,applied_official,applied_actual)
@@ -283,7 +287,7 @@ function recordPayment(input, user) {
       if (!d) throw new HttpError(400, 'Each bill must belong to this exact account');
       if (type === 'supplier') {
         if (a.amount > supplierHeadroom(a.billId)) throw new HttpError(409, 'An amount exceeds the available bill balance. Refresh the account.');
-        appliedSplits.set(a.billId, { official: a.amount, actual: 0 });
+        appliedSplits.set(a.billId, allocate(totals, a.amount, d.pending));
       } else {
         const totals = appliedTotals(get("SELECT * FROM bills WHERE id=?", a.billId));
         const sides = remaining(totals);
