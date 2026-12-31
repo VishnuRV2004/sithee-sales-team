@@ -81,3 +81,10 @@
   .billing-saved { margin: 16px 0; padding: 24px; }
   .billing-saved-actions { flex-direction: column; }
 }
+
+/* Value split */
+.value-split .split-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; justify-content: space-between; }
+.value-split .split-values { display: grid; gap: .5rem; grid-template-columns: 1fr 1fr; margin: .5rem 0; }
+.value-split .split-values b { display: block; font-size: 1.05rem; }
+.value-split .warn { color: #8a5a00; }
+
