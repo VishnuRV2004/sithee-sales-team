@@ -173,6 +173,7 @@ function serialize(row, ctx = {}) {
     irnStatus: row.irn_status,
     irnActive,
     signedQr: row.signed_qr,
+    irnSimulated: parseJson(row.irn_response, null)?.simulated === true,
     irnPayload: parseJson(row.irn_payload, null),
     ewbNo: row.ewb_no,
     ewbDt: row.ewb_dt,
@@ -223,7 +224,7 @@ function serializeList(rows, ctx) {
       aiRevised: s.aiRevised,
       dualState: s.dual?.state || null, pushedAt: s.dual?.pushedAt || null,
       status: s.status, approved: s.approved, returnReason: s.returnReason,
-      irn: s.irn, irnStatus: s.irnStatus, ewbNo: s.ewbNo, ewbStatus: s.ewbStatus, ewbValidTill: s.ewbValidTill, ewbExpired: s.ewbExpired,
+      irn: s.irn, irnStatus: s.irnStatus, hasSignedQr: Boolean(s.signedQr), ewbNo: s.ewbNo, ewbStatus: s.ewbStatus, ewbValidTill: s.ewbValidTill, ewbExpired: s.ewbExpired,
       creditNoteTotal: s.creditNoteTotal, netTotal: s.netTotal, assessment: s.assessment,
       canPost: s.canPost, canGenerateIrn: s.canGenerateIrn, canGenerateEwb: s.canGenerateEwb,
       updatedAt: s.updatedAt, postedAt: s.postedAt, paymentTerms: s.paymentTerms
@@ -438,8 +439,9 @@ function submitBill(id, user) {
   return serialize(getBill(id));
 }
 
-function approveBill(id, note, user) {
+function approveBill(id, note, user, expectedUpdatedAt) {
   const row = getBill(id);
+  if (expectedUpdatedAt && expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before continuing");
   if (user.role === "l2") {
     assertLogin2Bill(row);
     requireReviewedPayment(row);
@@ -499,7 +501,7 @@ async function generateIrnFor(id, user) {
   run(`UPDATE bills SET irn=?, ack_no=?, ack_dt=?, irn_status=?, signed_invoice=?, signed_qr=?,
        irn_payload=?, irn_response=?, updated_at=? WHERE id=?`,
     result.irn, result.ackNo, result.ackDt, "ACT", result.signedInvoice || "", result.signedQr || "",
-    JSON.stringify(result.payload), JSON.stringify(result.response), now, id);
+    JSON.stringify(result.payload), JSON.stringify(result.simulated ? { ...result.response, simulated: true } : result.response), now, id);
   appendAudit(id, user.username, user.role, `E-invoice generated — IRN ${String(result.irn).slice(0, 16)}…, Ack ${result.ackNo}`, null);
   return serialize(getBill(id), { company, gst });
 }

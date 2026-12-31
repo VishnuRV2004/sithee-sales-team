@@ -726,6 +726,10 @@ p { margin: 0; }
 .print-toolbar { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 14px; align-items: center; }
 .invoice-sheet { background: #fff; color: #17211f; border: 1px solid #e3e4dd; border-radius: 4px; padding: 34px 38px; box-shadow: var(--shadow); font-size: 12px; line-height: 1.5; position: relative; }
 .invoice-print-bundle > .eway-sheet { margin-top: 24px; }
+.bill-pdf-stage { position: fixed; left: -10000px; top: 0; width: 718px; pointer-events: none; }
+.invoice-sheet.bill-pdf-sheet { width: 100%; background: #fff; border: 0; border-radius: 0; box-shadow: none; padding: 0; }
+.bill-pdf-sheet .inv-qr img { width: 154px; height: 154px; }
+
 .inv-head { display: flex; justify-content: space-between; gap: 24px; border-bottom: 2px solid #17211f; padding-bottom: 14px; }
 .inv-brand { display: flex; gap: 12px; align-items: center; }
 .inv-brand-logo { display: block; flex: none; width: clamp(62px, 13vw, 94px); height: auto; }

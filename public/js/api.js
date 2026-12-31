@@ -53,6 +53,12 @@ export const get = (path, opts) => api(path, { ...opts, method: "GET" });
 export const post = (path, body, opts) => api(path, { ...opts, method: "POST", body });
 export const put = (path, body, opts) => api(path, { ...opts, method: "PUT", body });
 
+export async function getSvg(path) {
+  const { res, text } = await get(path, { raw: true });
+  if (!res.headers.get("content-type")?.startsWith("image/svg+xml")) throw new Error("The document QR is not available");
+  return text;
+}
+
 export async function downloadCsv(path, filename) {
   const res = await fetch(path, { headers: accountHeaders(), credentials: "same-origin" });
   if (!res.ok) throw new ApiError("Export failed", res.status);

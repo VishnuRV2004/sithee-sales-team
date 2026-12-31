@@ -19,18 +19,51 @@ export async function render(root, ctx) {
   }
   const b = data.bill;
   const variant = new URLSearchParams(location.hash.split("?")[1] || "").get("variant") === "actual" && b.dual ? "actual" : "official";
+  const states = ctx.state.meta?.states || {};
+  const posted = b.status === "posted";
+  const autoSale = variant === "official" && savesSaleOnPrint(b, ctx.state.user.role), missing = missingInvoiceDocuments(b);
+  root.innerHTML = `
+    <div class="print-page">
+      <div class="print-toolbar">
+        <a class="btn btn-sm" href="#/bills/${b.id}">${icon("arrowRight")} Back to record</a>
+        <div class="btn-row">
+          ${!posted ? `<span class="pill warn">Draft — not an issued invoice</span>` : `<span class="pill ok">Posted invoice</span>`}
+          <button class="btn btn-primary" id="print-btn" ${autoSale && missing.length ? "disabled" : ""}>${icon("print")} ${b.ewbNo ? "Print invoice &amp; e-way bill" : autoSale || posted ? "Print invoice" : "Print draft"}</button>
+        </div>
+      </div>
+      ${autoSale ? `<p class="no-print tiny muted mb-2">${missing.length ? `Generate ${missing.map(esc).join(" and ")} before printing the final invoice` : "Printing saves the sale before opening the browser dialog"}</p>` : ""}
+      <p id="invoice-print-error" class="form-error no-print" role="alert" hidden></p>
+
+      <div class="invoice-print-bundle">${invoiceMarkup(b, ctx.state.company, states, variant)}${b.ewbNo ? ewayBillMarkup(b, states) : ""}</div>
+    </div>`;
+
+  root.querySelector("#print-btn").onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const next = await saveSaleForInvoicePrint(b, ctx.state.user.role);
+      if (next !== b) { await ctx.refreshMeta(); await render(root, ctx); }
+      const documents = root.querySelector(".invoice-print-bundle");
+      if (!documents) return;
+      await printDocument(documents);
+      if (documents.isConnected && billingReturnUrl(next, ctx.state.user.role) === "#/new-bill") location.hash = "#/new-bill";
+    } catch (error) {
+      const message = root.querySelector("#invoice-print-error");
+      if (message) { message.textContent = error.message; message.hidden = false; }
+    } finally { button.disabled = false; }
+  };
+}
+
+export function invoiceMarkup(b, c, states = {}, variant = "official", { eInvoice = false, sandbox = false } = {}) {
   const sheet = variant === "actual"
     ? { ...b, items: b.dual.actualItems, total: b.dual.actualTotal, taxable: b.dual.actualTaxable,
         discount: b.dual.actualDiscount, cgst: b.dual.actualCgst, sgst: b.dual.actualSgst,
         igst: b.dual.actualIgst, cess: b.dual.actualCess, roundOff: b.dual.actualRoundOff }
     : b;
-  const c = ctx.state.company;
   const companyName = c.legalName || "Sithee Foods";
   const brand = companyName.replace(/\s+(?:Private Limited|Pvt\.? Ltd\.?)$/i, "");
-  const states = ctx.state.meta?.states || {};
   const posted = b.status === "posted";
   const hasIrn = b.irn && b.irnStatus === "ACT";
-  const autoSale = variant === "official" && savesSaleOnPrint(b, ctx.state.user.role), missing = missingInvoiceDocuments(b);
   const paymentType = paymentTypeLabel(b.paymentPlan?.method);
 
   const items = sheet.items.map((it, i) => `
@@ -48,19 +81,7 @@ export async function render(root, ctx) {
     </tr>`).join("");
 
   const taxWords = b.igst ? "IGST" : "CGST + SGST";
-  root.innerHTML = `
-    <div class="print-page">
-      <div class="print-toolbar">
-        <a class="btn btn-sm" href="#/bills/${b.id}">${icon("arrowRight")} Back to record</a>
-        <div class="btn-row">
-          ${!posted ? `<span class="pill warn">Draft — not an issued invoice</span>` : `<span class="pill ok">Posted invoice</span>`}
-          <button class="btn btn-primary" id="print-btn" ${autoSale && missing.length ? "disabled" : ""}>${icon("print")} ${b.ewbNo ? "Print invoice &amp; e-way bill" : autoSale || posted ? "Print invoice" : "Print draft"}</button>
-        </div>
-      </div>
-      ${autoSale ? `<p class="no-print tiny muted mb-2">${missing.length ? `Generate ${missing.map(esc).join(" and ")} before printing the final invoice` : "Printing saves the sale before opening the browser dialog"}</p>` : ""}
-      <p id="invoice-print-error" class="form-error no-print" role="alert" hidden></p>
-
-      <div class="invoice-print-bundle"><div class="invoice-sheet">
+  return `<div class="invoice-sheet">
         <div class="inv-watermark" aria-hidden="true"><div><strong>${esc(brand)}</strong>
           ${companyName !== brand ? `<small>${esc(companyName)}</small>` : ""}</div></div>
         <div class="inv-head">
@@ -69,11 +90,12 @@ export async function render(root, ctx) {
             <div>
               <b>${esc(brand)}</b>
               ${companyName !== brand ? `<small>${esc(companyName)}</small>` : ""}
-              <div class="inv-address">${esc(c.address1)}, ${esc(c.address2)}, ${esc(c.city)} — ${esc(c.pin)}<br>GSTIN: <span class="mono">${esc(c.gstin)}</span> · Ph: ${esc(c.phone)}</div>
+              <div class="inv-address">${esc([c.address1, c.address2, c.city].filter(Boolean).join(", "))} — ${esc(c.pin)}<br>GSTIN: <span class="mono">${esc(c.gstin)}</span> · Ph: ${esc(c.phone)}</div>
             </div>
           </div>
           <div class="inv-title">
-            <h1>${variant === "actual" ? "Tax invoice — full value" : posted ? "Tax invoice" : "Draft invoice"}</h1>
+            ${eInvoice && sandbox ? '<p class="eway-status-warning">Sandbox — simulated e-invoice</p>' : ""}
+            <h1>${eInvoice ? "E-invoice" : variant === "actual" ? "Tax invoice — full value" : posted ? "Tax invoice" : "Draft invoice"}</h1>
             <div class="tagline">${b.igst ? "Inter-state supply" : "Intra-state supply"} · ${taxWords}${variant === "actual" ? ` · books value ${money(b.total)}` : b.dual ? ` · full value ${money(b.dual.actualTotal)}` : ""}</div>
             <div class="inv-meta">
               Invoice no. <b>${esc(b.invoiceNo || b.id)}</b><br>
@@ -88,7 +110,7 @@ export async function render(root, ctx) {
           <div class="party">
             <h4>Sold by (supplier)</h4>
             <b>${esc(c.legalName)}</b>
-            <p>${esc(c.address1)}, ${esc(c.address2)}, ${esc(c.city)} — ${esc(c.pin)}<br>
+            <p>${esc([c.address1, c.address2, c.city].filter(Boolean).join(", "))} — ${esc(c.pin)}<br>
               State: ${esc(states[c.stateCode] || c.stateCode)} · Ph: ${esc(c.phone)}</p>
             <div class="gstin">GSTIN ${esc(c.gstin)}</div>
           </div>
@@ -135,7 +157,7 @@ export async function render(root, ctx) {
             ${b.paymentPlan?.cashReceived !== undefined ? `<br>Cash received: ${money2(b.paymentPlan.cashReceived)} · Change: ${money2(b.paymentPlan.cashChange)}` : ""}
           </div>
           ${variant === "official" && (hasIrn || b.assessment.einvRequired) ? `<div class="inv-qr">
-            ${hasIrn ? `<img src="/api/bills/${b.id}/qr.svg" alt="GST e-invoice signed QR">
+            ${hasIrn ? `<img src="/api/bills/${encodeURIComponent(b.id)}/qr.svg" alt="GST e-invoice signed QR">
               <small>Signed QR — verify at einvoice1.gst.gov.in</small>` : `<div class="tiny muted" style="width:130px;padding:40px 8px;text-align:center">Signed QR is added when the IRN is generated.</div>`}
           </div>` : ""}
           <div class="inv-sign">
@@ -147,28 +169,11 @@ export async function render(root, ctx) {
 
         ${variant === "official" && hasIrn ? `<div class="inv-note">
           <b>e-Invoice details:</b> IRN <span class="mono">${esc(b.irn)}</span> · Ack no. <span class="mono">${esc(b.ackNo)}</span> · Ack dt ${esc(b.ackDt)}<br>
-          This is a computer-generated invoice. IRN is obtained from the GSTN Invoice Registration Portal and the signed QR is embedded.
+          ${eInvoice && sandbox ? "Generated by the sandbox simulator. For testing only." : "This is a computer-generated invoice. The saved IRN and signed QR are shown above."}
         </div>` : b.assessment.einvRequired ? `<div class="inv-note">This invoice is not yet registered with the IRP. IRN and signed QR are added after generation.</div>` : ""}
 
         ${b.creditNotes.length ? `<div class="inv-note"><b>Credit notes linked:</b> ${b.creditNotes.map(cn => `${esc(cn.cn_no)} (−${money(cn.amount)})`).join(", ")}</div>` : ""}
-      </div>${b.ewbNo ? ewayBillMarkup(b, states) : ""}</div>
-    </div>`;
-
-  root.querySelector("#print-btn").onclick = async event => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    try {
-      const next = await saveSaleForInvoicePrint(b, ctx.state.user.role);
-      if (next !== b) { await ctx.refreshMeta(); await render(root, ctx); }
-      const documents = root.querySelector(".invoice-print-bundle");
-      if (!documents) return;
-      await printDocument(documents);
-      if (documents.isConnected && billingReturnUrl(next, ctx.state.user.role) === "#/new-bill") location.hash = "#/new-bill";
-    } catch (error) {
-      const message = root.querySelector("#invoice-print-error");
-      if (message) { message.textContent = error.message; message.hidden = false; }
-    } finally { button.disabled = false; }
-  };
+      </div>`;
 }
 
 function num2(n) { return (Math.round(Number(n) * 100) / 100).toString(); }

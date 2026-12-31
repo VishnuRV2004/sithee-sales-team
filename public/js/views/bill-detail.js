@@ -1,6 +1,7 @@
 /* Bill record — review, documents, tax detail and audit trail. */
 
 import { get, post } from "../api.js";
+import { canContinueIssuing, continuesToDocuments, continueIssuing } from "../billing-next-step.js";
 import { openRegeneration } from "../regeneration.js";
 import { mountValueSplit } from "./value-split.js";
 import { showRevisionDetails, historyForRole, workspaceText } from "../presentation.js";
@@ -37,8 +38,8 @@ export async function render(root, ctx) {
     const h = historyForRole(data.history, role).slice().reverse();
     const a = b.assessment;
     const canReview = role === "l1" && b.status === "awaiting";
-    const canSubmit = ["l1", "l2"].includes(role) && b.status === "preparing";
-    const canEdit = canSubmit && !b.activeRegenerationId;
+    const canIssue = canContinueIssuing(b, role);
+    const canEdit = ["l1", "l2"].includes(role) && b.status === "preparing" && !b.activeRegenerationId;
     const posted = b.status === "posted";
     const irnCancellable = role === "l1" && b.irn && b.irnStatus === "ACT" && withinHours(b.ackDt, ctx.state.meta?.thresholds?.irnCancelHours || 24);
     const ewbCancellable = role === "l1" && b.ewbActive && b.ewbStatus === "ACT";
@@ -68,8 +69,8 @@ export async function render(root, ctx) {
           ${role === "l2" && b.canRegenerate ? `<button class="btn btn-primary" id="regenerate-btn">${icon("sparkles")} AI regenerate bill</button>` : ""}
           ${role === "l2" && b.status === "preparing" && b.activeRegenerationId ? `<button class="btn" id="discard-regeneration">Discard regenerated draft</button>` : ""}
           ${b.ewbNo ? `<a class="btn" href="#/eway-bill/${encodeURIComponent(b.id)}?print=1">${icon("print")} Print E-way Bill</a>` : ""}
-          ${canSubmit ? `<button class="btn btn-primary" id="submit-btn">${icon("arrowRight")} Submit for review</button>` : ""}
-          ${canReview ? `<button class="btn" id="return-btn">Return</button><button class="btn btn-primary" id="approve-btn">${icon("check")} Approve</button>` : ""}
+          ${canReview ? `<button class="btn" id="return-btn">Return</button>` : ""}
+          ${canIssue ? `<button class="btn btn-primary" id="continue-issuing">${icon("arrowRight")} Continue to ${continuesToDocuments(b) ? "documents" : "posting"}</button>` : ""}
           ${b.canGenerateIrn ? `<button class="btn btn-primary" id="irn-btn">${icon("shield")} Generate e-invoice</button>` : ""}
           ${b.canGenerateEwb ? `<button class="btn ${b.canGenerateIrn ? "" : "btn-primary"}" id="ewb-btn">${icon("truck")} Generate e-way bill</button>` : ""}
           ${role === "l1" && b.status === "approved" ? `<button class="btn btn-primary" id="post-btn" ${b.canPost ? "" : "disabled"} title="${b.canPost ? "" : esc(postBlockReason(b))}">Post sale</button>` : ""}
@@ -134,12 +135,12 @@ export async function render(root, ctx) {
 
   function overviewTab(b, h, a, role, posted, canReview) {
     const note = b.status === "awaiting"
-      ? `<div class="alert-strip">${icon("info")}<div><b>Awaiting review.</b> Main records can approve this draft, return it for correction, or generate documents after approval.</div></div>`
+      ? `<div class="alert-strip">${icon("info")}<div><b>Awaiting review.</b> Continue issuing this bill or return it for correction.</div></div>`
       : b.status === "approved"
         ? `<div class="alert-strip ok">${icon("check")}<div><b>Approved.</b> ${b.canPost ? "All required documents are ready — post to the immutable register." : "Generate the required GST documents to post this sale."}</div></div>`
         : b.status === "posted"
           ? `<div class="alert-strip ok">${icon("shield")}<div><b>Issued record.</b> This sale is locked without modification. Later changes are recorded as separate credit notes.</div></div>`
-          : `<div class="alert-strip">${icon("edit")}<div><b>Draft in preparation.</b> Prepare the bill and submit it for review.</div></div>`;
+          : `<div class="alert-strip">${icon("edit")}<div><b>Draft in preparation.</b> Review the bill and confirm payment before issuing.</div></div>`;
 
     return `
       ${note}
@@ -355,12 +356,10 @@ export async function render(root, ctx) {
       };
     });
 
-    const approve = root.querySelector("#approve-btn");
-    if (approve) approve.onclick = () => approveModal();
+    const continueButton = root.querySelector("#continue-issuing");
+    if (continueButton) continueButton.onclick = () => doContinue(continueButton);
     const ret = root.querySelector("#return-btn");
     if (ret) ret.onclick = () => returnModal();
-    const submit = root.querySelector("#submit-btn");
-    if (submit) submit.onclick = () => doSubmit(submit);
     const ai = root.querySelector("#ai-btn");
     if (ai) ai.onclick = () => aiModal();
     const regenerate = root.querySelector("#regenerate-btn");
@@ -405,38 +404,16 @@ export async function render(root, ctx) {
     paint(tab || activeTab);
   }
 
-  async function doSubmit(btn) {
-    setBusy(btn, true, "Submitting…");
+  async function doContinue(btn) {
+    setBusy(btn, true, "Continuing…");
     try {
-      const res = await post(`/api/bills/${id}/submit`);
-      toast("Submitted to Main records");
-      data.bill = res.bill;
-      paint("overview");
+      const bill = await continueIssuing(data.bill);
+      if (btn.isConnected) await reload(continuesToDocuments(bill) ? "documents" : "overview");
       ctx.refreshMeta();
-    } catch (e) { toast(e.message, "err"); setBusy(btn, false); }
-  }
-
-  function approveModal() {
-    const { root: m, close } = openModal({
-      title: "Approve draft",
-      subtitle: `Approve ${data.bill.id} and reserve the invoice number.`,
-      body: `<div class="review-callout"><div class="grow"><b>${esc(data.bill.customerName)}</b><div class="tiny muted">Working value ${money(data.bill.taxable)} + GST ${money(data.bill.taxTotal)}</div></div><div class="amount">${money(data.bill.total)}</div></div>
-        <div class="field mt-2"><span>Approval note (optional)</span><textarea class="textarea" name="note" placeholder="Verified against purchase order / rate contract"></textarea></div>
-        ${data.bill.assessment.einvRequired ? `<div class="alert-strip">${icon("info")}<div>After approval, generate the e-invoice and e-way bill, then post the sale.</div></div>` : ""}`,
-      footer: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-primary" data-ok>Approve draft</button>`
-    });
-    m.querySelector("[data-cancel]").onclick = close;
-    m.querySelector("[data-ok]").onclick = async e => {
-      setBusy(e.target, true, "Approving…");
-      try {
-        const res = await post(`/api/bills/${id}/approve`, { note: m.querySelector("[name=note]").value });
-        close();
-        toast("Approved — invoice " + res.bill.invoiceNo + " reserved");
-        data.bill = res.bill;
-        paint("documents");
-        ctx.refreshMeta();
-      } catch (err) { toast(err.message, "err"); setBusy(e.target, false); }
-    };
+    } catch (error) {
+      toast(error.message, "err");
+      setBusy(btn, false);
+    }
   }
 
   function returnModal() {
