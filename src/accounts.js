@@ -91,7 +91,7 @@ function customerDocuments(ledger = "official") {
     const outstanding = round2(total - creditTotal - paid);
     const due = dueDate(b);
     return { id: b.id, partyId: b.customer_id ? String(b.customer_id) : `name:${b.customer_name}`, partyName: b.customer_name,
-      invoiceNo: b.invoice_no, date: b.invoice_date, dueDate: due, total, creditTotal, paid, outstanding, ledger,
+      invoiceNo: b.invoice_no, date: b.invoice_date, postedAt: b.posted_at, createdAt: b.created_at, dueDate: due, total, creditTotal, paid, outstanding, ledger,
       fullValue: t.actualTotal, invoiceValue: t.officialTotal, split: !!t.dual,
       receipts, credits, pendingPayments: paymentRows.rows('customer', b.id, 'pending'),
       items: JSON.parse(b.items), ...aged(outstanding, due) };
@@ -287,7 +287,7 @@ function recordPayment(input, user) {
       if (!d) throw new HttpError(400, 'Each bill must belong to this exact account');
       if (type === 'supplier') {
         if (a.amount > supplierHeadroom(a.billId)) throw new HttpError(409, 'An amount exceeds the available bill balance. Refresh the account.');
-        appliedSplits.set(a.billId, allocate(totals, a.amount, d.pending));
+        appliedSplits.set(a.billId, { official: a.amount, actual: a.amount });
       } else {
         const totals = appliedTotals(get("SELECT * FROM bills WHERE id=?", a.billId));
         const sides = remaining(totals);

@@ -67,7 +67,7 @@ function listBills({ status, q, role, deleted } = {}) {
     params.push(like, like, like);
   }
   if (where.length) sql += " WHERE " + where.join(" AND ");
-  sql += " ORDER BY CASE status WHEN 'awaiting' THEN 0 WHEN 'approved' THEN 1 WHEN 'preparing' THEN 2 ELSE 3 END, invoice_date DESC, id DESC";
+  sql += " ORDER BY COALESCE(posted_at, created_at) DESC, invoice_date DESC, id DESC";
   return all(sql, ...params);
 }
 

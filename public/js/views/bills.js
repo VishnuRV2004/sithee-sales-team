@@ -113,7 +113,7 @@ function row(b) {
   return `<tr data-id="${esc(b.id)}" data-search="${esc(b.id)}">
     <td><a class="sales-register-invoice" href="${billUrl}">${esc(b.invoiceNo || b.id)}</a>${!b.invoiceNo ? '<div class="tiny muted">Draft invoice</div>' : ""}</td>
     <td class="customer"><b>${esc(b.customerName)}</b></td>
-    <td>${fmtDate(b.invoiceDate)}</td>
+    <td>${fmtDate(b.invoiceDate)}${b.postedAt && b.postedAt.slice(0, 10) !== b.invoiceDate ? `<div class="tiny muted">Posted ${fmtDate(b.postedAt)}</div>` : ''}</td>
     <td class="num strong">${money(b.total)}</td>
     <td>${statusPill(b.status)}${b.status !== 'preparing' && (b.irn || b.ewbNo || b.assessment?.einvRequired || b.assessment?.ewbRequired)
       ? `<div class="sales-register-documents">${b.irn || b.assessment?.einvRequired ? docChip('irn', b) : ''}${b.ewbNo || b.assessment?.ewbRequired ? docChip('ewb', b) : ''}</div>` : ''}</td>
