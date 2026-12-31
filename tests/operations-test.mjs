@@ -170,8 +170,9 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
       await login('prep');
       await request('/api/inventory');
       await request('/api/inventory/activity');
-      for (const path of ['/api/purchases', '/api/accounts', '/api/accounts/workspace', '/api/reports/operations']) await request(path, 'GET', undefined, 403);
-      for (const path of ['/api/inventory/products', '/api/suppliers', '/api/accounts/receipts/TXN-1']) await request(path, 'POST', {}, 403);
+      for (const path of ['/api/purchases', '/api/accounts?type=supplier', '/api/reports/operations']) await request(path, 'GET', undefined, 403);
+      await request('/api/accounts'); await request('/api/accounts/workspace');
+      for (const path of ['/api/inventory/products', '/api/suppliers', '/api/accounts/expenses']) await request(path, 'POST', {}, 403);
       await login('owner'); await request('/api/accounts'); await request('/api/purchases');
       await request('/api/purchases', 'POST', {}, 403);
       for (const path of ['/api/accounts/payments', '/api/accounts/payments/unknown/clear', '/api/accounts/payments/unknown/reverse', '/api/accounts/expenses', '/api/accounts/expenses/unknown/cancel', '/api/accounts/credits']) await request(path, 'POST', {}, 403);

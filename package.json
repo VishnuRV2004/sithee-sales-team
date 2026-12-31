@@ -22,7 +22,7 @@
     "test:purchases": "node --test tests/purchase-redesign-test.mjs",
     "test:api:isolated": "node tests/run-api-isolated.mjs",
     "test:billing": "node --test tests/billing-preview-test.mjs tests/eway-print-test.mjs tests/invoice-completion-test.mjs tests/print-document-test.mjs",
-    "test:accounts": "node --test tests/accounts-workspace-test.mjs"
+    "test:accounts": "node --test tests/accounts-workspace-test.mjs tests/prep-accounts-test.mjs"
   },
   "license": "UNLICENSED"
 }
