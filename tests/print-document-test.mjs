@@ -5,11 +5,19 @@ import { setImmediate } from "node:timers/promises";
 
 const source = await readFile(new URL("../public/js/print-document.js", import.meta.url), "utf8");
 const { printDocument, billingReturnUrl } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
-const root = images => ({ querySelectorAll: () => images });
+const root = images => ({ querySelectorAll: () => images, cloneNode() { return this; } });
 function browser(t, print) {
   const old = globalThis.window, target = new EventTarget(); target.print = print;
   globalThis.window = target;
-  t.after(() => { if (old === undefined) delete globalThis.window; else globalThis.window = old; });
+  const oldDocument = globalThis.document, children = target.printed = [];
+  globalThis.document = {
+    body: { append: node => children.push(node) },
+    createElement: () => { const node = { children: [], append: child => node.children.push(child), remove: () => children.splice(children.indexOf(node), 1) }; return node; }
+  };
+  t.after(() => {
+    if (old === undefined) delete globalThis.window; else globalThis.window = old;
+    if (oldDocument === undefined) delete globalThis.document; else globalThis.document = oldDocument;
+  });
   return target;
 }
 
@@ -43,6 +51,27 @@ test("a failed print invocation removes its completion listener", async t => {
   target.removeEventListener = (...args) => { removed++; return remove(...args); };
   await assert.rejects(printDocument(root([])), /Printer unavailable/);
   assert.equal(removed, 1);
+});
+
+test("the document prints from a copy directly in the body, so Safari keeps each document on its own page", async t => {
+  const copy = {}, source = { ...root([]), cloneNode: deep => { assert.equal(deep, true); return Object.assign(copy, root([])); } };
+  const target = browser(t, () => {
+    assert.equal(target.printed.length, 1);
+    assert.equal(target.printed[0].className, "print-root");
+    assert.equal(target.printed[0].children[0], copy);
+  });
+  const printing = printDocument(source); await setImmediate();
+  assert.equal(target.printed.length, 1);
+  target.dispatchEvent(new Event("afterprint")); await printing;
+  assert.equal(target.printed.length, 0);
+
+  const broken = browser(t, () => { throw new Error("Printer unavailable"); });
+  await assert.rejects(printDocument(source), /Printer unavailable/);
+  assert.equal(broken.printed.length, 0);
+
+  const css = await readFile(new URL("../public/css/app.css", import.meta.url), "utf8");
+  assert.match(css, /^\.print-root \{ display: none; \}/m);
+  assert.match(css, /body:has\(> \.print-root\) > :not\(\.print-root\) \{ display: none !important; \}/);
 });
 
 test("a closed document cannot print a different page or reset a new bill", async t => {
@@ -86,7 +115,7 @@ function invoiceFixture(role, eway = true) {
 function invoiceRoot(decoded, failEway = false) {
   const button = {}, error = {};
   const root = { innerHTML: "", querySelector: selector => selector === "#print-btn" ? button : selector === "#invoice-print-error" ? error : documents };
-  const documents = { isConnected: true, querySelectorAll: () => [...root.innerHTML.matchAll(/<img src="([^"]+)"/g)].map(([, url]) => ({
+  const documents = { isConnected: true, cloneNode() { return this; }, querySelectorAll: () => [...root.innerHTML.matchAll(/<img src="([^"]+)"/g)].map(([, url]) => ({
     decode: async () => { if (failEway && url.includes("eway-qr")) throw Error("E-way QR unavailable"); decoded.push(url); }
   })) };
   return { root, button, error };
