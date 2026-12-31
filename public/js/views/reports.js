@@ -4,7 +4,7 @@ import {
   select, signedMoney, simpleEmpty, simpleHeader, tabs, toast, todayISO, workspaceToolbar
 } from '../operations-ui.js';
 import { activityPeriod, activityPeriods, previousActivityRange } from '../operations-overview.js';
-import { fmtDate } from '../ui.js';
+import { filterLabel, fmtDate } from '../ui.js';
 import { inventoryUrl, movementLabels, stockStatus } from './inventory-dashboard.js';
 import { auditTrail, bindAuditSearch } from './audit.js';
 
@@ -273,7 +273,7 @@ export async function render(root, ctx) {
     ? select('Invoice month', 'gst-month', option('', 'All months', month) +
       data.months.map(item => option(item.key, item.label, month)).join(''))
     : `${activityPeriodSelect(period, period === 'custom' ? option('custom', 'Custom range', period) : '')}
-      <button type="button" class="btn btn-sm" data-custom-dates aria-expanded="${ctx.query.customDates === '1'}" aria-controls="report-period">Custom dates</button>`;
+      <button type="button" class="btn filter-button" data-custom-dates aria-expanded="${ctx.query.customDates === '1'}" aria-controls="report-period">${filterLabel("Date filters")}</button>`;
   const dateForm = `<form id="report-period" class="report-period-form no-print" ${ctx.query.customDates === '1' ? '' : 'hidden'}>
     ${field('From', 'from', from, 'date')}${field('To', 'to', to, 'date')}
     <button class="btn btn-primary btn-sm" type="submit">Apply dates</button>

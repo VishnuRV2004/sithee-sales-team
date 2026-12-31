@@ -152,6 +152,7 @@ body:has([data-workspace="inventory"]) input[type="number"]::-webkit-outer-spin-
 .ops-workspace .page-title { font-size: 26px; }
 .ops-workspace .page-sub { font-size: 13px; margin-top: 3px; }
 .ops-workspace .page-head .btn, .ops-toolbar .btn { min-height: 36px; font-size: 13px; }
+.ops-toolbar .btn.filter-button { min-height: 44px; }
 .ops-toolbar .ops-tabs { gap: 4px; margin: 0; isolation: isolate; }
 .ops-toolbar .ops-tabs .btn {
   padding: 5px 11px;

@@ -34,11 +34,6 @@ body.accounts-page .topbar-title {
 body.accounts-page .topbar .header-logo { display:none; }
 
 .accounts-module .toolbar > .btn, .accounts-module .toolbar > label > :is(input, select) { min-height: 44px; }
-.accounts-module .accounts-filter-button[aria-expanded="true"] {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border-color: var(--accent);
-}
 @media (max-width: 600px) {
   .accounts-module .toolbar {
     display: grid;

@@ -1,5 +1,5 @@
 import { get, post } from "../api.js";
-import { esc, money2, fmtDate, fmtDateTime, confirmDialog, toast, paymentTypeLabel } from "../ui.js";
+import { esc, money2, fmtDate, fmtDateTime, confirmDialog, toast, paymentTypeLabel, filterLabel } from "../ui.js";
 import { historyForRole, workspaceText } from "../presentation.js";
 import { activityTimeline } from "../activity-timeline.js";
 
@@ -55,7 +55,7 @@ export function createBillHistory(dialog, { states, supplierState, mode, role = 
   dialog.innerHTML = `<div class="billing-history-header"><div><h2>Bill history</h2><p class="tiny muted">Saved drafts, completed sales and deleted records</p></div><button class="btn" type="button" data-close>Close</button></div>
     <div class="billing-history-tabs" role="tablist" aria-label="Bill records">${[["drafts", "Drafts"], ["all", "All bills"], ["deleted", "Deleted"]].map(([id, name]) => `<button class="btn" role="tab" data-tab="${id}" aria-selected="false">${name} <span data-count="${id}"></span></button>`).join("")}</div>
     <form class="billing-history-search" role="search"><label class="field"><span>Search bills</span><input class="input" name="q" type="search" placeholder="Bill number, customer, phone, product, HSN or e-way number"></label><button class="btn" type="button" data-reset>Reset filters</button></form>
-    <details class="billing-history-filters"><summary>Filters</summary><div class="billing-history-filter-grid">
+    <details class="billing-history-filters"><summary class="btn filter-button">${filterLabel()}</summary><div class="billing-history-filter-grid">
     ${select("Customer", "customer", [])}${select("Status", "status", ["preparing", "awaiting", "approved", "posted"].map(s => [s, statusName(s)]))}
     ${select("Payment method", "payment", [["none", "Not selected"], ...["cash", "card", "upi", "split", "credit"].map(s => [s, s.toUpperCase()])])}
     ${select("Date to search", "dateType", [["invoiceDate", "Invoice date"], ["createdAt", "Created date"], ["updatedAt", "Last updated"], ["deletedAt", "Deleted date"]])}
@@ -73,7 +73,7 @@ export function createBillHistory(dialog, { states, supplierState, mode, role = 
   let action = "";
   function paint() {
     const filterCount = [...dialog.querySelectorAll(".billing-history-filters input, .billing-history-filters select")].filter(el => el.value && !["dateType", "sort"].includes(el.name)).length;
-    $(".billing-history-filters > summary").textContent = `Filters${filterCount ? ` (${filterCount})` : ""}`;
+    $(".billing-history-filters .filter-label").textContent = `Filters${filterCount ? ` (${filterCount})` : ""}`;
     dialog.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
     for (const [name, count] of [["drafts", bills.filter(b => canManage(b) && !b.deletedAt && b.status === "preparing").length], ["all", bills.filter(b => !b.deletedAt).length], ["deleted", bills.filter(b => b.deletedAt).length]]) $(`[data-count="${name}"]`).textContent = count;
     const q = value("q").toLocaleLowerCase(), payment = value("payment"), eway = value("eway");
