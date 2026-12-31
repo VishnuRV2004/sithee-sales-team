@@ -88,8 +88,9 @@ function save(input, user, id) {
     seen.add(p.id);
     const qty = stock.quantity(stock.number(line.qty, 'Purchase quantity', { positive: true, max: 1000000 }));
     if (!qty) throw new HttpError(400, 'Purchase quantity must be at least 0.001');
-    return { productId: p.id, description: p.name, hsn: p.hsn, unit: p.unit, qty,
-      rate: stock.number(line.rate, 'Purchase unit cost', { max: 10000000 }), gstRate: p.gst_rate };
+    const rate = stock.number(line.inclusiveRate ?? line.rate, 'Purchase unit cost', { max: 10000000 });
+    return { productId: p.id, description: p.name, hsn: p.hsn, unit: p.unit, qty, rate, gstRate: p.gst_rate,
+      ...(line.inclusiveRate == null ? {} : { inclusiveRate: rate }) };
   });
   const computed = computeInvoice(lines, { supplierStateCode: supplier.state_code, placeOfSupply: getCompany().stateCode });
   const purchaseId = id || `PUR-${String(nextCounter('purchase')).padStart(5, '0')}`;

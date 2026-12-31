@@ -350,6 +350,15 @@ test('operations: purchases, stock, sales, accounts, reports and persistence', a
       await request(`/api/purchases/${p.id}/receive`, 'POST', {}, 201);
       assert.equal((await stock(other.id)).quantity, 2);
     });
+    await t.test('GST-inclusive purchase prices survive draft edits and retain the before-tax stock cost', async () => {
+      const p = { supplierId: supplier.id, purchaseDate: today, items: [{ productId: product.id, qty: 3, rate: 112, inclusiveRate: 112 }] };
+      const draft = (await request('/api/purchases', 'POST', p, 201)).purchase;
+      const edited = (await request(`/api/purchases/${draft.id}`, 'PUT', { ...p, invoiceNo: 'INCLUSIVE-DRAFT' })).purchase;
+      assert.equal(edited.items[0].inclusiveRate, 112);
+      assert.equal(edited.items[0].rate, 112 / (1 + edited.items[0].gstRate / 100));
+      assert.equal(edited.total, 336);
+      await request(`/api/purchases/${draft.id}/cancel`, 'POST', {}, 201);
+    });
     await t.test('posted sales deduct identified products exactly once; failures roll back all lines', async () => {
       customer = (await request('/api/customers', 'POST', { name: 'Operations customer', state_code: '33', billing_address: 'Test address', city: 'Erode', pin: '638001' }, 201)).customer;
       const line = (p, qty) => ({ productId: p.id, description: p.name, hsn: p.hsn, unit: p.unit, qty, rate: p.rate, gstRate: p.gst_rate });

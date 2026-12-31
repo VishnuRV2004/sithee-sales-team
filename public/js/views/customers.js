@@ -10,7 +10,7 @@ export async function render(root, ctx) {
   const viewer = ctx.state.user;
   const requestedHash = location.hash;
   const { customers } = await get("/api/customers");
-  if (location.hash !== requestedHash || ctx.state.user !== viewer) return;
+  if (!root.isConnected || location.hash !== requestedHash || ctx.state.user !== viewer) return;
   const states = ctx.state.meta?.states || {};
   const role = viewer.role;
   const canEdit = ["l1", "l2", "admin"].includes(role);
