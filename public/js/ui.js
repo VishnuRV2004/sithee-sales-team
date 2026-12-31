@@ -117,7 +117,9 @@ export function docChip(kind, doc) {
     if (doc.irn && doc.irnStatus === "ACT") return `<span class="doc-chip ok">${icon("shield")} IRN active</span>`;
     if (doc.irn && doc.irnStatus === "CNL") return `<span class="doc-chip danger">${icon("warning")} IRN cancelled</span>`;
     if (doc.irn) return `<span class="doc-chip warn">${icon("shield")} IRN ${esc(doc.irnStatus || "")}</span>`;
-    return `<span class="doc-chip">IRN pending</span>`;
+    return doc.assessment?.einvRequired === false
+      ? '<span class="doc-chip">IRN not applicable</span>'
+      : '<span class="doc-chip">IRN pending</span>';
   }
   if (doc.ewbNo && doc.ewbStatus === "ACT") {
     return doc.ewbExpired
@@ -126,7 +128,9 @@ export function docChip(kind, doc) {
   }
   if (doc.ewbNo && doc.ewbStatus === "CNL") return `<span class="doc-chip danger">${icon("truck")} E-way cancelled</span>`;
   if (doc.ewbNo) return `<span class="doc-chip warn">${icon("truck")} E-way ${esc(doc.ewbStatus || "")}</span>`;
-  return `<span class="doc-chip">E-way pending</span>`;
+  return doc.assessment?.ewbRequired === false
+    ? '<span class="doc-chip">E-way not required</span>'
+    : '<span class="doc-chip">E-way pending</span>';
 }
 
 export function openModal({ title, subtitle, body, footer = "", size = "", onMount, onClose }) {

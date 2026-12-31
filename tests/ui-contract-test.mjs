@@ -45,8 +45,9 @@ test('Sales Register renders status navigation and required/generated document b
   Object.assign(globalThis, { window: win, document: doc, location: { hash: '#/bills' } });
   t.after(() => { win.dispatchEvent(new Event('hashchange')); Object.assign(globalThis, old); });
   const fixtures = [
-    { id: 'B-1', invoiceNo: 'SN-1', customerName: 'Registered buyer', status: 'posted', invoiceDate: '2026-12-31', total: 112000, irn: 'generated', irnStatus: 'ACT', ewbNo: '331234567890', ewbStatus: 'ACT' },
-    { id: 'B-2', invoiceNo: 'SN-2', customerName: 'Pending buyer', status: 'approved', invoiceDate: '2026-12-31', total: 112000, assessment: { einvRequired: true, ewbRequired: true } }
+    { id: 'B-1', invoiceNo: 'SN-1', customerName: 'Registered buyer', status: 'posted', invoiceDate: '2026-12-31', total: 112000, irn: 'generated', irnStatus: 'ACT', hasSignedQr: true, ewbNo: '331234567890', ewbStatus: 'ACT' },
+    { id: 'B-2', invoiceNo: 'SN-2', customerName: 'Pending buyer', status: 'approved', invoiceDate: '2026-12-31', total: 112000, assessment: { einvRequired: true, ewbRequired: true }, canGenerateIrn: true },
+    { id: 'B-3', invoiceNo: 'SN-3', customerName: 'Retail buyer', status: 'posted', invoiceDate: '2026-12-31', total: 154392, ewbNo: '331234567891', ewbStatus: 'ACT', assessment: { einvRequired: false, ewbRequired: true } }
   ];
   let requested;
   globalThis.fetch = async url => { requested = url; return new Response(JSON.stringify({ bills: fixtures })); };
@@ -59,6 +60,15 @@ test('Sales Register renders status navigation and required/generated document b
   assert.equal(requested, '/api/bills?status=approved');
   for (const label of ['All records', 'Awaiting review', 'Approved', 'In preparation', 'Posted', 'IRN active', 'E-way active', 'IRN pending', 'E-way pending']) assert.ok(root.innerHTML.includes(label), label);
   assert.match(root.innerHTML, /href="#\/bills\?status=approved" aria-current="page"/);
+  const issuedRow = root.innerHTML.match(/<tr data-id="B-1"[\s\S]*?<\/tr>/)[0];
+  const pendingRow = root.innerHTML.match(/<tr data-id="B-2"[\s\S]*?<\/tr>/)[0];
+  assert.match(issuedRow, /Download e-invoice/);
+  assert.match(issuedRow, /Download e-way bill/);
+  assert.doesNotMatch(pendingRow, /Download e-/);
+  assert.match(pendingRow, /href="#\/bills\/B-2\?tab=documents">Generate e-invoice/);
+  const retailRow = root.innerHTML.match(/<tr data-id="B-3"[\s\S]*?<\/tr>/)[0];
+  assert.match(retailRow, /Download invoice PDF/);
+  assert.doesNotMatch(retailRow, /Download e-invoice|IRN pending/);
   search.value = 'pending buyer'; search.oninput();
   assert.equal(count.textContent, '1 bill'); assert.equal(rows[0].hidden, true); assert.equal(rows[1].hidden, false);
   search.value = 'unknown'; search.oninput(); assert.equal(noMatches.hidden, false);

@@ -116,7 +116,7 @@ async function showLogin(message = "") {
   document.body.classList.remove("purchase-module", "accounts-page");
   selectSessionUser(null);
   sidebarEditor.close();
-  document.body.classList.remove("billing-focus", "nav-open", "sidebar-collapsed");
+  document.body.classList.remove("billing-focus", "document-preview", "nav-open", "sidebar-collapsed");
   state.user = null;
   $("app").hidden = true;
   $("login").style.display = "grid";
@@ -425,6 +425,7 @@ async function route() {
   else { $("crumb").removeAttribute("role"); $("crumb").removeAttribute("aria-level"); }
   const billingDesk = ["l1", "l2"].includes(state.user.role) && (match?.view === "new-bill" || state.user.role === "l2" && match?.view === "bill");
   document.body.classList.toggle("billing-focus", billingDesk);
+  document.body.classList.toggle("document-preview", Boolean(match?.bare && match.roles.includes(state.user.role)));
   document.body.classList.remove("nav-open");
   if (!match) {
     $("view").innerHTML = `<div class="card card-pad"><h2>Page not found</h2><p class="muted mt-1">The page you requested does not exist.</p><p class="mt-2"><a class="btn btn-primary" href="#/dashboard">Go to dashboard</a></p></div>`;

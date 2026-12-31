@@ -178,7 +178,7 @@ function registerRoutes(router) {
   });
 
   register(router, "POST", "/api/bills/:id/approve", ["l1", "l2"], (req, res, ctx) => {
-    const bill = bills.approveBill(ctx.params.id, ctx.body.note, ctx.user);
+    const bill = bills.approveBill(ctx.params.id, ctx.body.note, ctx.user, ctx.body.expectedUpdatedAt);
     return { status: 200, body: { ok: true, bill, message: `Approved — invoice number ${bill.invoiceNo} reserved` } };
   });
 
