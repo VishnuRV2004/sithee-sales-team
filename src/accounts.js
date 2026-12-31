@@ -77,7 +77,8 @@ function customerDocuments(ledger = "official") {
     const receipts = [...billingReceipts, ...all('SELECT * FROM customer_receipts WHERE bill_id=? ORDER BY receipt_date,id', b.id), ...paymentRows.rows('customer', b.id)];
     const pendingPayments = paymentRows.rows('customer', b.id, 'pending');
     const t = appliedTotals(b);
-    const creditTotal = ledger === "actual" ? 0 : t.credits;
+    // A credit note is a real reduction of what the customer owes, on both ledgers.
+    const creditTotal = t.credits;
     const paid = ledger === "actual" ? t.actualPaid : t.officialPaid;
     const total = ledger === "actual" ? t.actualTotal : t.officialTotal;
     const outstanding = round2(total - creditTotal - paid);
