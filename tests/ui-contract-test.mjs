@@ -22,6 +22,31 @@ const { accountsOverview } = await load('../public/js/views/accounts-overview.js
 const { billingShortcut } = await load('../public/js/billing-shortcuts.js');
 const { startVersionMonitor } = await load('../public/js/app-version.js');
 const billsView = await load('../public/js/views/bills.js');
+const billingView = await load('../public/js/views/billing.js');
+const accountsView = await load('../public/js/views/accounts.js');
+const { accountsMarkupFor } = accountsView;
+
+test('Main records moves Save draft to the summary and removes only its entry footer', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ customers: [], products: [], company: {}, gstMode: 'sandbox' }));
+  const rendered = {};
+  for (const role of ['l1', 'l2']) {
+    const captured = new Error('Markup captured');
+    const root = { set innerHTML(html) { rendered[role] = html; throw captured; } };
+    await assert.rejects(billingView.render(root, { state: { user: { role } }, query: {} }), error => error === captured);
+  }
+  assert.match(rendered.l1, /class="billing-desk billing-desk-main"/);
+  assert.doesNotMatch(rendered.l1, /<footer class="billing-action-bar"|id="billing-print"/);
+  assert.equal((rendered.l1.match(/id="billing-save"/g) || []).length, 1);
+  const mainSummary = rendered.l1.match(/<aside class="billing-summary"[\s\S]*?<\/aside>/)[0];
+  assert.match(mainSummary, /<div class="billing-section-head">[\s\S]*?<button class="btn btn-sm" id="billing-save" data-work>Save draft<\/button><\/div>/);
+  assert.match(rendered.l1, /id="billing-preview-print"/);
+  assert.match(rendered.l1, /id="billing-payment-open"/);
+  assert.match(rendered.l2, /class="billing-desk"/);
+  assert.doesNotMatch(rendered.l2.match(/<header[\s\S]*?<\/header>/)[0], /id="billing-save"/);
+  const prepFooter = rendered.l2.match(/<footer class="billing-action-bar"[\s\S]*?<\/footer>/)[0];
+  assert.deepEqual([...prepFooter.matchAll(/id="([^"]+)"/g)].map(match => match[1]), ['billing-print', 'billing-regenerate', 'billing-discard', 'billing-save']);
+  assert.equal((rendered.l2.match(/id="billing-save"/g) || []).length, 1);
+});
 
 test('Accounts retains Overview, Receivables, payments and the linked collection workflow', () => {
   const tabs = [...accountsMarkup.matchAll(/role="tab"[^>]*>([^<]+)<\/button>/g)].map(match => match[1]);
@@ -38,6 +63,59 @@ test('Accounts retains Overview, Receivables, payments and the linked collection
   for (const label of ['Money to collect', 'Collections queue', 'Unpaid balances by age', 'Largest outstanding accounts', 'Recent customer receipts', 'Sample buyer', 'SN-1']) assert.ok(html.includes(label), label);
   assert.match(html, /href="#\/accounts\?type=customer&amp;tab=bills&amp;bill=B-1"/);
   assert.match(html, /href="#\/accounts\?type=customer&amp;tab=directory&amp;account=1"/);
+});
+
+test('Bill preparation accounts expose customer collections and payment history without supplier or expense tabs', async () => {
+  const markup = accountsMarkupFor('l2');
+  const tabs = [...markup.matchAll(/role="tab"[^>]*>([^<]+)<\/button>/g)].map(match => match[1]);
+  assert.deepEqual(tabs, ['Overview', 'Receivables', 'Payments']);
+  assert.equal(accountsMarkupFor('l1'), accountsMarkup);
+  assert.equal(accountsMarkupFor('l3'), accountsMarkup);
+  const app = await readFile(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  const prepNav = app.match(/l2: \[([\s\S]*?)\n  \]/)[1];
+  assert.match(prepNav, /label: "Accounts", icon: "bank", href: "#\/accounts"/);
+  assert.match(app, /view: "accounts", title: "Accounts", roles: \["l1", "l2", "l3", "admin"\]/);
+});
+
+test('customer Accounts tabs and collection buttons retain their shared event handlers', async t => {
+  const old = { document: globalThis.document, window: globalThis.window, location: globalThis.location, fetch: globalThis.fetch };
+  const elements = new Map(), tabs = ['overview', 'customer', 'payments'].map(tab => ({ id: 'tab-'+tab, dataset: { tab } }));
+  const win = new EventTarget(), doc = new EventTarget();
+  function node(properties = {}) {
+    return Object.assign({ innerHTML: '', value: '', checked: true, open: false, dataset: {}, attributes: {}, handlers: new Map(),
+      classList: { toggle() {}, add() {}, remove() {} }, setAttribute(k,v) { this.attributes[k]=v; },
+      getAttribute(k) { return this.attributes[k]; }, getBoundingClientRect: () => ({ width: 0 }),
+      addEventListener(k,fn) { this.handlers.set(k,fn); }, contains: () => false, matches: () => false,
+      closest(selector) { return selector==='label' ? node({querySelector:()=>node()}) : selector==='[data-tab]' && this.dataset.tab ? this : selector==='[data-act]' && this.dataset.act ? this : null; },
+      focus() { doc.activeElement=this; }, remove() {}, prepend() {}, replaceChildren() {}, showModal() { this.open=true; }, close() { this.open=false; }
+    }, properties);
+  }
+  tabs.forEach((tab,i) => { Object.assign(tab,node(tab)); elements.set('#'+tab.id,tab); });
+  const find = selector => {
+    if(selector==='[data-tab][tabindex="0"]') return tabs.find(tab=>tab.tabIndex===0);
+    if(!elements.has(selector)) elements.set(selector,node());
+    return elements.get(selector);
+  };
+  const container = node({ querySelector: find, querySelectorAll: selector => selector==='[data-tab]' ? tabs : [] });
+  find('#modal').querySelector=find;
+  Object.assign(doc, { hidden: false, activeElement: node(), createElement: tag => tag==='div'?container:node(), getElementById: id=>find('#'+id), querySelector: find });
+  globalThis.document=doc; globalThis.window=win; globalThis.location={hash:'#/accounts'};
+  const customers = { parties: [{ id:'1',name:'Retail buyer',phone:'',address:'',balance:100,documents:1 }],
+    documents: [{ id:'B-1',partyId:'1',invoiceNo:'SN-1',date:'2026-12-31',total:100,paid:0,creditTotal:0,outstanding:100,pending:0,available:100,daysOverdue:0,items:[] }],
+    totals:{paid:0,overdue:0},ageing:{} };
+  globalThis.fetch=async()=>Response.json({today:'2026-12-31',customers,suppliers:{parties:[],documents:[]},payments:[],expenses:[]});
+  const root={replaceChildren(el){el.isConnected=true;}};
+  t.after(()=>{win.dispatchEvent(new Event('hashchange'));accountsView.closeDialogs();Object.assign(globalThis,old);});
+  await accountsView.render(root,{state:{user:{role:'l2'}},query:{}});
+  const click=container.handlers.get('click');
+  assert.equal(typeof click,'function');
+  try { click({target:tabs[1]}); } catch(error) { error.stack=error.stack.replace(/data:text\/javascript;base64,[A-Za-z0-9+/=]+/g,'browser-module'); throw error; }
+  assert.equal(tabs[1].attributes['aria-selected'],true);
+  assert.match(find('#list').innerHTML,/Retail buyer/);
+  try { click({target:node({dataset:{act:'receive'}})}); } catch(error) { error.stack=error.stack.replace(/data:text\/javascript;base64,[A-Za-z0-9+/=]+/g,'browser-module'); throw error; }
+  assert.equal(find('#modal').open,true);
+  assert.match(find('#modal').innerHTML,/Receive money/);
+  assert.match(find('#modal').innerHTML,/Save &amp; print/);
 });
 
 test('Sales Register renders status navigation and required/generated document badges, with working search', async t => {
@@ -110,10 +188,11 @@ test('Bill preparation shows inline approval and posting actions for the appropr
 });
 
 function shortcutFixture() {
-  const state = { billing: true, overlay: false, modal: false, preview: false, editing: false, disabled: false, calls: [], prevented: 0 };
+  const state = { billing: true, overlay: false, modal: false, preview: false, entryPrint: true, editing: false, disabled: false, calls: [], prevented: 0 };
   const desk = { querySelector: selector => {
     if (selector.startsWith('dialog[')) return state.overlay;
     if (selector === '#billing-print-area') return { open: state.preview };
+    if (selector === '#billing-print' && !state.entryPrint) return null;
     return { click: () => state.calls.push(selector) };
   } };
   const doc = {
@@ -142,6 +221,17 @@ test('slash focuses product search without interrupting typed input or open dial
     state[guard] = true; billingShortcut(event({ key: '/', ctrlKey: false }), doc); state[guard] = false;
   }
   assert.deepEqual(state.calls, ['search']);
+});
+
+test('Main records has no entry Print shortcut target, while its open preview still prints', () => {
+  const { state, doc, event } = shortcutFixture();
+  state.entryPrint = false;
+  assert.doesNotThrow(() => billingShortcut(event(), doc));
+  assert.deepEqual(state.calls, []);
+  assert.equal(state.prevented, 1);
+  state.preview = true;
+  billingShortcut(event(), doc);
+  assert.deepEqual(state.calls, ['#billing-preview-print']);
 });
 
 test('version changes offer explicit reload, keep unfinished work and distinguish source drift', async t => {

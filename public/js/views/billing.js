@@ -12,6 +12,7 @@ const printShortcut = '<kbd class="billing-print-shortcut" aria-hidden="true">Ct
 
 export async function render(root, ctx) {
   const meta = await get("/api/meta");
+  const isLogin1 = ctx.state.user.role === "l1";
   const isLogin2 = ctx.state.user.role === "l2";
   const allowedCustomers = rows => isLogin2 ? rows.filter(c => !c.gstin && !c.is_registered) : rows;
   let customers = allowedCustomers(meta.customers);
@@ -26,7 +27,7 @@ export async function render(root, ctx) {
   const field = (label, id, type = "text", value = "", extra = "") => `<label class="field"><span>${label}</span><input class="input" id="${id}" type="${type}" value="${esc(value)}" ${extra}></label>`;
 
   const undoPaymentButton = '<button class="btn btn-outline-danger" type="button" data-undo-payment data-work hidden>Undo payment</button>';
-  root.innerHTML = `<section class="billing-desk">
+  root.innerHTML = `<section class="billing-desk${isLogin1 ? " billing-desk-main" : ""}">
     <header class="billing-heading"><div class="billing-title"><h1>Billing</h1><div id="billing-identity" class="tiny muted"></div></div>
       <div class="billing-header-actions"><span class="billing-mode">${esc(meta.gstMode === "sandbox" ? "Sandbox" : "Live")}</span><span class="billing-header-date">${esc(new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Calcutta", weekday: "short", day: "2-digit", month: "short", year: "numeric" }).format(new Date()))}</span><div class="btn-row"><button class="btn btn-sm" id="billing-recent">History</button><button class="btn btn-sm" id="billing-new">${icon("plus")} New bill</button><a class="btn btn-sm btn-outline-danger billing-action-icon" href="#/bills" aria-label="Exit billing" title="Exit billing">${icon("power")}</a></div></div></header>
     <dialog id="billing-list" class="billing-history-dialog" aria-label="Bill history"></dialog>
@@ -46,16 +47,16 @@ export async function render(root, ctx) {
       </fieldset></form>
       <section id="billing-revision" hidden></section>
     </div>
-    <aside class="billing-summary" aria-label="Bill summary"><div class="billing-section-head"><h2>Bill summary</h2><span id="billing-save-state" class="tiny muted"></span></div>
+    <aside class="billing-summary" aria-label="Bill summary"><div class="billing-section-head"><h2>Bill summary</h2><span id="billing-save-state" class="tiny muted"></span>${isLogin1 ? '<button class="btn btn-sm" id="billing-save" data-work>Save draft</button>' : ''}</div>
       <div class="billing-summary-content"><div id="billing-totals"></div><div id="billing-assessment" class="billing-assessment"></div>
       <section id="billing-payment-panel"><h3>Payment</h3><div id="billing-payment-status"></div></section>
       <section id="billing-documents"><h3>Documents</h3><div id="billing-document-status" class="tiny muted"></div></section>
       </div>
       <div class="billing-summary-footer"><button class="btn btn-primary" id="billing-payment-open" data-work>Payment</button>${undoPaymentButton}${isLogin2 ? '<button class="btn btn-primary" type="button" id="billing-post-sale" data-work hidden>Post sale</button>' : ""}</div>
     </aside>
-    <footer class="billing-action-bar" aria-label="Billing actions"><div class="billing-tool-actions"><button class="btn" id="billing-print" type="button" aria-keyshortcuts="Control+P Meta+P" data-work>${icon("print")} ${isLogin2 ? "Print preview" : "Print"} ${printShortcut}</button>${isLogin2 ? `<button class="btn billing-regenerate" id="billing-regenerate" data-work>AI regenerate</button><button class="btn btn-outline-danger" id="billing-discard" data-work hidden>Undo revision</button>` : ""}</div>
+    ${isLogin1 ? '' : `<footer class="billing-action-bar" aria-label="Billing actions"><div class="billing-tool-actions"><button class="btn" id="billing-print" type="button" aria-keyshortcuts="Control+P Meta+P" data-work>${icon("print")} ${isLogin2 ? "Print preview" : "Print"} ${printShortcut}</button>${isLogin2 ? `<button class="btn billing-regenerate" id="billing-regenerate" data-work>AI regenerate</button><button class="btn btn-outline-danger" id="billing-discard" data-work hidden>Undo revision</button>` : ""}</div>
       <div class="billing-primary-actions"><button class="btn" id="billing-save" data-work>Save draft</button></div>
-    </footer></div>
+    </footer>`}</div>
     <section id="billing-extras" class="billing-overlay" aria-label="Notes and attachment" hidden><div class="billing-section-head"><b>Notes / file</b><button type="button" class="btn" data-close-extras>Close</button></div><label class="field"><span>Notes</span><textarea class="textarea" id="billing-notes" rows="2" maxlength="300"></textarea></label><label class="field"><span>Attachment</span><input class="input" id="billing-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp"><span class="tiny muted" id="billing-file-name">PDF / image · up to 4 MB</span></label></section>
     <section id="billing-customer-editor" class="billing-overlay" aria-label="Customer details" hidden></section>
     <dialog id="billing-print-area" class="billing-print-dialog" aria-labelledby="billing-preview-title"><div class="billing-preview-toolbar no-print"><div class="billing-section-head"><h2 id="billing-preview-title">Print preview</h2><button class="btn" id="billing-preview-close" type="button">Close preview</button></div><p id="billing-preview-status" class="tiny muted"></p><div class="billing-preview-actions">${!isLogin2 ? `<button class="btn" id="billing-irn" data-work>${icon("shield")} Generate e-invoice</button>` : ""}<button class="btn" id="billing-eway" data-work>${icon("truck")} Generate e-way</button>${undoPaymentButton}<button class="btn btn-primary" id="billing-preview-print" type="button" aria-keyshortcuts="Control+P Meta+P" data-work>${icon("print")} Print / Save PDF ${printShortcut}</button></div><p id="billing-preview-error" class="form-error" role="alert" hidden></p></div><div id="billing-print-content"></div></dialog>
@@ -664,7 +665,7 @@ export async function render(root, ctx) {
     message(`Sale posted · ${next.invoiceNo}`);
     $("#billing-print").focus({ preventScroll: true });
   });
-  $("#billing-print").onclick = () => work(openPrintPreview);
+  if (!isLogin1) $("#billing-print").onclick = () => work(openPrintPreview);
   $("#billing-preview-print").onclick = () => work(async () => {
     const desk = $(".billing-desk");
     try {
@@ -686,7 +687,7 @@ export async function render(root, ctx) {
   $("#billing-preview-close").onclick = () => {
     if (busy) return;
     if (bill?.status === "posted") freshBill();
-    else { $("#billing-print-area").close(); $("#billing-print").focus({ preventScroll: true }); }
+    else { $("#billing-print-area").close(); ($("#billing-print") || $("#billing-save")).focus({ preventScroll: true }); }
   };
   $("#billing-print-area").oncancel = event => {
     if (busy) event.preventDefault();

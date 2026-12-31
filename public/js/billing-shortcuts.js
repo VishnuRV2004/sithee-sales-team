@@ -6,7 +6,7 @@ export function billingShortcut(event, doc) {
   if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "p") {
     event.preventDefault();
     if (event.repeat || desk.querySelector("dialog[open]:not(#billing-print-area), .billing-overlay:not([hidden])") || doc.getElementById("modal-root").children.length) return;
-    desk.querySelector(desk.querySelector("#billing-print-area").open ? "#billing-preview-print" : "#billing-print").click();
+    desk.querySelector(desk.querySelector("#billing-print-area").open ? "#billing-preview-print" : "#billing-print")?.click();
     return;
   }
   if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;

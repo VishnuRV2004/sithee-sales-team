@@ -210,11 +210,11 @@ export async function render(root, ctx) {
         </div>
       </fieldset>
       <fieldset class="inventory-product-section"><legend>Stock</legend>
-        <label class="inventory-price-check inventory-stock-check"><input type="checkbox" name="trackStock" ${product.tracked ? 'checked disabled' : ''} ${product.tracked ? '' : 'aria-controls="product-stock-fields"'}> Track stock</label>
-        ${product.tracked ? `<p class="inventory-product-help">Current stock: ${qty(product.quantity)} ${esc(product.unit)}. Use Stock levels to update quantities.</p>` : `<div id="product-stock-fields" hidden><div class="inventory-product-grid inventory-product-three">
-          ${field(product.id ? 'Current physical quantity' : 'Opening quantity', 'openingStock', '', 'number', 'min="0" max="1000000" step="0.001" placeholder="e.g. 100" disabled')}
-          ${field('Unit cost before GST (₹)', 'unitCost', '', 'number', 'min="0" max="100000000" step="0.01" placeholder="0.00" disabled')}
-          ${field('Low-stock warning level', 'reorderLevel', '', 'number', 'min="0" max="1000000" step="0.001" placeholder="e.g. 20" disabled')}
+        <label class="inventory-price-check inventory-stock-check"><input type="checkbox" name="trackStock" checked ${product.tracked ? 'disabled' : 'aria-controls="product-stock-fields"'}> Track stock</label>
+        ${product.tracked ? `<p class="inventory-product-help">Current stock: ${qty(product.quantity)} ${esc(product.unit)}. Use Stock levels to update quantities.</p>` : `<div id="product-stock-fields"><div class="inventory-product-grid inventory-product-three">
+          ${field(product.id ? 'Current physical quantity' : 'Opening quantity', 'openingStock', '', 'number', 'min="0" max="1000000" step="0.001" placeholder="e.g. 100" required')}
+          ${field('Unit cost before GST (₹)', 'unitCost', '', 'number', 'min="0" max="100000000" step="0.01" placeholder="0.00"')}
+          ${field('Low-stock warning level', 'reorderLevel', '', 'number', 'min="0" max="1000000" step="0.001" placeholder="e.g. 20"')}
         </div><p class="inventory-product-help">Enter the stock currently on hand. Earlier sales are already included in this count.</p>
         <p class="inventory-product-value" data-opening-value aria-live="polite" hidden></p>
         </div>`}
@@ -249,7 +249,7 @@ export async function render(root, ctx) {
         fields.hidden = !tracked;
         opening.disabled = warning.disabled = !tracked;
         opening.required = tracked;
-        cost.disabled = !tracked || !positive;
+        cost.disabled = !tracked;
         cost.required = tracked && positive;
         const value = form.querySelector('[data-opening-value]');
         value.hidden = !tracked || !positive;
