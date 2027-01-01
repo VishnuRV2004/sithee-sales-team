@@ -161,7 +161,7 @@ function row(b, role) {
     ? `<button type="button" class="btn btn-primary" data-continue-issuing>Continue to ${documentsNext ? "documents" : "posting"}</button>`
     : role === "l1" && b.status === "approved" && !b.canPost && documentsNext
       ? `<a class="btn btn-primary" href="${billUrl}?tab=documents">${b.canGenerateIrn ? "Generate e-invoice" : "Continue to documents"}</a>`
-      : ownDraft ? `<a class="btn" href="#/new-bill?id=${billId}">Continue billing</a>` : "";
+      : ownDraft ? `<a class="btn" href="#/new-bill?id=${billId}">Resume</a>` : "";
   const viewBill = `<a class="btn" href="${billUrl}">View bill</a>`;
   const documents = b.status === "preparing" ? "" :
     (b.irn || b.assessment?.einvRequired ? docChip("irn", b) : "") +

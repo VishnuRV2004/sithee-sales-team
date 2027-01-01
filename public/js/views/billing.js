@@ -585,7 +585,7 @@ export async function render(root, ctx) {
   $("#billing-form").onsubmit = event => { event.preventDefault(); };
   $("#billing-save").onclick = () => work(async () => {
     const saved = await save();
-    if (isLogin1) freshBill();
+    if (isLogin1 || isLogin2) freshBill();
     message(`Draft saved · Bill number ${saved.invoiceNo || saved.id} · View in History → Drafts`);
   });
   $("#billing-eway").onclick = openEway;

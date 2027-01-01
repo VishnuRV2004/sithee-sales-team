@@ -26,7 +26,7 @@ const billingView = await load('../public/js/views/billing.js');
 const accountsView = await load('../public/js/views/accounts.js');
 const { accountsMarkupFor } = accountsView;
 
-test('Main records saves a draft, clears the desk, and resumes it only through History', async t => {
+for (const role of ['l1', 'l2']) test(`${role} saves a draft, clears the desk, and resumes it only through History`, async t => {
   // Exercise the real view and delegated History handlers without writing live bills.
   const nodes = new Map();
   class Element extends EventTarget {
@@ -59,7 +59,7 @@ test('Main records saves a draft, clears the desk, and resumes it only through H
       if (releaseSave) await new Promise(resolve => { releaseSave = resolve; });
       if (rejectSave) return Response.json({ error: 'Draft save failed' }, { status: 500 });
       const body = JSON.parse(options.body), id = url === '/api/bills' ? 'DRAFT-1' : url.split('/').at(-1);
-      const bill = { ...body, id, createdRole: 'l1', createdBy: 'main', status: 'preparing', customerName: customer.name, customerId: customer.id,
+      const bill = { ...body, id, createdRole: role, createdBy: role === 'l1' ? 'main' : 'prep', status: 'preparing', customerName: customer.name, customerId: customer.id,
         placeOfSupply: '33', total: 112, subtotal: 100, taxable: 100, cgst: 6, sgst: 6, igst: 0, roundOff: 0,
         updatedAt: '2027-01-01T10:00:00Z', assessment: { ewbRequired: false, einvRequired: false }, canDelete: true };
       records.set(id, bill); return Response.json({ bill });
@@ -67,7 +67,7 @@ test('Main records saves a draft, clears the desk, and resumes it only through H
     const bill = records.get(url.split('/').at(-1));
     assert.ok(bill, url); return Response.json({ bill, history: [] });
   });
-  const ctx = { state: { user: { role: 'l1' } }, query: {}, refreshMeta: async () => {} };
+  const ctx = { state: { user: { role } }, query: {}, refreshMeta: async () => {} };
   const element = selector => root.querySelector(selector);
   const addProduct = () => {
     element('#billing-customer').value = '1'; element('#billing-customer').onchange();
@@ -220,7 +220,9 @@ test('Sales Register renders status navigation and required/generated document b
   const fixtures = [
     { id: 'B-1', invoiceNo: 'SN-1', customerName: 'Registered buyer', status: 'posted', invoiceDate: '2026-12-31', total: 112000, irn: 'generated', irnStatus: 'ACT', hasSignedQr: true, ewbNo: '331234567890', ewbStatus: 'ACT' },
     { id: 'B-2', invoiceNo: 'SN-2', customerName: 'Pending buyer', status: 'approved', invoiceDate: '2026-12-31', total: 112000, assessment: { einvRequired: true, ewbRequired: true }, canGenerateIrn: true },
-    { id: 'B-3', invoiceNo: 'SN-3', customerName: 'Retail buyer', status: 'posted', invoiceDate: '2026-12-31', total: 154392, ewbNo: '331234567891', ewbStatus: 'ACT', assessment: { einvRequired: false, ewbRequired: true } }
+    { id: 'B-3', invoiceNo: 'SN-3', customerName: 'Retail buyer', status: 'posted', invoiceDate: '2026-12-31', total: 154392, ewbNo: '331234567891', ewbStatus: 'ACT', assessment: { einvRequired: false, ewbRequired: true } },
+    { id: 'MAIN-DRAFT', customerName: 'Main draft buyer', createdRole: 'l1', status: 'preparing', invoiceDate: '2027-01-01', total: 112 },
+    { id: 'PREP-DRAFT', customerName: 'Preparation draft buyer', createdRole: 'l2', status: 'preparing', invoiceDate: '2027-01-01', total: 112 }
   ];
   let requested;
   globalThis.fetch = async url => { requested = url; return new Response(JSON.stringify({ bills: fixtures })); };
@@ -252,6 +254,12 @@ test('Sales Register renders status navigation and required/generated document b
   search.value = 'pending buyer'; search.oninput();
   assert.equal(count.textContent, '1 bill'); assert.equal(rows[0].hidden, true); assert.equal(rows[1].hidden, false);
   search.value = 'unknown'; search.oninput(); assert.equal(noMatches.hidden, false);
+  for (const [role, ownDraft, otherDraft] of [['l1', 'MAIN-DRAFT', 'PREP-DRAFT'], ['l2', 'PREP-DRAFT', 'MAIN-DRAFT']]) {
+    await billsView.render(root, { query: {}, state: { user: { role } } });
+    const row = id => root.innerHTML.match(new RegExp('<tr data-id="' + id + '"[\\s\\S]*?</tr>'))[0];
+    assert.match(row(ownDraft), new RegExp('href="#/new-bill\\?id=' + ownDraft + '">Resume</a>'));
+    assert.doesNotMatch(row(otherDraft), />Resume<\/a>/);
+  }
 });
 
 test('Bill preparation shows inline approval and posting actions for the appropriate bill states', async t => {
@@ -271,9 +279,10 @@ test('Bill preparation shows inline approval and posting actions for the appropr
   const root = { innerHTML: '', querySelector: selector => selector === 'tbody' ? null : {} };
   await view.render(root, { state: { user: { role: 'l2' } } });
   const row = id => root.innerHTML.match(new RegExp('<tr[^>]+data-id="' + id + '"[\\s\\S]*?</tr>'))[0];
-  assert.match(row('unpaid'), /Continue billing/);
+  assert.match(row('unpaid'), /href="#\/new-bill\?id=unpaid">Resume<\/a>/);
   assert.doesNotMatch(row('unpaid'), /data-prep-action/);
   assert.match(row('ready'), /<button[^>]+data-prep-action="approve">Approve<\/button>/);
+  assert.match(row('ready'), /href="#\/new-bill\?id=ready">Resume<\/a>/);
   assert.match(row('approved'), /data-prep-action="post"\s*>Post sale/);
   assert.match(row('eway'), /data-prep-action="eway"/);
   assert.match(row('eway'), /data-prep-action="post" disabled/);

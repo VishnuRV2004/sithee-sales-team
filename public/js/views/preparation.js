@@ -40,8 +40,8 @@ export async function render(root, ctx) {
     const href = billHref(b);
     if (role !== "l2") return `<a class="btn btn-sm" data-bill-action href="${href}">Open bill</a>`;
     if (b.status === "posted") return `<a class="btn btn-sm" data-bill-action href="${href}">View invoice</a>`;
-    if (!paymentSaved(b)) return `<a class="btn btn-sm btn-primary" data-bill-action href="${href}">Continue billing</a>`;
-    const secondary = `<a class="btn btn-sm" data-bill-action href="${href}">${b.status === "preparing" ? "Edit bill" : "Open bill"}</a>`;
+    if (!paymentSaved(b)) return `<a class="btn btn-sm btn-primary" data-bill-action href="${href}">Resume</a>`;
+    const secondary = `<a class="btn btn-sm" data-bill-action href="${href}">${b.status === "preparing" ? "Resume" : "Open bill"}</a>`;
     if (["preparing", "awaiting"].includes(b.status)) {
       return secondary + `<button type="button" class="btn btn-sm btn-primary" data-prep-action="approve">Approve</button>`;
     }
