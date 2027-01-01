@@ -32,7 +32,7 @@ function registerRoutes(router) {
   route('POST', '/api/purchases/:id/cancel', write, ctx => ({ purchase: purchases.cancel(ctx.params.id, ctx.user) }));
   route('POST', '/api/purchases/:id/payments', write, ctx => ({ purchase: purchases.pay(ctx.params.id, ctx.body, ctx.user) }));
   route('POST', '/api/purchases/:id/credits', write, ctx => ({ purchase: purchases.credit(ctx.params.id, ctx.body, ctx.user) }));
-  route('GET', '/api/accounts', accountRead, ctx => accounts.overview(ctx.query.type || 'customer', 'official', ctx.user));
+  route('GET', '/api/accounts', accountRead, ctx => accounts.overview(ctx.query.type || 'customer', accounts.ledgerFor(ctx.user), ctx.user));
   route('GET', '/api/accounts/workspace', accountRead, ctx => accounts.workspace(ctx.user));
   route('POST', '/api/accounts/payments', accountWrite, ctx => ({ payment: accounts.recordPayment(ctx.body, ctx.user) }));
   route('POST', '/api/accounts/payments/:id/clear', accountWrite, ctx => ({ payment: accounts.clearPayment(ctx.params.id, ctx.body, ctx.user) }));
@@ -41,17 +41,17 @@ function registerRoutes(router) {
   route('POST', '/api/accounts/credits', accountWrite, ctx => ({ credit: accounts.creditBill(ctx.body, ctx.user) }));
   route('POST', '/api/accounts/expenses', write, ctx => ({ expense: accounts.saveExpense(ctx.body, ctx.user) }));
   route('POST', '/api/accounts/expenses/:id/cancel', write, ctx => ({ expense: accounts.cancelExpense(ctx.params.id, ctx.body, ctx.user) }));
-  route('GET', '/api/accounts/statement', accountRead, ctx => accounts.statement(ctx.query.type || 'customer', ctx.query.id, ctx.query.from, ctx.query.to, 'official', ctx.user));
+  route('GET', '/api/accounts/statement', accountRead, ctx => accounts.statement(ctx.query.type || 'customer', ctx.query.id, ctx.query.from, ctx.query.to, accounts.ledgerFor(ctx.user), ctx.user));
   route('POST', '/api/accounts/receipts/:id', accountWrite, ctx => ({ invoice: accounts.receipt(ctx.params.id, ctx.body, ctx.user) }));
   route('PUT', '/api/accounts/due-date/:id', accountWrite, ctx => ({ invoice: accounts.setDueDate(ctx.params.id, ctx.body, ctx.user) }));
   route('GET', '/api/reports/operations', read, ctx => reports.report(ctx.query));
   register(router, 'GET', '/api/accounts/export', accountRead, (req, res, ctx) => {
     if (ctx.query.id) {
-      const s = accounts.statement(ctx.query.type || 'customer', ctx.query.id, ctx.query.from, ctx.query.to, 'official', ctx.user);
+      const s = accounts.statement(ctx.query.type || 'customer', ctx.query.id, ctx.query.from, ctx.query.to, accounts.ledgerFor(ctx.user), ctx.user);
       return sendCsv(res, 'account-statement', ['Account', 'Date', 'Reference', 'Description', 'Charge', 'Settlement', 'Balance'],
         [[s.party.name, ctx.query.from || '', '', 'Opening balance', '', '', s.opening], ...s.entries.map(e => [s.party.name, e.date, e.reference, e.description, e.charge, e.settlement, e.balance])]);
     }
-    const data = accounts.overview(ctx.query.type || 'customer', 'official', ctx.user);
+    const data = accounts.overview(ctx.query.type || 'customer', accounts.ledgerFor(ctx.user), ctx.user);
     return sendCsv(res, `${data.type}-balances`, ['Account', 'Invoiced', 'Credit notes', 'Paid', 'Balance', 'Overdue'],
       data.parties.map(p => [p.name, p.invoiced, p.credits, p.paid, p.balance, p.overdue]));
   });
