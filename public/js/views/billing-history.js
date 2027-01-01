@@ -1,6 +1,6 @@
 import { get, post } from "../api.js";
 import { esc, money2, fmtDate, fmtDateTime, confirmDialog, toast, paymentTypeLabel, filterLabel } from "../ui.js";
-import { historyForRole, workspaceText } from "../presentation.js";
+import { historyForRole } from "../presentation.js";
 import { activityTimeline } from "../activity-timeline.js";
 
 const statusName = status => ({ preparing: "Draft", awaiting: "Awaiting review", approved: "Approved", posted: "Completed" }[status] || status);
@@ -29,20 +29,20 @@ function historyRecord(row, { bill, history }, versions, role) {
       ${payment?.parts?.length ? `<ul>${payment.parts.map(part => `<li>${esc(paymentTypeLabel(part.method) || part.method)} <b>${money2(part.amount)}</b></li>`).join("")}</ul>` : ""}
       ${payment?.needsReview ? `<span>Needs review</span>` : ""}
     </div>
-    ${row.deletedAt ? `<p>Deleted ${fmtDateTime(row.deletedAt, true)} by ${esc(row.deletedBy)} · ${esc(row.deletionReason)}</p>` : ""}
+    ${row.deletedAt ? `<p>Deleted ${fmtDateTime(row.deletedAt, true)} · ${esc(row.deletionReason)}</p>` : ""}
     ${row.editBlockedReason ? `<p>${esc(row.editBlockedReason)}</p>` : ""}
     ${bill.originalFile ? `<p><a class="btn" href="/api/bills/${encodeURIComponent(bill.id)}/file" target="_blank" rel="noopener">View attachment</a></p>` : ""}
     <section class="billing-history-record-section" aria-labelledby="billing-history-activity">
       <h3 id="billing-history-activity">Activity <span>${activity.length}</span></h3>
-      ${activityTimeline(activity)}
+      ${activityTimeline(activity, { billOnly: true })}
     </section>
     <section class="billing-history-record-section" aria-labelledby="billing-history-versions">
       <h3 id="billing-history-versions">Saved versions <span>${versions.length}</span></h3>
-      ${versions.length ? versions.map(v => `<details><summary>${esc(v.action)} · ${fmtDateTime(v.createdAt, true)} · ${esc(v.actor)}${v.supersededAt ? " · Retained branch" : v.undoneAt ? " · Undone" : ""}</summary>
+      ${versions.length ? versions.map(v => `<details><summary>${esc(v.action)} · ${fmtDateTime(v.createdAt, true)}${v.supersededAt ? " · Retained branch" : v.undoneAt ? " · Undone" : ""}</summary>
         <div class="billing-history-snapshots">${[["Before", v.before], ["After", v.after]].map(([label, snapshot]) => `<div><b>${label}</b>${snapshotView(snapshot)}</div>`).join("")}</div>
       </details>`).join("") : `<p class="muted">No saved versions.</p>`}
       ${showRevisions && bill.originalBill ? `<details><summary>Original saved bill · ${money2(bill.originalBill.total)}</summary>${snapshotView(bill.originalBill)}</details>` : ""}
-      ${(showRevisions ? bill.regenerations || [] : []).map(r => `<p>${r.discarded_at ? "Discarded" : "Accepted"} regeneration: ${money2(r.before.total)} → ${money2(r.target_total)} · ${esc(r.reason)} · ${esc(workspaceText(r.reviewer))}</p>`).join("")}
+      ${(showRevisions ? bill.regenerations || [] : []).map(r => `<p>${r.discarded_at ? "Discarded" : "Accepted"} regeneration: ${money2(r.before.total)} → ${money2(r.target_total)} · ${esc(r.reason)}</p>`).join("")}
     </section>`;
 }
 
@@ -63,7 +63,7 @@ export function createBillHistory(dialog, { states, supplierState, mode, role = 
     ${select("Place of supply", "state", Object.entries(states).sort((a, b) => a[1].localeCompare(b[1])).map(([code, name]) => [code, `${name} (${code})`]))}${select("Tax mode", "tax", [["intra", "CGST + SGST"], ["inter", "IGST"]])}
     ${select("E-way bill", "eway", [["required", "Required"], ["missing", "Required, not generated"], ["ACT", "Generated"], ["CNL", "Cancelled"], ["no", "Not required"]])}
     ${select("Discount", "discount", [["yes", "With discount"], ["no", "Without discount"]])}${showRevisions ? select("Bill version", "version", [["regenerated", "Regenerated"], ["original", "Original / manually edited"]]) : ""}
-    ${select("Prepared by", "actor", [])}${select("GST rate", "gstRate", [0, 0.1, 0.25, 1, 1.5, 3, 5, 7.5, 12, 18, 28].map(n => [n, `${n}%`]))}${select("Payment state", "paymentState", [["review", "Needs review"], ["confirmed", "Confirmed allocation"], ["credit", "Credit balance remaining"]])}${select("Sort", "sort", [["newest", "Recently updated"], ["oldest", "Oldest updated"], ["date", "Invoice date"], ["high", "Highest total"], ["low", "Lowest total"]])}
+    ${select("GST rate", "gstRate", [0, 0.1, 0.25, 1, 1.5, 3, 5, 7.5, 12, 18, 28].map(n => [n, `${n}%`]))}${select("Payment state", "paymentState", [["review", "Needs review"], ["confirmed", "Confirmed allocation"], ["credit", "Credit balance remaining"]])}${select("Sort", "sort", [["newest", "Recently updated"], ["oldest", "Oldest updated"], ["date", "Invoice date"], ["high", "Highest total"], ["low", "Lowest total"]])}
     </div></details><div class="billing-history-result-head"><span data-results role="status"></span><span class="tiny muted">Resume a draft or reopen an eligible completed bill</span></div>
     <div class="billing-history-table-wrap"><table class="billing-history-table"><thead><tr><th scope="col">Bill number</th><th scope="col">Bill date</th><th scope="col">Customer</th><th>Status / payment</th><th class="num">Total</th><th>Actions</th></tr></thead><tbody data-rows></tbody></table></div>
     <dialog class="billing-history-dialog billing-history-record" data-detail aria-labelledby="billing-history-record-title"></dialog>
@@ -80,11 +80,10 @@ export function createBillHistory(dialog, { states, supplierState, mode, role = 
     const dateType = value("dateType") || "invoiceDate";
     let rows = bills.filter(b => {
       if (tab === "deleted" ? !b.deletedAt : b.deletedAt || (tab === "drafts" && (b.status !== "preparing" || !canManage(b)))) return false;
-      const search = [b.id, b.invoiceNo, b.customerName, b.customerPhone, b.customerCity, b.ewbNo, b.deletedBy, b.deletionReason, ...b.items.flatMap(i => [i.description, i.hsn])].join(" ").toLocaleLowerCase();
+      const search = [b.id, b.invoiceNo, b.customerName, b.customerPhone, b.customerCity, b.ewbNo, b.deletionReason, ...b.items.flatMap(i => [i.description, i.hsn])].join(" ").toLocaleLowerCase();
       if (q && !q.split(/\s+/).every(word => search.includes(word))) return false;
       if (value("customer") && String(b.customerId) !== value("customer")) return false;
       if (value("status") && b.status !== value("status")) return false;
-      if (value("actor") && b.createdBy !== value("actor")) return false;
       if (payment && (payment === "none" ? !!b.paymentPlan : b.paymentPlan?.method !== payment && !b.paymentPlan?.parts?.some(p => p.method === payment))) return false;
       if (value("gstRate") && !b.items.some(i => Number(i.gstRate) === Number(value("gstRate")))) return false;
       if (value("paymentState") === "review" && !b.paymentPlan?.needsReview || value("paymentState") === "confirmed" && (!b.paymentPlan || b.paymentPlan.needsReview) || value("paymentState") === "credit" && !(b.paymentPlan?.creditAmount > 0)) return false;
@@ -101,19 +100,18 @@ export function createBillHistory(dialog, { states, supplierState, mode, role = 
     const sort = value("sort");
     rows.sort((a, b) => sort === "high" ? b.total - a.total : sort === "low" ? a.total - b.total : sort === "oldest" ? a.updatedAt.localeCompare(b.updatedAt) : sort === "date" ? b.invoiceDate.localeCompare(a.invoiceDate) : b.updatedAt.localeCompare(a.updatedAt));
     $("[data-results]").textContent = `${rows.length} ${tab === "drafts" ? "saved draft" : "bill"}${rows.length === 1 ? "" : "s"} · ${money2(rows.reduce((sum, b) => sum + b.total, 0))}`;
-    $("[data-rows]").innerHTML = rows.length ? rows.map(b => `<tr><td><b>${esc(b.invoiceNo || b.id)}</b>${b.invoiceNo ? `<small>${esc(b.id)}</small>` : ""}</td><td><time datetime="${esc(b.invoiceDate)}">${fmtDate(b.invoiceDate)}</time></td><td>${esc(b.customerName)}<small>${esc(states[b.placeOfSupply] || b.placeOfSupply)}</small>${b.deletedAt ? `<small>Deleted ${fmtDateTime(b.deletedAt)} · ${esc(b.deletedBy)}</small>` : ""}</td><td><span class="billing-history-status">${b.deletedAt ? "Deleted" : statusName(b.status)}</span><small>${esc(b.paymentPlan?.method?.toUpperCase() || "Payment not selected")}${b.paymentPlan?.needsReview ? " · Payment needs confirmation" : ""}</small></td><td class="num"><b>${money2(b.total)}</b>${b.discount ? `<small>Discount ${money2(b.discount)}</small>` : ""}</td><td><div class="btn-row">${b.deletedAt ? canManage(b) ? `<button class="btn btn-sm" data-action="restore" data-id="${esc(b.id)}">Restore</button>` : "" : `<button class="btn btn-sm" data-action="edit" data-id="${esc(b.id)}">${!canManage(b) || b.editBlockedReason ? "View" : b.status === "preparing" ? "Resume" : "Edit"}</button>${canManage(b) && b.canDelete ? `<button class="btn btn-sm" data-action="delete" data-id="${esc(b.id)}">Delete</button>` : ""}${canManage(b) && b.ewbNo && b.ewbStatus === "ACT" ? `<button class="btn btn-sm" data-action="cancel" data-id="${esc(b.id)}">Cancel e-way</button>` : ""}`}<button class="btn btn-sm" data-action="history" data-id="${esc(b.id)}">Bill history</button></div></td></tr>`).join("") : `<tr><td colspan="6" class="billing-history-empty">${tab === "drafts" ? "No saved drafts match these filters. Use Save draft on the billing page to keep a bill here." : "No bills match these filters."}</td></tr>`;
+    $("[data-rows]").innerHTML = rows.length ? rows.map(b => `<tr><td><b>${esc(b.invoiceNo || b.id)}</b>${b.invoiceNo ? `<small>${esc(b.id)}</small>` : ""}</td><td><time datetime="${esc(b.invoiceDate)}">${fmtDate(b.invoiceDate)}</time></td><td>${esc(b.customerName)}<small>${esc(states[b.placeOfSupply] || b.placeOfSupply)}</small>${b.deletedAt ? `<small>Deleted ${fmtDateTime(b.deletedAt)}</small>` : ""}</td><td><span class="billing-history-status">${b.deletedAt ? "Deleted" : statusName(b.status)}</span><small>${esc(b.paymentPlan?.method?.toUpperCase() || "Payment not selected")}${b.paymentPlan?.needsReview ? " · Payment needs confirmation" : ""}</small></td><td class="num"><b>${money2(b.total)}</b>${b.discount ? `<small>Discount ${money2(b.discount)}</small>` : ""}</td><td><div class="btn-row">${b.deletedAt ? canManage(b) ? `<button class="btn btn-sm" data-action="restore" data-id="${esc(b.id)}">Restore</button>` : "" : `<button class="btn btn-sm" data-action="edit" data-id="${esc(b.id)}">${!canManage(b) || b.editBlockedReason ? "View" : b.status === "preparing" ? "Resume" : "Edit"}</button>${canManage(b) && b.canDelete ? `<button class="btn btn-sm" data-action="delete" data-id="${esc(b.id)}">Delete</button>` : ""}${canManage(b) && b.ewbNo && b.ewbStatus === "ACT" ? `<button class="btn btn-sm" data-action="cancel" data-id="${esc(b.id)}">Cancel e-way</button>` : ""}`}<button class="btn btn-sm" data-action="history" data-id="${esc(b.id)}">Bill history</button></div></td></tr>`).join("") : `<tr><td colspan="6" class="billing-history-empty">${tab === "drafts" ? "No saved drafts match these filters. Use Save draft on the billing page to keep a bill here." : "No bills match these filters."}</td></tr>`;
     dialog.querySelectorAll('[data-action="edit"]').forEach(button => {
       const row = bills.find(b => b.id === button.dataset.id);
-      button.title = !canManage(row) ? "This record was prepared in another workspace" : row.editBlockedReason || (row.status === "preparing" ? "Continue editing this saved draft" : "Reopen this bill, edit its details, then confirm payment again");
+      button.title = !canManage(row) ? "View this bill" : row.editBlockedReason || (row.status === "preparing" ? "Continue editing this saved draft" : "Reopen this bill, edit its details, then confirm payment again");
     });
   }
   async function refresh() {
     bills = (await get("/api/bills?deleted=all")).bills;
-    const customerFilter = $("[name=customer]"), actorFilter = $("[name=actor]");
-    const customerValue = customerFilter.value, actorValue = actorFilter.value;
+    const customerFilter = $("[name=customer]");
+    const customerValue = customerFilter.value;
     customerFilter.innerHTML = '<option value="">All</option>' + [...new Map(bills.map(b => [b.customerId, b.customerName]))].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => `<option value="${id}">${esc(name)}</option>`).join("");
-    actorFilter.innerHTML = '<option value="">All</option>' + [...new Set(bills.map(b => b.createdBy))].sort().map(name => `<option>${esc(name)}</option>`).join("");
-    customerFilter.value = customerValue; actorFilter.value = actorValue;
+    customerFilter.value = customerValue;
     paint();
   }
   async function mayLeave() {

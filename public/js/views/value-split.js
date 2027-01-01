@@ -31,7 +31,7 @@ export async function mountValueSplit(root, bill, ctx) {
       <div><span class="tiny muted">Full value — customer account</span><b>${money(d.actualTotal)}</b></div>
       <div><span class="tiny muted">Invoice value — books and GST</span><b>${money(d.officialTotal)}</b></div>
     </div>
-    <p class="tiny muted">${esc(d.reason)} · reviewed by ${esc(d.reviewer)}</p>
+    <p class="tiny muted">${esc(d.reason)}</p>
     <div class="btn-row">
       <a class="btn" href="#/invoice/${bill.id}?variant=actual">Print full-value copy</a>
       <a class="btn" href="#/invoice/${bill.id}">Print tax invoice</a>

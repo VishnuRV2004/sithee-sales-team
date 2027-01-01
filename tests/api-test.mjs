@@ -166,6 +166,10 @@ async function login(user, pass) {
     ok(gstReport.status === 200 && gstReport.json.totals.total > 0, "GST monthly report", JSON.stringify(gstReport.json.totals));
     const csv = await req("/api/reports/export", { raw: true });
     ok(csv.res.status === 200 && csv.text.includes("Invoice total") && csv.text.includes("SN2627"), "register CSV export", String(csv.res.status));
+    const csvHeader = csv.text.split("\r\n")[0];
+    const accountFields = /"(?:Prepared by|Reviewed by|Main records|Bill preparation|main|prep)"/i;
+    ok(!accountFields.test(csv.text) && csvHeader.endsWith('"Credit notes","Net invoiced","Posted at"'),
+      "register CSV keeps financial data without bill workspace fields", csvHeader);
     const l3Create = await req("/api/bills", { method: "POST", body: { customerId: annamalai.id, items: [{ description: "Test item", hsn: "19023090", qty: 1, rate: 10, gstRate: 12 }] } });
     ok(l3Create.status === 403, "owner cannot create bills", String(l3Create.status));
 

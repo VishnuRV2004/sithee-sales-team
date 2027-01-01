@@ -151,13 +151,11 @@ export async function render(root, ctx) {
 
     return `
       ${note}
-      ${showRevisions && b.aiRevised ? `<div class="ai-note mt-2">${icon("sparkles")}<div><b>${b.activeRegenerationId ? "Regenerated bill awaiting the normal approval workflow" : "AI-assisted revision applied in Bill preparation"}</b>Reason: ${esc(b.aiReason)} · Reviewed by ${esc(workspaceText(b.aiReviewer))}<div class="tiny mt-1">Original source taxable value ${money(b.sourceValue)} · working taxable value ${money(b.taxable)}${b.activeRegenerationId ? ` · Before regeneration ${money(b.aiAnalysis.originalTotal)} · revised total ${money(b.total)}` : ""}</div></div></div>` : ""}
+      ${showRevisions && b.aiRevised ? `<div class="ai-note mt-2">${icon("sparkles")}<div><b>${b.activeRegenerationId ? "Regenerated bill awaiting approval" : "AI-assisted revision applied"}</b>Reason: ${esc(b.aiReason)}<div class="tiny mt-1">Original source taxable value ${money(b.sourceValue)} · working taxable value ${money(b.taxable)}${b.activeRegenerationId ? ` · Before regeneration ${money(b.aiAnalysis.originalTotal)} · revised total ${money(b.total)}` : ""}</div></div></div>` : ""}
       ${showRevisions && b.regenerations.length ? `<div class="card card-pad mt-2">
         <div class="card-title">Regeneration history</div>${b.regenerations.map(r => `
           <details class="ops-record-more mt-2"><summary>${money(r.before.total)} → ${money(r.target_total)} · ${r.discarded_at ? "Discarded" : "Accepted"} · ${fmtDateTime(r.created_at)}</summary>
             <div class="ops-disclosure-body"><p>${esc(r.reason)}</p><dl class="ops-record-totals">
-              <div><dt>Reviewer</dt><dd>${esc(workspaceText(r.reviewer))}</dd></div>
-              <div><dt>Operator</dt><dd>${esc(r.created_by)}</dd></div>
               <div><dt>Discount before / after</dt><dd>${money2(r.before.discount)} / ${money2(r.after.discount)}</dd></div>
               <div><dt>GST before / after</dt><dd>${money2(r.before.cgst + r.before.sgst + r.before.igst)} / ${money2(r.after.cgst + r.after.sgst + r.after.igst)}</dd></div>
             </dl></div>
@@ -208,8 +206,7 @@ export async function render(root, ctx) {
             ${b.paymentPlan?.parts?.length > 1 ? `<div class="detail-line"><span>Payment breakdown</span><b>${b.paymentPlan.parts.map(part => `${esc(paymentTypeLabel(part.method) || part.method)} ${money2(part.amount)}`).join(" · ")}</b></div>` : ""}
             <div class="detail-line"><span>Payment terms</span><b>${esc(b.paymentTerms || "—")}</b></div>
             ${b.notes ? `<div class="detail-line"><span>Notes</span><b>${esc(b.notes)}</b></div>` : ""}
-            <div class="detail-line"><span>Prepared by</span><b>${esc(b.createdBy)}</b></div>
-            ${b.reviewedBy ? `<div class="detail-line"><span>Reviewed by</span><b>${esc(b.reviewedBy)} · ${fmtDateTime(b.reviewedAt)}</b></div>` : ""}
+            ${b.reviewedAt ? `<div class="detail-line"><span>Reviewed at</span><b>${fmtDateTime(b.reviewedAt)}</b></div>` : ""}
             ${b.originalFile ? `<div class="detail-line"><span>Original bill</span><b><a class="link" href="/api/bills/${b.id}/file" target="_blank">View attachment</a></b></div>` : ""}
           </div>
         </div>
@@ -229,7 +226,7 @@ export async function render(root, ctx) {
           <div class="card card-pad">
             <h2 class="card-title">Timeline</h2>
             <div class="card-sub mb-2">Recent bill activity</div>
-            ${activityTimeline(h.slice(0, 6))}
+            ${activityTimeline(h.slice(0, 6), { billOnly: true })}
             ${h.length ? '<button class="btn btn-sm mt-2" data-tab-link="history">Full history</button>' : ""}
           </div>
         </div>
@@ -350,7 +347,7 @@ export async function render(root, ctx) {
     return `<div class="card card-pad">
       <h2 class="card-title" id="transaction-history-title" tabindex="-1">Transaction history</h2>
       <div class="card-sub mb-2">Newest activity first</div>
-      ${activityTimeline(h)}
+      ${activityTimeline(h, { billOnly: true })}
     </div>`;
   }
 

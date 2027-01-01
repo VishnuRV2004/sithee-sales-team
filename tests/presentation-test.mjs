@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const source = await readFile(new URL("../public/js/presentation.js", import.meta.url), "utf8");
-const { historyForRole, showRevisionDetails, workspaceText } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+const { billActivityForDisplay, historyForRole, showRevisionDetails, workspaceText } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
 
 test('legacy login annotations use workspace names without changing stored audit history', () => {
   const events = [{ action: 'Submitted to Login 1', detail: 'Reviewed by S. Priya (Login 2)' }];
@@ -39,4 +39,32 @@ test("Login 1 displays ordinary bill activity without modifying full audit recor
     assert.equal(showRevisionDetails(role), true);
     assert.equal(historyForRole(events, role), events);
   }
+});
+
+test("Bill activity hides account metadata while retaining business details and stored history", () => {
+  const event = {
+    bill_id: "TXN-0100",
+    actor: "main",
+    role: "l1",
+    action: "Returned to Bill preparation — correct the address",
+    detail: JSON.stringify({
+      reviewer: "prep",
+      amount: 100,
+      before: {
+        created_role: "l2",
+        original_snapshot: JSON.stringify({ created_by: "prep", customer_name: "Main Bakery" }),
+        approval_note: "Approved in Bill preparation"
+      }
+    })
+  };
+  const displayed = billActivityForDisplay(event);
+  assert.equal(displayed.action, "Returned for correction — correct the address");
+  assert.equal(displayed.actor, null);
+  assert.equal(displayed.role, null);
+  assert.deepEqual(displayed.detail, {
+    amount: 100,
+    before: { original_snapshot: { customer_name: "Main Bakery" }, approval_note: "Draft approved" }
+  });
+  assert.equal(event.actor, "main");
+  assert.equal(JSON.parse(event.detail).before.created_role, "l2");
 });

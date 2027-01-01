@@ -168,7 +168,24 @@ export async function render(root, ctx, openRequestedPurchase = true) {
       const start = linePage * size;
       lineRoot.innerHTML = lines.slice(start, start + size).map((line, offset) => {
         const n = start + offset;
-        return `<div class="purchase-line"><label class="field"><span>Product ${n + 1}</span><select class="select" data-product="${n}" required aria-label="Product ${n + 1}">${option('', 'Select product')}${products.map(p => option(p.id, p.name, line.productId)).join('')}</select></label><label class="field"><span>Quantity</span><input class="input" type="number" data-qty="${n}" value="${esc(line.qty)}" min="0.001" max="1000000" step="0.001" required aria-label="Quantity ${n + 1}"></label><div class="purchase-rate-cell"><label class="field"><span>Unit price (₹)</span><input class="input" type="number" data-rate="${n}" value="${esc(line.rate)}" min="0" max="10000000" step="0.01" required aria-label="Unit price ${n + 1}"></label><label class="purchase-gst-check"><input type="checkbox" data-gst-inclusive="${n}" ${line.includesGst ? "checked" : ""}> Price includes GST</label></div><button class="btn" type="button" data-remove="${n}" aria-label="Remove item ${n + 1}" ${lines.length === 1 ? 'disabled' : ''}>Remove</button><div class="line-note"><span>Tax: ${products.find(p => p.id === Number(line.productId))?.gst_rate || 0}%</span><strong data-line-total="${n}"></strong><small data-line-before-tax="${n}" aria-live="polite"></small></div></div>`;
+        const taxRate = products.find(product => product.id === Number(line.productId))?.gst_rate || 0;
+        return `<div class="purchase-line">
+          <label class="field purchase-item-product"><span>Product ${n + 1}</span>
+            <select class="select" data-product="${n}" required aria-label="Product ${n + 1}">${option('', 'Select product')}${products.map(p => option(p.id, p.name, line.productId)).join('')}</select>
+          </label>
+          <label class="field purchase-item-quantity"><span>Quantity</span>
+            <input class="input" type="number" data-qty="${n}" value="${esc(line.qty)}" min="0.001" max="1000000" step="0.001" required aria-label="Quantity ${n + 1}">
+          </label>
+          <label class="field purchase-item-price"><span>Unit price (₹)</span>
+            <input class="input" type="number" data-rate="${n}" value="${esc(line.rate)}" min="0" max="10000000" step="0.01" required aria-label="Unit price ${n + 1}">
+          </label>
+          <div class="purchase-item-tax">
+            <label class="purchase-gst-check"><input type="checkbox" data-gst-inclusive="${n}" ${line.includesGst ? 'checked' : ''}> Price includes GST</label>
+            <small data-line-before-tax="${n}" aria-live="polite"></small>
+          </div>
+          <button class="btn purchase-item-remove" type="button" data-remove="${n}" aria-label="Remove item ${n + 1}" ${lines.length === 1 ? 'disabled' : ''}>Remove</button>
+          <div class="line-note"><span>Tax: ${taxRate}%</span><strong data-line-total="${n}"></strong></div>
+        </div>`;
       }).join('');
       const pager = modal.root.querySelector('[data-item-pages]');
       pager.innerHTML = `<span role="status">Items ${start + 1}–${Math.min(start + size, lines.length)} of ${lines.length}</span><button class="btn" type="button" data-previous-items ${linePage === 0 ? 'disabled' : ''}>Previous</button><button class="btn" type="button" data-next-items ${start + size >= lines.length ? 'disabled' : ''}>Next</button>`;

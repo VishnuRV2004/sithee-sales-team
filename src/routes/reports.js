@@ -133,14 +133,15 @@ function registerRoutes(router) {
   });
 
   register(router, "GET", "/api/reports/export", ["l1", "l3"], (req, res, ctx) => {
-    const rows = all(`SELECT * FROM bills WHERE deleted_at IS NULL AND (? IS NULL OR status = ?) ORDER BY invoice_date, id`,
+    const rows = all(`SELECT id, invoice_no, invoice_date, customer_name, customer_gstin, place_of_supply,
+      items, taxable, cgst, sgst, igst, cess, round_off, total, irn, irn_status, ewb_no, ewb_status, status, posted_at
+      FROM bills WHERE deleted_at IS NULL AND (? IS NULL OR status = ?) ORDER BY invoice_date, id`,
       ctx.query.status || null, ctx.query.status || null);
-    const company = getCompany(), gst = getGst();
     const cnMap = {};
     all("SELECT bill_id, SUM(amount) AS amt FROM credit_notes GROUP BY bill_id").forEach(r => { cnMap[r.bill_id] = r.amt; });
     const head = ["Transaction", "Invoice No", "Invoice Date", "Customer", "GSTIN", "Place of supply", "HSN", "Items",
       "Taxable value", "CGST", "SGST", "IGST", "Cess", "Round off", "Invoice total", "IRN", "IRN status",
-      "E-way bill", "E-way bill status", "Status", "Credit notes", "Net invoiced", "Prepared by", "Reviewed by", "Posted at"];
+      "E-way bill", "E-way bill status", "Status", "Credit notes", "Net invoiced", "Posted at"];
     const esc = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
     const lines = [head.map(esc).join(",")];
     rows.forEach(r => {
@@ -152,8 +153,7 @@ function registerRoutes(router) {
         items.map(i => i.description).join(" | "),
         r.taxable, r.cgst, r.sgst, r.igst, r.cess, r.round_off, r.total,
         r.irn || "", r.irn_status || "", r.ewb_no || "", r.ewb_status || "", r.status,
-        cn ? -Math.abs(cn) : 0, round2(Number(r.total) - cn),
-        r.created_by, r.reviewed_by || "", r.posted_at || ""
+        cn ? -Math.abs(cn) : 0, round2(Number(r.total) - cn), r.posted_at || ""
       ].map(esc).join(","));
     });
     const csv = "\uFEFF" + lines.join("\r\n");
