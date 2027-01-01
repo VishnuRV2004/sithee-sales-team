@@ -182,20 +182,23 @@ function row(b, role) {
   const documents = b.status === "preparing" ? "" :
     (b.irn || b.assessment?.einvRequired ? docChip("irn", b) : "") +
     (b.ewbNo || b.assessment?.ewbRequired ? docChip("ewb", b) : "");
+    // Bill preparation keeps the original total; Main records the reduced one.
+  const shownTotal = role === "l2" && b.sourceTotal && b.sourceTotal !== b.total ? b.sourceTotal : b.total;
+  const paidSale = role === "l2" && shownTotal !== b.total;
   const postedDate = b.postedAt?.slice(0, 10);
   return `<tr data-id="${esc(b.id)}" data-search="${esc(b.id)}" role="row">
     <td role="cell" class="register-invoice-cell">
       <a class="sales-register-invoice" href="${billUrl}">${invoiceNumber}</a>
-      ${!b.invoiceNo ? '<small class="record-detail">Draft invoice</small>' : ""}
+      ${!b.invoiceNo ? `<small class="record-detail">${paidSale ? "Paid · awaiting post" : "Draft invoice"}</small>` : ""}
     </td>
     <td role="cell" class="customer register-customer-cell"><b class="record-name">${esc(b.customerName)}</b></td>
     <td role="cell" class="register-date-cell">
       <time datetime="${esc(b.invoiceDate)}">${fmtDate(b.invoiceDate)}</time>
       ${postedDate && postedDate !== b.invoiceDate ? `<small class="record-detail">Posted ${fmtDate(postedDate)}</small>` : ""}
     </td>
-    <td role="cell" class="num record-value register-total-cell">${money(b.total)}</td>
+    <td role="cell" class="num record-value register-total-cell">${money(shownTotal)}</td>
     <td role="cell" class="register-status-cell">
-      ${statusPill(b.status)}
+      ${statusPill(paidSale ? "posted" : b.status)}
       ${documents ? `<div class="sales-register-documents">${documents}</div>` : ""}
     </td>
     <td role="cell" class="actions register-action-cell">

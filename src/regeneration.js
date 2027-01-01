@@ -6,7 +6,7 @@ const { getBill, serialize, appendAudit, REGENERATION_THRESHOLD } = require("./b
 const { computeInvoice } = require("./gst/tax");
 const { getCompany } = require("./settings");
 const { isoNow, round2 } = require("./util");
-const { repricePaymentPlan } = require("./payment-plan");
+const { repricePaymentPlan, normalizePaymentPlan } = require("./payment-plan");
 
 const valueFields = ["items", "discount", "subtotal", "taxable", "cgst", "sgst", "igst", "cess", "round_off", "total", "ai_revised", "ai_reason", "ai_reviewer", "ai_analysis", "payment_plan"];
 
@@ -51,7 +51,22 @@ function preview(id, input, user) {
     reduction: round2(row.total - proposed.total), additionalDiscount: round2(proposed.discount - row.discount), proposed
   };
 }
-
+// The collection stays intact: cap what was already taken at the reduced total and
+// carry the excess on the prepaid ledger instead of scaling every part by ratio.
+function cappedPlan(stored, total, customerId, prepaid) {
+  if (!stored) return null;
+  const input = JSON.parse(stored);
+  const cash = round2(input.parts.filter(p => p.method !== "credit").reduce((s, p) => s + p.amount, 0));
+  let left = round2(Math.min(cash, total));
+  const parts = [];
+  for (const part of input.parts.filter(p => p.method !== "credit")) {
+    const amount = round2(Math.min(part.amount, left));
+    if (amount > 0) { parts.push({ ...part, amount }); left = round2(left - amount); }
+  }
+  const credit = round2(total - round2(parts.reduce((s, p) => s + p.amount, 0)));
+  if (credit > 0) parts.push({ method: "credit", amount: credit, reference: "" });
+  return { ...normalizePaymentPlan({ method: parts.length > 1 ? "split" : parts[0].method, parts }, total, customerId), needsReview: false };
+}
 function accept(id, input, user) {
   const reason = String(input.reason || "").trim();
   const reviewer = String(input.reviewer || "").trim();
@@ -63,9 +78,17 @@ function accept(id, input, user) {
     if (!input.expectedUpdatedAt || input.expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "The bill changed. Preview the reduction again before accepting");
     const proposed = calculate(row, input.targetTotal);
     const now = isoNow();
+    // The money was already collected at the original total. Keep that collection
+    // intact and point only the booked value at the reduced total, so Bill
+    // preparation still carries the full amount while Main records the reduction.
+    const collected = row.payment_plan
+      ? round2(JSON.parse(row.payment_plan).parts.filter(p => p.method !== "credit").reduce((sum, p) => sum + p.amount, 0))
+      : 0;
+    const prepaid = Math.max(0, round2(collected - proposed.total));
+    const plan = cappedPlan(row.payment_plan, proposed.total, row.customer_id, prepaid);
     const after = {
       ...row, items: JSON.stringify(proposed.items), discount: proposed.discount,
-      payment_plan: row.payment_plan ? JSON.stringify(repricePaymentPlan(row.payment_plan, proposed.total, row.customer_id)) : null,
+      payment_plan: plan ? JSON.stringify(plan) : null,
       subtotal: proposed.subtotal, taxable: proposed.taxable, cgst: proposed.cgst, sgst: proposed.sgst,
       igst: proposed.igst, cess: proposed.cess, round_off: proposed.roundOff, total: proposed.total,
       ai_revised: 1, ai_reason: reason, ai_reviewer: reviewer,
@@ -75,6 +98,23 @@ function accept(id, input, user) {
       VALUES(?,?,?,?,?,?,?,?)`, id, proposed.total, reason, reviewer, JSON.stringify(row), JSON.stringify(after), user.username, now);
     run(`UPDATE bills SET ${valueFields.map(f => `${f}=?`).join(",")}, original_snapshot=COALESCE(original_snapshot,?), active_regeneration_id=?, updated_at=? WHERE id=?`,
       ...valueFields.map(f => after[f]), JSON.stringify(row), Number(inserted.lastInsertRowid), now, id);
+      // Full value stays on the preparation ledger; the reduced value is what Main sees.
+    run(`INSERT INTO bill_dual_values(bill_id,state,threshold,threshold_basis,safety_margin,actual_total,actual_taxable,
+      actual_cgst,actual_sgst,actual_igst,actual_cess,actual_round_off,actual_discount,actual_items,actual_plan,
+      official_total,official_taxable,official_discount,target_total,prepaid,analysis,reason,reviewer,created_by,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(bill_id) DO UPDATE SET state='applied', threshold=excluded.threshold,
+      threshold_basis=excluded.threshold_basis, actual_total=excluded.actual_total, actual_taxable=excluded.actual_taxable,
+      actual_cgst=excluded.actual_cgst, actual_sgst=excluded.actual_sgst, actual_igst=excluded.actual_igst,
+      actual_cess=excluded.actual_cess, actual_round_off=excluded.actual_round_off, actual_discount=excluded.actual_discount,
+      actual_items=excluded.actual_items, actual_plan=excluded.actual_plan, official_total=excluded.official_total,
+      official_taxable=excluded.official_taxable, official_discount=excluded.official_discount,
+      target_total=excluded.target_total, prepaid=excluded.prepaid, analysis=excluded.analysis,
+      reason=excluded.reason, reviewer=excluded.reviewer, updated_at=excluded.updated_at`,
+      id, "applied", 0, "regeneration", 0, row.total, row.taxable, row.cgst, row.sgst, row.igst, row.cess,
+      row.round_off, row.discount, row.items, row.payment_plan, proposed.total, proposed.taxable, proposed.discount,
+      proposed.total, prepaid, JSON.stringify({ kind: "regeneration" }), reason.slice(0, 300),
+      reviewer.slice(0, 80), user.username, now, now);
     appendAudit(id, user.username, user.role, `Regenerated draft accepted — ₹${row.total} → ₹${proposed.total}`, JSON.stringify({ reason, reviewer, discount: proposed.discount, reduction: row.total - proposed.total }));
     require("./bill-history").checkpoint(row, getBill(id), user, "Regenerated bill applied");
     return serialize(getBill(id));
@@ -92,6 +132,7 @@ function discard(id, user) {
     const now = isoNow();
     run(`UPDATE bills SET ${valueFields.map(f => `${f}=?`).join(",")}, active_regeneration_id=NULL, updated_at=? WHERE id=?`, ...valueFields.map(f => before[f]), now, id);
     run("UPDATE bill_regenerations SET discarded_at=? WHERE id=?", now, revision.id);
+    run("DELETE FROM bill_dual_values WHERE bill_id=?", id);
     appendAudit(id, user.username, user.role, "Regenerated draft discarded — original working bill restored", JSON.stringify({ regenerationId: revision.id }));
     require("./bill-history").checkpoint(row, getBill(id), user, "Regeneration discarded");
     return serialize(getBill(id));

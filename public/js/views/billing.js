@@ -59,7 +59,7 @@ export async function render(root, ctx) {
       </div>
       <div class="billing-summary-footer"><button class="btn btn-primary" id="billing-payment-open" data-work>Payment</button>${undoPaymentButton}${isLogin2 ? '<button class="btn btn-primary" type="button" id="billing-post-sale" data-work hidden>Post sale</button>' : ""}</div>
     </aside>
-    ${isLogin1 ? '' : `<footer class="billing-action-bar" aria-label="Billing actions"><div class="billing-tool-actions"><button class="btn" id="billing-print" type="button" aria-keyshortcuts="Control+P Meta+P" data-work>${icon("print")} ${isLogin2 ? "Print preview" : "Print"} ${printShortcut}</button>${isLogin2 ? `<button class="btn billing-regenerate" id="billing-regenerate" data-work>AI regenerate</button><button class="btn btn-outline-danger" id="billing-discard" data-work hidden>Undo revision</button>` : ""}</div>
+    ${isLogin1 ? '' : `<footer class="billing-action-bar" aria-label="Billing actions"><div class="billing-tool-actions"><button class="btn" id="billing-print" type="button" aria-keyshortcuts="Control+P Meta+P" data-work>${icon("print")} ${isLogin2 ? "Print preview" : "Print"} ${printShortcut}</button>${isLogin2 ? `<button class="btn" id="billing-print-original" type="button" data-work hidden>${icon("print")} Print original</button>` : ""}${isLogin2 ? `<button class="btn billing-regenerate" id="billing-regenerate" data-work>AI regenerate</button><button class="btn btn-outline-danger" id="billing-discard" data-work hidden>Undo revision</button>` : ""}</div>
       <div class="billing-primary-actions"><button class="btn" id="billing-save" data-work>Save draft</button></div>
     </footer>`}</div>
     <section id="billing-extras" class="billing-overlay" aria-label="Notes and attachment" hidden><div class="billing-section-head"><b>Notes / file</b><button type="button" class="btn" data-close-extras>Close</button></div><label class="field"><span>Notes</span><textarea class="textarea" id="billing-notes" rows="2" maxlength="300"></textarea></label><label class="field"><span>Attachment</span><input class="input" id="billing-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp"><span class="tiny muted" id="billing-file-name">PDF / image · up to 4 MB</span></label></section>
@@ -127,6 +127,11 @@ export async function render(root, ctx) {
       $("#billing-regenerate").disabled = busy || readOnly() || registered || totals().total < 100000 || (bill && bill.createdRole !== "l2");
       $("#billing-regenerate").title = registered ? "Unavailable for GST-registered customers" : "Unregistered customer bills of ₹1,00,000 or more, including GST";
       $("#billing-discard").hidden = !bill?.activeRegenerationId || bill.status !== "preparing";
+      const original = $("#billing-print-original");
+      original.hidden = !(bill?.aiRevised && bill?.dual && bill.status === "preparing");
+      original.disabled = busy;
+      original.title = "Full-value draft copy — prints without posting or an e-way bill";
+      $("#billing-print").innerHTML = `${icon("print")} ${bill?.aiRevised ? "Print regenerated" : "Print preview"} ${printShortcut}`;
     } else {
       $("#billing-irn").hidden = !bill?.irn && !irnRequired();
       $("#billing-irn").innerHTML = `${icon("shield")} ${bill?.irn ? "View e-invoice" : "Generate e-invoice"}`;
@@ -540,7 +545,7 @@ export async function render(root, ctx) {
       if (paymentDirty) throw new Error("Save the payment option, then preview regeneration again");
       const result = await post(`/api/bills/${bill.id}/regeneration/accept`, { targetTotal: proposal.targetTotal, expectedUpdatedAt: proposal.expectedUpdatedAt, reason: $("#br-reason").value.trim(), reviewer: $("#br-reviewer").value.trim() });
       await reloadRecord(result.bill);
-      message(paymentPlan ? "Regenerated bill saved. Review payment for the new total." : "Regenerated bill saved. Confirm payment for the final total.");
+      message("Regenerated bill saved. Post the sale when ready.");
     }); });
     $("#br-target").focus({ preventScroll: true });
   }
@@ -690,6 +695,11 @@ export async function render(root, ctx) {
     $("#billing-print").focus({ preventScroll: true });
   });
   if (!isLogin1) $("#billing-print").onclick = () => work(openPrintPreview);
+  if (isLogin2) $("#billing-print-original").onclick = () => work(async () => {
+    if (!bill?.dual) throw new Error("Preview the regenerated bill first");
+    await save();
+    window.open(`#/invoice/${encodeURIComponent(bill.id)}?variant=actual`, "_blank", "noopener");
+  });
   $("#billing-preview-print").onclick = () => work(async () => {
     const desk = $(".billing-desk");
     try {
