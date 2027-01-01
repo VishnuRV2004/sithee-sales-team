@@ -44,32 +44,31 @@ function registerRoutes(router) {
         }
       };
     }
-    const url = gst.mode === "gsp" ? gst.gspGatewayUrl : gst.irpBaseUrl;
-    if (!url) throw new HttpError(400, "No endpoint configured for this mode");
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    try {
-      const response = await fetch(url, {
-        method: "GET", signal: controller.signal, redirect: "manual",
-        headers: gst.mode === "gsp" ? { authorization: "Bearer " + (gst.gspToken || "") } : {}
-      });
-      return {
-        status: 200,
-        body: {
-          ok: response.status < 500,
-          mode: gst.mode,
-          message: `Endpoint reachable — HTTP ${response.status}. Verify credentials by generating a document.`,
-          checks: [{ name: "Endpoint", value: url, status: `HTTP ${response.status}` }]
-        }
-      };
-    } catch (e) {
-      return {
-        status: 200,
-        body: { ok: false, mode: gst.mode, message: "Connection failed: " + e.message, checks: [{ name: "Endpoint", value: url, status: "unreachable" }] }
-      };
-    } finally {
-      clearTimeout(timer);
-    }
+    const endpoints = gst.mode === "gsp"
+      ? [["GSP gateway", gst.gspGatewayUrl]]
+      : [["IRP endpoint", gst.irpBaseUrl], ["E-way bill endpoint", gst.ewbBaseUrl]];
+    const headers = gst.mode === "gsp" && gst.gspToken ? { authorization: "Bearer " + gst.gspToken } : {};
+    const results = await Promise.all(endpoints.map(async ([name, value]) => {
+      if (!value) return { name, value: "No URL", status: "Not configured", reachable: false };
+      try {
+        const response = await fetch(value, {
+          method: "GET", signal: AbortSignal.timeout(8000), redirect: "manual", headers
+        });
+        return { name, value, status: `HTTP ${response.status}`, reachable: response.status < 500 };
+      } catch (error) {
+        return { name, value, status: error.name === "TimeoutError" ? "Timed out" : "Unreachable", reachable: false };
+      }
+    }));
+    const ok = results.every(check => check.reachable);
+    return {
+      status: 200,
+      body: {
+        ok, mode: gst.mode,
+        message: ok ? "The saved endpoints replied. This check only measures reachability."
+          : "One or more saved endpoints could not be reached or returned a server error.",
+        checks: results.map(({ name, value, status }) => ({ name, value, status }))
+      }
+    };
   });
 
   register(router, "GET", "/api/users", ["l1"], (req, res, ctx) => {

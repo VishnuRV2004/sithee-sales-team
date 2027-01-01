@@ -117,7 +117,8 @@ async function cancelEwb({ bill, company, gst, reason }) {
     return { ok: true, ...response, payload, response, mode, simulated: true };
   }
   const base = (gst.ewbBaseUrl || "").replace(/\/$/, "");
-  const url = base + (gst.cancelEwbPath || "/ewayapi/v1.03/cancelEwayBill");
+  const url = mode === "gsp" ? gst.gspGatewayUrl : base + (gst.cancelEwbPath || "/ewayapi/v1.03/cancelEwayBill");
+  if (!url) return { ok: false, error: "GSP gateway URL is not configured" };
   const headers = mode === "gsp"
     ? { "content-type": "application/json", authorization: "Bearer " + (gst.gspToken || "") }
     : { "content-type": "application/json", authtoken: gst.ewbAuthToken || "", username: gst.gstinUsername || "", gstin: company.gstin };
@@ -145,7 +146,8 @@ async function extendEwb({ bill, company, gst, hours, reason }) {
     return { ok: true, ...response, payload, response, mode, validTill: next.toISOString(), simulated: true };
   }
   const base = (gst.ewbBaseUrl || "").replace(/\/$/, "");
-  const url = base + (gst.extendEwbPath || "/ewayapi/v1.03/extendEwayBill");
+  const url = mode === "gsp" ? gst.gspGatewayUrl : base + (gst.extendEwbPath || "/ewayapi/v1.03/extendEwayBill");
+  if (!url) return { ok: false, error: "GSP gateway URL is not configured" };
   const headers = mode === "gsp"
     ? { "content-type": "application/json", authorization: "Bearer " + (gst.gspToken || "") }
     : { "content-type": "application/json", authtoken: gst.ewbAuthToken || "", username: gst.gstinUsername || "", gstin: company.gstin };
@@ -176,7 +178,8 @@ async function updateTransporter({ bill, company, gst, transporter }) {
     return { ok: true, ...response, payload, response, mode, simulated: true };
   }
   const base = (gst.ewbBaseUrl || "").replace(/\/$/, "");
-  const url = base + (gst.updateTransporterPath || "/ewayapi/v1.03/updateTransporter");
+  const url = mode === "gsp" ? gst.gspGatewayUrl : base + (gst.updateTransporterPath || "/ewayapi/v1.03/updateTransporter");
+  if (!url) return { ok: false, error: "GSP gateway URL is not configured" };
   const headers = mode === "gsp"
     ? { "content-type": "application/json", authorization: "Bearer " + (gst.gspToken || "") }
     : { "content-type": "application/json", authtoken: gst.ewbAuthToken || "", username: gst.gstinUsername || "", gstin: company.gstin };

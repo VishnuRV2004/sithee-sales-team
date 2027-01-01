@@ -169,7 +169,8 @@ async function cancelIrn({ bill, company, gst, reason }) {
     return { ok: true, ...response, payload, response, mode, simulated: true };
   }
   const base = gst.irpBaseUrl?.replace(/\/$/, "");
-  const url = base + (gst.cancelIrnPath || "/v1.03/CancelIRN");
+  const url = mode === "gsp" ? gst.gspGatewayUrl : base + (gst.cancelIrnPath || "/v1.03/CancelIRN");
+  if (!url) return { ok: false, error: "GSP gateway URL is not configured" };
   const headers = mode === "gsp"
     ? { "content-type": "application/json", authorization: "Bearer " + (gst.gspToken || "") }
     : { "content-type": "application/json", authorization: "Bearer " + makeNicJwt(gst), client_id: gst.clientId || "", client_secret: gst.clientSecret || "", gstin: company.gstin };

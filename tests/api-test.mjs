@@ -1,5 +1,7 @@
 /* End-to-end API test for the Sithee GST sales system. Run with the server on :3000. */
 
+import { createServer } from "node:http";
+
 const BASE = process.env.BASE || "http://127.0.0.1:3000";
 let cookie = "";
 let passed = 0, failed = 0;
@@ -182,6 +184,33 @@ async function login(user, pass) {
     ok(save.status === 200 && save.json.company.phone === "04426548891", "company profile saved", save.text);
     const testConn = await req("/api/settings/test", { method: "POST" });
     ok(testConn.status === 200 && testConn.json.ok === true, "GST connection test (sandbox)", testConn.text);
+    const requests = [];
+    const testEndpoints = createServer((request, response) => {
+      requests.push([request.method, request.url, request.headers.authorization]);
+      response.writeHead(request.url === "/eway" ? 503 : 200).end();
+    });
+    await new Promise(resolve => testEndpoints.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${testEndpoints.address().port}`;
+      await req("/api/settings/gst", { method: "PUT", body: {
+        mode: "gsp", gspGatewayUrl: url + "/gateway", gspToken: "test-gsp-token",
+        irpBaseUrl: url + "/irp", ewbBaseUrl: url + "/eway"
+      } });
+      const gsp = await req("/api/settings/test", { method: "POST" });
+      ok(gsp.json?.mode === "gsp" && gsp.json.ok && requests.length === 1 &&
+        JSON.stringify(requests[0]) === JSON.stringify(["GET", "/gateway", "Bearer test-gsp-token"]),
+        "GSP connection test checks only the saved gateway");
+      requests.length = 0;
+      await req("/api/settings/gst", { method: "PUT", body: { mode: "nic" } });
+      const nic = await req("/api/settings/test", { method: "POST" });
+      ok(nic.json?.mode === "nic" && !nic.json.ok && nic.json.checks.some(check => check.name === "E-way bill endpoint" && check.status === "HTTP 503") &&
+        requests.map(([, path]) => path).sort().join(",") === "/eway,/irp" && requests.every(([method, , auth]) => method === "GET" && !auth),
+        "NIC connection test checks both saved direct endpoints without the gateway token");
+    } finally {
+      await new Promise(resolve => testEndpoints.close(resolve));
+      const { irpBaseUrl, ewbBaseUrl, gspGatewayUrl } = settings.json.settings.gst;
+      await req("/api/settings/gst", { method: "PUT", body: { mode: "sandbox", irpBaseUrl, ewbBaseUrl, gspGatewayUrl, gspToken: "" } });
+    }
 
     /* audit + logs */
     const logs = await req("/api/api-logs?limit=10");
