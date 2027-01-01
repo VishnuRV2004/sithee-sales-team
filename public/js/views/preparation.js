@@ -56,7 +56,7 @@ export async function render(root, ctx) {
   function rowMarkup(b) {
     return `
       <tr class="table-click" data-id="${esc(b.id)}" data-status="${esc(b.status)}" data-search="${esc([b.id, b.invoiceNo, b.draftInvoiceNo, b.customerName].filter(Boolean).join(" ").toLowerCase())}">
-        <td><span class="record-name">${esc(b.invoiceNo || b.draftInvoiceNo || b.id)}</span>${b.invoiceNo || b.draftInvoiceNo ? `<small class="record-detail">${esc(b.id)}</small>` : ""}</td>
+        <td><span class="record-name">${esc(b.draftInvoiceNo || b.invoiceNo || b.id)}</span>${b.invoiceNo || b.draftInvoiceNo ? `<small class="record-detail">${esc(b.id)}</small>` : ""}</td>
         <td class="customer"><b>${esc(b.customerName)}</b><small>${b.registered ? esc(b.customerGstin) : "Unregistered"}</small></td>
         <td>${fmtDate(b.invoiceDate)}</td>
         ${showRevisions ? `<td class="num">${money(b.sourceTotal)}</td>` : ""}

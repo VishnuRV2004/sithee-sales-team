@@ -81,7 +81,8 @@ export async function render(root, ctx) {
   const registeredBuyer = () => !!(readOnly() ? bill?.customerGstin : selectedCustomer()?.gstin);
   const irnRequired = () => readOnly() ? bill.assessment.einvRequired : registeredBuyer() && company.turnoverOver5Cr !== false;
   const readOnly = () => !!bill && (!ownBill() || bill.status !== "preparing" || !!bill.deletedAt || !!bill.editBlockedReason);
-  const canEditBillNumber = () => (isLogin1 || isLogin2) && !readOnly() && !bill?.invoiceNo;
+  const canEditBillNumber = () => (isLogin1 || isLogin2) && !readOnly() &&
+    (!bill?.invoiceNo || (isLogin2 && bill.canRenumber));
   const selectedCustomer = () => customers.find(c => c.id === Number($("#billing-customer").value)) || (bill && Number($("#billing-customer").value) === bill.customerId ? { id: bill.customerId, name: bill.customerName, gstin: bill.customerGstin, state_code: bill.customerState, billing_address: bill.customerAddress } : null);
   const pos = () => readOnly() ? bill.placeOfSupply : selectedCustomer()?.gstin?.slice(0, 2) || selectedCustomer()?.state_code || company.stateCode;
   const totals = () => readOnly() ? {
@@ -402,7 +403,8 @@ export async function render(root, ctx) {
   }
   function paintRecord() {
     $("#billing-identity").innerHTML = bill ? `<span>${bill.invoiceNo ? "Bill number" : "Draft reference"} <b class="mono">${esc(bill.invoiceNo || bill.id)}</b></span> ${bill.deletedAt ? '<span>Deleted</span>' : statusPill(bill.status)}` : "";
-    $("#billing-invoice-number-hint").textContent = bill?.invoiceNo ? "Assigned bill number" :
+    $("#billing-invoice-number-hint").textContent = bill?.invoiceNo
+      ? canEditBillNumber() ? `Current number: ${bill.invoiceNo}. Leave blank to keep it.` : "Assigned bill number" :
       canEditBillNumber() ? "Leave blank to assign the next number automatically." : "";
     $("#billing-document-status").innerHTML = bill?.ewbNo ? `<span>E-way: ${esc(bill.ewbNo)}</span><span>Valid till ${fmtDateTime(bill.ewbValidTill)}</span>` : ewayAssessment().required ? "E-way bill needed before completing sale" : "E-way bill not required";
     if (!isLogin2 && bill?.irn) $("#billing-document-status").insertAdjacentHTML("afterbegin", `<span>IRN: ${esc(bill.irn.slice(0, 16))}…</span>`);
@@ -415,7 +417,7 @@ export async function render(root, ctx) {
     customerOptions(next?.customerId || "");
     $("#billing-discount").value = next?.discount || 0;
     $("#billing-date").value = next?.invoiceDate || todayISO();
-    $("#billing-invoice-number").value = next?.invoiceNo || next?.draftInvoiceNo || "";
+    $("#billing-invoice-number").value = next?.draftInvoiceNo || next?.invoiceNo || "";
     $("#billing-notes").value = next?.notes || "";
     $("#billing-file").value = "";
     $("#billing-file-name").textContent = next?.originalFile || "PDF / image · up to 4 MB";
@@ -441,7 +443,8 @@ export async function render(root, ctx) {
     if (!$("#billing-date").value || $("#billing-date").value > todayISO()) throw new Error("Choose an invoice date that is not in the future");
     const discount = Number($("#billing-discount").value);
     if (!Number.isFinite(discount) || discount < 0 || discount >= totals().subtotal) throw new Error("Discount must be less than the subtotal");
-    const draftInvoiceNo = $("#billing-invoice-number").value.trim();
+    const enteredNumber = $("#billing-invoice-number").value.trim();
+    const draftInvoiceNo = enteredNumber.toLowerCase() === bill?.invoiceNo?.toLowerCase() ? "" : enteredNumber;
     if (canEditBillNumber() && draftInvoiceNo && !/^[A-Za-z0-9/-]{1,16}$/.test(draftInvoiceNo)) {
       throw new Error("Bill number must be up to 16 characters using letters, numbers, hyphens or slashes.");
     }

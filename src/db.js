@@ -192,6 +192,9 @@ CREATE TABLE IF NOT EXISTS bill_versions (
   superseded_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_bill_versions ON bill_versions(bill_id, session, id);
+CREATE INDEX IF NOT EXISTS idx_bill_versions_former_invoice_no ON bill_versions(
+  json_extract(before_snapshot, '$.invoice_no') COLLATE NOCASE
+) WHERE action = 'Bill number corrected';
 `);
 
 // Existing databases predate the explicit customer locality field.

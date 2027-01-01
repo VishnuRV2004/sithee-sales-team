@@ -52,7 +52,7 @@ export async function render(root, ctx) {
       <div class="bill-head">
         <div>
           <div class="flex wrap" style="gap:10px">
-            <div class="bill-id">${esc(b.invoiceNo || b.draftInvoiceNo || b.id)}</div>
+            <div class="bill-id">${esc(b.draftInvoiceNo || b.invoiceNo || b.id)}</div>
             ${statusPill(b.status)}
             ${showRevisions && b.aiRevised ? '<span class="pill gold">AI-assisted draft</span>' : ""}
             ${b.ewbExpired ? '<span class="pill danger">e-Way expired</span>' : ""}

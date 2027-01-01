@@ -78,7 +78,9 @@ function appendAudit(billId, actor, role, action, detail) {
 
 function invoiceNumberInUse(number, billId = "") {
   return !!get(`SELECT id FROM bills WHERE id <> ? AND
-    (invoice_no = ? COLLATE NOCASE OR draft_invoice_no = ? COLLATE NOCASE) LIMIT 1`, billId, number, number);
+    (invoice_no = ? COLLATE NOCASE OR draft_invoice_no = ? COLLATE NOCASE)
+    UNION ALL SELECT bill_id FROM bill_versions WHERE action='Bill number corrected'
+      AND json_extract(before_snapshot, '$.invoice_no') = ? COLLATE NOCASE LIMIT 1`, billId, number, number, number);
 }
 
 function assertInvoiceNumberAvailable(number, billId) {
@@ -393,11 +395,14 @@ function updateBill(id, input, user) {
     if (input.expectedUpdatedAt && input.expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before saving");
     if (user.role === "l2") assertLogin2Bill(row);
     assertDraftEditable(row, user.role);
-    const draftInvoiceNo = Object.hasOwn(input, "draftInvoiceNo")
-      ? normalizeDraftInvoiceNumber(input.draftInvoiceNo) : row.draft_invoice_no;
+    const number = Object.hasOwn(input, "draftInvoiceNo") ? String(input.draftInvoiceNo ?? "").trim() : null;
+    const draftInvoiceNo = number === null ? row.draft_invoice_no
+      : number.toLowerCase() === row.invoice_no?.toLowerCase() ? null : normalizeDraftInvoiceNumber(number);
     if (draftInvoiceNo !== row.draft_invoice_no) {
       assertBillingOwner(row, user);
-      if (row.invoice_no) throw new HttpError(400, "The bill number is already assigned and cannot be changed.");
+      if (row.invoice_no && (user.role !== "l2" || !require("./bill-history").canRenumber(row))) {
+        throw new HttpError(400, "The bill number is already assigned and cannot be changed.");
+      }
     }
     const company = getCompany();
     const gst = getGst();
@@ -496,12 +501,24 @@ function approveBill(id, note, user, expectedUpdatedAt) {
     if (Math.abs(recomputed.total - row.total) > 0.05) {
       throw new HttpError(400, "Bill totals do not reconcile; the draft must be corrected before approval");
     }
+    const history = require("./bill-history");
+    const renumbering = Boolean(row.invoice_no && row.draft_invoice_no);
+    if (renumbering) {
+      const lock = history.documentLock(row);
+      if (lock) throw new HttpError(400, lock);
+      if (!history.canRenumber(row)) throw new HttpError(400, "The bill number is already assigned and cannot be changed.");
+    }
     assertInvoiceNumberAvailable(row.draft_invoice_no, id);
-    const invoiceNo = row.invoice_no || row.draft_invoice_no || nextInvoiceNo(company.invoicePrefix || "SN", row.fy);
+    const invoiceNo = row.draft_invoice_no || row.invoice_no || nextInvoiceNo(company.invoicePrefix || "SN", row.fy);
     run(`UPDATE bills SET status='approved', approved=1, approval_note=?, reviewed_by=?, reviewed_at=?,
          invoice_no=?, draft_invoice_no=NULL, updated_at=? WHERE id=?`,
       String(note || "Approved").slice(0, 200), user.username, isoNow(), invoiceNo, isoNow(), id);
     appendAudit(id, user.username, user.role, `Draft approved — invoice number ${invoiceNo} reserved`, null);
+    if (renumbering) {
+      run("UPDATE bill_dual_values SET main_invoice_no=? WHERE bill_id=? AND state='pushed'", invoiceNo, id);
+      history.checkpoint(row, getBill(id), user, "Bill number corrected");
+      appendAudit(id, user.username, user.role, `Bill number corrected from ${row.invoice_no} to ${invoiceNo}`, null);
+    }
     return serialize(getBill(id), { company, gst });
   });
 }

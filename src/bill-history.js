@@ -33,6 +33,13 @@ function documentLock(row) {
   return null;
 }
 
+function canRenumber(row) {
+  return !!row.invoice_no && row.created_role === "l2" && !row.customer_gstin && !row.deleted_at &&
+    row.edit_session > 0 && ["preparing", "awaiting"].includes(row.status) &&
+    !!get(`SELECT 1 FROM bill_versions WHERE bill_id=? AND action='Reopened for editing'
+      AND json_extract(before_snapshot, '$.status')='posted' LIMIT 1`, row.id);
+}
+
 function capabilities(row) {
   const origin = row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role;
   const eligible = (origin === "l1" || origin === "l2" && !row.customer_gstin) && !row.deleted_at;
@@ -40,6 +47,7 @@ function capabilities(row) {
   return {
     editBlockedReason: lock,
     canReopen: eligible && row.status !== "preparing" && !lock,
+    canRenumber: !lock && row.status === "preparing" && canRenumber(row),
     canDelete: eligible && !lock,
     canUndo: eligible && row.status === "preparing" && !!get("SELECT id FROM bill_versions WHERE bill_id=? AND session=? AND undone_at IS NULL AND superseded_at IS NULL LIMIT 1", row.id, row.edit_session || 0),
     canRedo: eligible && row.status === "preparing" && !!get("SELECT id FROM bill_versions WHERE bill_id=? AND session=? AND undone_at IS NOT NULL AND superseded_at IS NULL LIMIT 1", row.id, row.edit_session || 0)
@@ -79,7 +87,7 @@ function move(id, direction, input, user) {
     const v = get(`SELECT * FROM bill_versions WHERE bill_id=? AND session=? AND superseded_at IS NULL AND undone_at IS ${undo ? "NULL" : "NOT NULL"} ORDER BY id ${undo ? "DESC" : "ASC"} LIMIT 1`, id, row.edit_session || 0);
     if (!v) throw new HttpError(400, `No saved change to ${direction}`);
     const snapshot = JSON.parse(undo ? v.before_snapshot : v.after_snapshot);
-    if (row.invoice_no) snapshot.draft_invoice_no = null;
+    if (row.invoice_no && !canRenumber(row)) snapshot.draft_invoice_no = null;
     bills().assertInvoiceNumberAvailable(snapshot.draft_invoice_no, id);
     run(`UPDATE bills SET ${editableFields.map(f => `${f}=?`).join(",")}, updated_at=? WHERE id=?`, ...editableFields.map(f => snapshot[f] ?? null), isoNow(), id);
     if (snapshot.active_regeneration_id) run("UPDATE bill_regenerations SET discarded_at=NULL WHERE id=? AND bill_id=?", snapshot.active_regeneration_id, id);
@@ -113,4 +121,4 @@ function restore(id, input, user) {
   });
 }
 
-module.exports = { checkpoint, capabilities, documentLock, versions, reopen, move, remove, restore };
+module.exports = { checkpoint, capabilities, canRenumber, documentLock, versions, reopen, move, remove, restore };

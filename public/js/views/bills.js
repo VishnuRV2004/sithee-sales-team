@@ -169,7 +169,7 @@ export async function render(root, ctx) {
 function row(b, role) {
   const billId = encodeURIComponent(b.id);
   const billUrl = "#/bills/" + billId;
-  const invoiceNumber = esc(b.invoiceNo || b.draftInvoiceNo || b.id);
+  const invoiceNumber = esc(b.draftInvoiceNo || b.invoiceNo || b.id);
   const ownDraft = ["l1", "l2"].includes(role) && b.createdRole === role &&
     ["preparing", "awaiting"].includes(b.status);
   const documentsNext = continuesToDocuments(b);
