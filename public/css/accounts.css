@@ -134,3 +134,57 @@ body.accounts-page .topbar .header-logo { display:none; }
   .accounts-module .main-table[data-layout="bills"] :is(.link, .btn) { max-width: 100%; white-space: normal; }
   .accounts-module .main-table[data-layout="bills"] .btn { min-height: 44px; }
 }
+.accounts-module .collection-receipt { color:#17211f; background:#fff; border:1px solid #cbd3ce; border-radius:0; padding:24px; font:12px/1.5 var(--font); }
+.accounts-module .collection-receipt * { box-sizing:border-box; }
+.accounts-module .receipt-header { display:flex; justify-content:space-between; gap:20px; border-bottom:2px solid #17211f; padding-bottom:16px; }
+.accounts-module .receipt-company { display:flex; align-items:center; gap:14px; flex:1; min-width:0; }
+.accounts-module .receipt-company img { width:96px; height:auto; flex:none; }
+.accounts-module .receipt-company h3 { font-size:17px; line-height:1.3; margin:0 0 6px; }
+.accounts-module .collection-receipt p { margin:4px 0; overflow-wrap:anywhere; }
+.accounts-module .receipt-company p { font-size:10px; }
+.accounts-module .receipt-document { text-align:right; min-width:165px; }
+.accounts-module .receipt-document h2 { font-size:21px; text-transform:uppercase; letter-spacing:.04em; margin:0 0 8px; }
+.accounts-module .receipt-status { display:inline-block; border:1px solid #728178; padding:2px 9px; margin-top:5px; font-size:10px; text-transform:uppercase; letter-spacing:.05em; }
+.accounts-module .receipt-party { padding:16px 0; border-bottom:1px solid #cbd3ce; }
+.accounts-module .receipt-party > span,.accounts-module .receipt-total span { display:block; font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:#526159; }
+.accounts-module .receipt-party h3 { font-size:17px; margin:3px 0; }
+.accounts-module .receipt-details { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 24px; margin:0; padding:16px 0; }
+.accounts-module .receipt-details dt { font-size:10px; color:#526159; }
+.accounts-module .receipt-details dd { margin:2px 0 0; font-weight:600; overflow-wrap:anywhere; }
+.accounts-module .collection-receipt h4 { font-size:11px; margin:0 0 8px; text-transform:uppercase; letter-spacing:.04em; }
+.accounts-module .receipt-allocation table { width:100%; border-collapse:collapse; table-layout:fixed; }
+.accounts-module .receipt-allocation :is(th,td) { padding:9px 8px; border:1px solid #cbd3ce; font-size:11px; overflow-wrap:anywhere; text-align:left; }
+.accounts-module .receipt-allocation th:first-child { width:7%; }
+.accounts-module .receipt-allocation th:nth-child(2) { width:36%; }
+.accounts-module .receipt-allocation .end { text-align:right; font-variant-numeric:tabular-nums; }
+.accounts-module .receipt-allocation thead,.accounts-module .receipt-allocation tfoot { background:#f3f6f3; }
+.accounts-module .receipt-split { margin-top:16px; }
+.accounts-module .receipt-split p { display:flex; justify-content:space-between; gap:16px; }
+.accounts-module .receipt-total { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:24px; padding:16px 0; margin-top:16px; border-top:2px solid #17211f; border-bottom:1px solid #cbd3ce; }
+.accounts-module .receipt-total > div:last-child { text-align:right; }
+.accounts-module .receipt-total strong { display:block; font-size:24px; font-weight:650; font-variant-numeric:tabular-nums; }
+.accounts-module .receipt-total p { font-weight:600; }
+.accounts-module .receipt-note { padding:10px 0; font-size:11px; }
+.accounts-module .receipt-signatures { display:flex; justify-content:space-between; gap:24px; padding-top:42px; }
+.accounts-module .receipt-signatures > div { display:flex; flex-direction:column; justify-content:space-between; gap:30px; width:42%; text-align:center; }
+.accounts-module .receipt-signatures span { display:block; border-top:1px solid #728178; padding-top:6px; margin-top:auto; font-size:10px; }
+.accounts-module .receipt-footer { border-top:1px solid #cbd3ce; padding-top:12px; margin-top:20px!important; font-size:9px; text-align:center; color:#526159; }
+@media screen and (max-width:600px) {
+ .accounts-module .collection-receipt { padding:14px; }
+ .accounts-module .receipt-header { flex-direction:column; gap:12px; }
+ .accounts-module .receipt-document { text-align:left; }
+ .accounts-module .receipt-total { grid-template-columns:minmax(0,1fr); gap:12px; }
+ .accounts-module .receipt-total > div:last-child { text-align:left; }
+}
+@media print {
+ .accounts-module .print-only:has(.collection-receipt) { padding:0; }
+ .accounts-module .print-only .collection-receipt { width:100%; padding:8mm; border:1px solid #728178; font-size:11px; }
+ .accounts-module .collection-receipt .receipt-header { flex-direction:row; }
+ .accounts-module .collection-receipt .receipt-document { text-align:right; }
+ .accounts-module .collection-receipt .receipt-details { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .accounts-module .collection-receipt .receipt-total { grid-template-columns:minmax(0,1fr) auto; }
+ .accounts-module .collection-receipt .receipt-total > div:last-child { text-align:right; }
+ .accounts-module .collection-receipt :is(header,.receipt-party,.receipt-details,.receipt-total,.receipt-signatures,.receipt-split,tr) { break-inside:avoid; }
+ .accounts-module .collection-receipt thead { display:table-header-group; }
+ .accounts-module .collection-receipt tfoot { display:table-row-group; }
+}

@@ -67,7 +67,7 @@ export function createBillHistory(dialog, { states, supplierState, mode, role = 
     </div></details><div class="billing-history-result-head"><span data-results role="status"></span><span class="tiny muted">${role === "l1" ? "Resume" : "Edit"} a draft or reopen an eligible completed bill</span></div>
     <div class="billing-history-table-wrap"><table class="billing-history-table"><thead><tr><th scope="col">Bill number</th><th scope="col">Bill date</th><th scope="col">Customer</th><th>Status / payment</th><th class="num">Total</th><th>Actions</th></tr></thead><tbody data-rows></tbody></table></div>
     <dialog class="billing-history-dialog billing-history-record" data-detail aria-labelledby="billing-history-record-title"></dialog>
-    <dialog class="billing-payment-dialog" data-action-dialog aria-labelledby="history-action-title"><form data-action-form><div class="billing-section-head"><h2 id="history-action-title"></h2><button class="btn" type="button" data-action-close>Close</button></div><p data-action-message></p><label class="field mt-2" data-reason-field><span>Reason *</span><textarea class="textarea" name="reason" required minlength="5" maxlength="300" rows="2"></textarea></label><p class="form-error" data-action-error role="alert"></p><div class="billing-payment-footer"><span></span><button class="btn btn-primary" type="submit" data-confirm-action>Confirm</button></div></form></dialog>`;
+    <dialog class="billing-payment-dialog" data-action-dialog aria-labelledby="history-action-title"><form data-action-form><div class="billing-section-head"><h2 id="history-action-title"></h2><button class="btn" type="button" data-action-close>Close</button></div><p data-action-message></p><label class="field mt-2" data-reason-field><span>Reason *</span><textarea class="textarea" name="reason" required minlength="5" maxlength="300" rows="2"></textarea></label><p class="form-error" data-action-error role="alert" hidden></p><div class="billing-payment-footer"><span></span><button class="btn btn-primary" type="submit" data-confirm-action>Confirm</button></div></form></dialog>`;
   const value = name => dialog.querySelector(`[name="${name}"]`)?.value.trim() || "";
   $("[name=dateType]").value = "invoiceDate"; $("[name=sort]").value = "newest";
   let action = "";
@@ -177,7 +177,7 @@ export function createBillHistory(dialog, { states, supplierState, mode, role = 
         $("[data-action-message]").textContent = `Bill number ${row.invoiceNo || row.id} · ${row.customerName}. ` + (restore ? "This bill will return to its previous status." : cancel ? `${mode === "sandbox" ? "Cancels the simulated document." : "Sends a cancellation request to the configured e-way API."} The document response will remain in the bill record.` : "This removes the bill from active lists and totals. Its contents, edits and deletion reason stay in Deleted, where it can be restored.");
         $("[data-reason-field]").hidden = restore;
         $("[name=reason]").required = !restore; $("[name=reason]").value = "";
-        $("[data-action-error]").textContent = "";
+        $("[data-action-error]").textContent = ""; $("[data-action-error]").hidden = true;
         $("[data-confirm-action]").textContent = restore ? "Restore bill" : cancel ? "Cancel e-way bill" : "Delete bill";
         $("[data-action-dialog]").showModal();
       }
@@ -185,14 +185,14 @@ export function createBillHistory(dialog, { states, supplierState, mode, role = 
   };
   $("[data-action-close]").onclick = () => $("[data-action-dialog]").close();
   $("[data-action-form]").onsubmit = async event => {
-    event.preventDefault(); const button = $("[data-confirm-action]"); button.disabled = true;
+    event.preventDefault(); const button = $("[data-confirm-action]"); button.disabled = true; $("[data-action-error]").hidden = true;
     try {
       if (!await mayLeave()) return;
       const result = await post(`/api/bills/${selected.id}/${action === "cancel" ? "ewb/cancel" : action}`, { expectedUpdatedAt: selected.updatedAt, reason: value("reason") });
       await onChange(result.bill);
       $("[data-action-dialog]").close(); await refresh();
       toast(action === "delete" ? "Bill moved to Deleted" : action === "restore" ? "Bill restored" : "E-way bill cancelled");
-    } catch (error) { $("[data-action-error]").textContent = error.message; } finally { button.disabled = false; }
+    } catch (error) { $("[data-action-error]").textContent = error.message; $("[data-action-error]").hidden = false; } finally { button.disabled = false; }
   };
   return { async open(initialTab = defaultTab) { tab = initialTab; await refresh(); if (!dialog.open) dialog.showModal(); $("[name=q]").focus(); } };
 }
