@@ -133,14 +133,17 @@ function apply(id, input, user) {
     if (get("SELECT id FROM customer_receipts WHERE bill_id=? LIMIT 1", id)) throw new HttpError(400, "Receipts are already recorded; split the value before collecting");
     const current = dualRow(id);
     if (current && current.state === "pushed") throw new HttpError(400, "This split is already in the sales register");
+    // A regeneration already set the full value; keep it instead of the reduced total.
+    const keepActual = current?.threshold_basis === "regeneration" ? current.actual_total : row.total;
     const computed = calculate(row, input.targetTotal);
     const threshold = thresholdOf(row);
 
     // Cash already taken above the value to show becomes a prepayment on the actual ledger.
     const before = row.payment_plan ? JSON.parse(row.payment_plan) : null;
     const cashBefore = before ? round2(before.parts.filter(p => p.method !== "credit").reduce((s, p) => s + p.amount, 0)) : 0;
-    const prepaid = Math.max(0, round2(cashBefore - computed.total));
     const plan = row.payment_plan ? repricePaymentPlan(row.payment_plan, computed.total, row.customer_id) : null;
+    const cashAfter = plan ? round2(plan.parts.filter(p => p.method !== "credit").reduce((s, p) => s + p.amount, 0)) : 0;
+    const prepaid = Math.max(0, round2(cashBefore - cashAfter));
     const now = isoNow();
 
     run(`UPDATE bills SET items=?, discount=?, subtotal=?, taxable=?, cgst=?, sgst=?, igst=?, cess=?,
@@ -149,7 +152,7 @@ function apply(id, input, user) {
       JSON.stringify(computed.items), computed.discount, computed.subtotal, computed.taxable,
       computed.cgst, computed.sgst, computed.igst, computed.cess, computed.roundOff, computed.total,
       reason.slice(0, 300), reviewer.slice(0, 80),
-      JSON.stringify({ kind: "value-split", actualTotal: row.total, targetTotal: computed.total, appliedBy: user.username, appliedAt: now }),
+      JSON.stringify({ kind: "value-split", actualTotal: keepActual, targetTotal: computed.total, appliedBy: user.username, appliedAt: now }),
       plan ? JSON.stringify(plan) : null, now, id);
 
     run(`INSERT INTO bill_dual_values(bill_id,state,threshold,threshold_basis,safety_margin,actual_total,actual_taxable,
@@ -164,15 +167,15 @@ function apply(id, input, user) {
       official_taxable=excluded.official_taxable, official_discount=excluded.official_discount,
       target_total=excluded.target_total, prepaid=excluded.prepaid, analysis=excluded.analysis,
       reason=excluded.reason, reviewer=excluded.reviewer, updated_at=excluded.updated_at`,
-      id, threshold.limit, threshold.basis, SAFETY_MARGIN, row.total, row.taxable, row.cgst, row.sgst,
+      id, threshold.limit, threshold.basis, SAFETY_MARGIN, keepActual, row.taxable, row.cgst, row.sgst,
       row.igst, row.cess, row.round_off, row.discount, row.items, row.payment_plan, computed.total,
       computed.taxable, computed.discount, computed.total, prepaid,
       JSON.stringify({ threshold, cost: costOf(JSON.parse(row.items)) }), reason.slice(0, 300),
       reviewer.slice(0, 80), user.username, now, now);
 
     bills.appendAudit(id, user.username, user.role,
-      `Value split — full ₹${row.total.toLocaleString("en-IN")} kept on the customer account, invoice value ₹${computed.total.toLocaleString("en-IN")} — ${reason.slice(0, 80)}`,
-      JSON.stringify({ actualTotal: row.total, officialTotal: computed.total, prepaid, reviewer }));
+      `Value split — full ₹${keepActual.toLocaleString("en-IN")} kept on the customer account, invoice value ₹${computed.total.toLocaleString("en-IN")} — ${reason.slice(0, 80)}`,
+      JSON.stringify({ actualTotal: keepActual, officialTotal: computed.total, prepaid, reviewer }));
     require("./bill-history").checkpoint(row, bills.getBill(id), user, "Value split applied");
     return bills.serialize(bills.getBill(id));
   });

@@ -88,7 +88,9 @@ function supplierHeadroom(billId) {
 }
 function customerDocuments(ledger = "official", user) {
   return all(`SELECT b.* FROM bills b ${customerOnly(user) ? 'JOIN customers c ON c.id=b.customer_id' : ''}
-    WHERE b.status='posted' AND b.deleted_at IS NULL
+    WHERE b.deleted_at IS NULL ${customerOnly(user)
+      ? `AND (b.status='posted' OR (b.status='preparing' AND b.created_role='l2' AND b.payment_plan IS NOT NULL))`
+      : "AND b.status='posted'"}
     ${customerOnly(user) ? `AND COALESCE(TRIM(b.customer_gstin),'')='' AND ${unregisteredCustomer}` : ''}
     ORDER BY b.invoice_date,b.id`).map(b => {
     const credits = all('SELECT * FROM credit_notes WHERE bill_id=? ORDER BY created_at', b.id);

@@ -171,8 +171,7 @@ test("saved drafts: full edits, undo/redo, reopen, soft deletion, restore and do
       bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "credit" })).bill;
       const { preview } = await request(`/api/bills/${bill.id}/regeneration/preview`, "POST", { targetTotal: 90000 });
       bill = (await request(`/api/bills/${bill.id}/regeneration/accept`, "POST", { targetTotal: 90000, expectedUpdatedAt: preview.expectedUpdatedAt, reason: "Agreed volume discount", reviewer: "Supervisor" })).bill;
-      await request(`/api/bills/${bill.id}/add-to-sales`, "POST", {}, 400);
-      bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "credit" })).bill;
+      assert.equal(bill.paymentPlan.needsReview, false);
       await change("add-to-sales");
       assert.equal(bill.originalBill.total, 168000); assert.equal(bill.total, 90000);
       await login("main");

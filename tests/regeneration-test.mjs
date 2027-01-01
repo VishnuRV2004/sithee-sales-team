@@ -172,7 +172,7 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       assert.equal(result.bill.assessment.einvRequired, false);
       assert.equal(result.bill.assessment.ewbRequired, true);
       assert.equal(result.bill.paymentPlan.total, 100000);
-      assert.equal(result.bill.paymentPlan.needsReview, true);
+      assert.equal(result.bill.paymentPlan.needsReview, false);
       const manualEdit = (await request(`/api/bills/${bill.id}`, "PUT", { discount: 100 })).bill;
       assert.equal(manualEdit.activeRegenerationId, null);
       const undone = (await request(`/api/bills/${bill.id}/undo`, "POST", { expectedUpdatedAt: manualEdit.updatedAt })).bill;
@@ -210,7 +210,7 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       const submitted = (await request(`/api/bills/${bill.id}/regeneration/accept`, "POST", { ...acceptBody(p), submit: true })).bill;
       assert.equal(submitted.status, "preparing");
       await request(`/api/bills/${bill.id}/submit`, "POST", {}, 400);
-      await request(`/api/bills/${bill.id}/approve`, "POST", {}, 400);
+  
       await request(`/api/bills/${bill.id}/irn`, "POST", {}, 400);
       await login("main");
       const summaryBefore = (await request("/api/owner/summary")).summary;

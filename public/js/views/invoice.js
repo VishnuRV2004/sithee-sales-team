@@ -31,7 +31,7 @@ export async function render(root, ctx) {
           <button class="btn btn-primary" id="print-btn" ${autoSale && missing.length ? "disabled" : ""}>${icon("print")} ${b.ewbNo ? "Print invoice &amp; e-way bill" : autoSale || posted ? "Print invoice" : "Print draft"}</button>
         </div>
       </div>
-      ${autoSale ? `<p class="no-print tiny muted mb-2">${missing.length ? `Generate ${missing.map(esc).join(" and ")} before printing the final invoice` : "Printing saves the sale before opening the browser dialog"}</p>` : ""}
+      ${variant === "actual" ? `<p class="no-print tiny muted mb-2">Full-value copy for the customer file. Nothing is posted and no e-way bill is needed.</p>` : autoSale ? `<p class="no-print tiny muted mb-2">${missing.length ? `Generate ${missing.map(esc).join(" and ")} before printing the final invoice` : "Printing saves the sale before opening the browser dialog"}</p>` : ""}
       <p id="invoice-print-error" class="form-error no-print" role="alert" hidden></p>
 
       <div class="invoice-print-bundle">${invoiceMarkup(b, ctx.state.company, states, variant)}${b.ewbNo ? ewayBillMarkup(b, states) : ""}</div>
@@ -41,7 +41,8 @@ export async function render(root, ctx) {
     const button = event.currentTarget;
     button.disabled = true;
     try {
-      const next = await postPendingSale(b, ctx.state.user.role);
+      // The full-value copy is a draft print; only the regenerated invoice posts.
+      const next = variant === "actual" ? b : await postPendingSale(b, ctx.state.user.role);
       if (next !== b) { await ctx.refreshMeta(); await render(root, ctx); }
       const documents = root.querySelector(".invoice-print-bundle");
       if (!documents) return;

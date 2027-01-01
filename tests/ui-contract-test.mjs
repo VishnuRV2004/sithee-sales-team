@@ -137,7 +137,7 @@ test('Main records moves Save draft to the summary and removes only its entry fo
   assert.match(rendered.l2, /class="billing-desk"/);
   assert.doesNotMatch(rendered.l2.match(/<header[\s\S]*?<\/header>/)[0], /id="billing-save"/);
   const prepFooter = rendered.l2.match(/<footer class="billing-action-bar"[\s\S]*?<\/footer>/)[0];
-  assert.deepEqual([...prepFooter.matchAll(/id="([^"]+)"/g)].map(match => match[1]), ['billing-print', 'billing-regenerate', 'billing-discard', 'billing-save']);
+  assert.deepEqual([...prepFooter.matchAll(/id="([^"]+)"/g)].map(match => match[1]), ['billing-print', 'billing-print-original', 'billing-regenerate', 'billing-discard', 'billing-save']);
   assert.equal((rendered.l2.match(/id="billing-save"/g) || []).length, 1);
 });
 
