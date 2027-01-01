@@ -10,6 +10,9 @@ const crypto = require('node:crypto');
 
 const customerOnly = user => user?.role === 'l2';
 const unregisteredCustomer = "COALESCE(TRIM(c.gstin),'')='' AND c.is_registered=0";
+/* Bill preparation collects the full value, so its credit accounts read the actual
+   ledger. Main records and the owner read the official (invoice) ledger. */
+const ledgerFor = user => (customerOnly(user) ? 'actual' : 'official');
 function assertAccountScope(type, user, partyId, billIds = []) {
   if (!customerOnly(user)) return;
   if (type !== 'customer') throw new HttpError(403, 'Only customer accounts are available in this workspace');
@@ -191,7 +194,7 @@ function receipt(billId, input, user) {
   return transaction(() => {
     const bill = get("SELECT id,invoice_date FROM bills WHERE id=? AND status='posted' AND deleted_at IS NULL", billId);
     if (!bill) throw new HttpError(400, 'Receipts apply only to posted sales');
-    const d = customerDocuments().find(b => b.id === billId);
+    const d = customerDocuments(ledgerFor(user)).find(b => b.id === billId);
     const reserved = round2(d.pendingPayments.reduce((sum, p) => sum + p.amount, 0));
     const totals = appliedTotals(get("SELECT * FROM bills WHERE id=?", billId));
     const sides = remaining(totals);
@@ -204,7 +207,7 @@ function receipt(billId, input, user) {
       VALUES(?,?,?,?,?,?,?,?,?)`, billId, amount, receiptDate, reference, user.username, isoNow(),
       input.ledger === 'actual' ? 'actual' : 'official', applied.official, applied.actual);
     stock.audit(user, 'Customer receipt recorded', { billId, amount, reference });
-    return customerDocuments().find(b => b.id === billId);
+    return customerDocuments(ledgerFor(user)).find(b => b.id === billId);
   });
 }
 function setDueDate(billId, input, user) {
@@ -280,7 +283,7 @@ function expenses() {
     payee: e.payee, note: e.note, state: e.state, reason: e.reason, actor: e.actor, createdAt: e.created_at, cancelledAt: e.cancelled_at }));
 }
 function workspace(user) {
-  const customers = overview('customer', 'official', user);
+  const customers = overview('customer', ledgerFor(user), user);
   if (customerOnly(user)) {
     const suppliers = { type: 'supplier', parties: [], documents: [], totals: {}, ageing: {} };
     const parties = new Set(customers.parties.map(p => p.id)), bills = new Set(customers.documents.map(d => d.id));
@@ -315,7 +318,7 @@ function recordPayment(input, user) {
       if (previous.request_body !== payload) throw new HttpError(409, 'This request ID was used for a different payment');
       return payment(previous.id);
     }
-    const data = overview(type);
+    const data = overview(type, type === 'customer' ? ledgerFor(user) : 'official');
     const appliedSplits = new Map();
     if (!data.parties.some(p => p.id === partyId)) throw new HttpError(400, 'Account not found');
     for (const a of allocations) {
@@ -343,7 +346,7 @@ function recordPayment(input, user) {
     for (const a of allocations) {
       const split = appliedSplits.get(a.billId);
       run(`INSERT INTO account_allocations(payment_id,bill_id,amount,ledger,applied_official,applied_actual)
-        VALUES(?,?,?,?,?,?)`, id, a.billId, a.amount, type === 'customer' && input.ledger === 'actual' ? 'actual' : 'official', split.official, split.actual);
+        VALUES(?,?,?,?,?,?)`, id, a.billId, a.amount, type === 'customer' ? (input.ledger || ledgerFor(user)) : 'official', split.official, split.actual);
     }
     stock.audit(user, 'Account payment recorded', { id, type, partyId, amount, method, state, allocations });
     return payment(id);
@@ -357,7 +360,7 @@ function clearPayment(id, input, user) {
     if (p.state === 'confirmed' && p.settledDate === cleared) return p;
     if (p.state !== 'pending') throw new HttpError(409, 'Only a pending cheque can be cleared');
     if (cleared < p.date || cleared > isoDate()) throw new HttpError(400, 'Cleared date must be between payment date and today');
-    const documents = overview(p.partyType).documents;
+    const documents = overview(p.partyType, p.partyType === 'customer' ? ledgerFor(user) : 'official').documents;
     for (const a of p.allocations) {
       const d = documents.find(d => d.id === a.billId && d.partyId === p.partyId);
       if (!d || a.amount > d.outstanding) throw new HttpError(409, 'The bill balance changed. Review this cheque before clearance.');
@@ -403,7 +406,7 @@ function creditBill(input, user) {
   const reference = text(input.reference, type === 'customer' ? 16 : 100), reason = text(input.reason, 300);
   if (reference.length < 3 || reason.length < 5) throw new HttpError(400, 'Enter a credit reference (at least 3 characters) and reason (at least 5 characters)');
   return transaction(() => {
-    const d = overview(type).documents.find(d => d.id === input.billId && d.partyId === String(input.partyId));
+    const d = overview(type, type === 'customer' ? ledgerFor(user) : 'official').documents.find(d => d.id === input.billId && d.partyId === String(input.partyId));
     if (!d) throw new HttpError(404, 'Bill not found for this account');
     if (amount > (type === 'supplier' ? supplierHeadroom(d.id) : d.available)) throw new HttpError(409, 'Credit exceeds the available bill balance');
     if (creditDate < d.date || creditDate > isoDate()) throw new HttpError(400, 'Credit date must be between bill date and today');
@@ -453,4 +456,4 @@ function cancelExpense(id, input, user) {
   });
 }
 module.exports = { dueDate, overview, statement, receipt, setDueDate, workspace, recordPayment,
-  clearPayment, reversePayment, changeDueDate, creditBill, saveExpense, cancelExpense };
+  clearPayment, reversePayment, changeDueDate, creditBill, saveExpense, cancelExpense, ledgerFor };
