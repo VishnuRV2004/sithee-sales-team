@@ -1,4 +1,4 @@
-import { workspaceText } from "./presentation.js";
+import { billActivityForDisplay, workspaceText } from "./presentation.js";
 import { esc, fmtDateTime, money2, paymentTypeLabel } from "./ui.js";
 
 const workspaceNames = { l1: "Main records", l2: "Bill preparation", l3: "Owner", ai: "AI assist", system: "System" };
@@ -55,9 +55,10 @@ function detailMarkup({ action, detail }) {
     <pre class="audit-json">${esc(workspaceText(JSON.stringify(Object.fromEntries(structured), null, 2)))}</pre></details>` : "");
 }
 
-export function activityTimeline(events, { compact = false, searchable = false } = {}) {
+export function activityTimeline(events, { compact = false, searchable = false, billOnly = false } = {}) {
   if (!events.length) return '<p class="muted activity-timeline-empty">No activity recorded yet.</p>';
-  return `<ol class="activity-timeline${compact ? " is-compact" : ""}" role="list">${events.map(event => {
+  return `<ol class="activity-timeline${compact ? " is-compact" : ""}" role="list">${events.map(entry => {
+    const event = billOnly || entry.bill_id ? billActivityForDisplay(entry) : entry;
     const tone = /cancel|return|reject|delet|revers|discard/i.test(event.action) ? "negative"
       : /flag|extend|expir/i.test(event.action) ? "attention"
         : /approv|post|receiv|cleared|generat/i.test(event.action) ? "positive" : "neutral";

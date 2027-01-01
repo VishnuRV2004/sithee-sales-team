@@ -81,6 +81,7 @@ export async function render(root, ctx) {
   const range = from ? { from, to } : {};
   const productId = view === 'overview' ? '' : ctx.query.productId || '';
   const status = view === 'stock' && stockFilters.some(([value]) => value === ctx.query.status) ? ctx.query.status : '';
+  const filterActive = history ? Boolean(productId) : Boolean(status);
   const movementQuery = new URLSearchParams({ ...range, ...(productId && { productId }) });
   const [catalog, data, incoming] = await Promise.all([
     get('/api/inventory'),
@@ -124,11 +125,11 @@ export async function render(root, ctx) {
     ${view === 'overview' ? inventoryDashboard(products, data, period, incoming?.purchases) : `<section class="simple-section ops-records">
       <div class="simple-section-head">
         <h2>${history ? 'Stock history' : catalogView ? 'Products' : 'Current stock'}</h2>
-        <div class="ops-record-filters">
+        <div class="ops-record-filters inventory-record-filters"${filterActive ? ' data-filter-active' : ''}>
           <label class="field"><span>Find a product</span><input class="input" id="stock-search" type="search" placeholder="${history ? 'Product name' : 'Name, item code or barcode'}"></label>
           ${catalogView ? '' : filterDisclosure(history
             ? select('Show history for', 'productId', option('', 'All products', productId) + products.map(product => option(product.id, product.name, productId)).join(''))
-            : select('Show', 'status', stockFilters.map(([key, label]) => option(key, label, status)).join('')), Boolean(history ? productId : status))}
+            : select('Show', 'status', stockFilters.map(([key, label]) => option(key, label, status)).join('')))}
         </div>
       </div>
       ${focusProduct ? `<div class="ops-filter-summary"><span>Product: <strong>${esc(focusProduct.name)}</strong></span><a href="${esc(inventoryUrl('stock', { period }))}">Show all products</a></div>` : ''}
