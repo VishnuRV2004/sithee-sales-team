@@ -583,7 +583,11 @@ export async function render(root, ctx) {
     closeProductSearch(); dialog.showModal();
   }
   $("#billing-form").onsubmit = event => { event.preventDefault(); };
-  $("#billing-save").onclick = () => work(async () => { await save(); message(`Draft saved · Bill number ${bill.invoiceNo || bill.id} · View in History → Drafts`); });
+  $("#billing-save").onclick = () => work(async () => {
+    const saved = await save();
+    if (isLogin1) freshBill();
+    message(`Draft saved · Bill number ${saved.invoiceNo || saved.id} · View in History → Drafts`);
+  });
   $("#billing-eway").onclick = openEway;
   $("#billing-eway-close").onclick = () => $("#billing-eway-dialog").close();
   $("#billing-eway-form").onsubmit = event => {

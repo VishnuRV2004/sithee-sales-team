@@ -26,6 +26,99 @@ const billingView = await load('../public/js/views/billing.js');
 const accountsView = await load('../public/js/views/accounts.js');
 const { accountsMarkupFor } = accountsView;
 
+test('Main records saves a draft, clears the desk, and resumes it only through History', async t => {
+  // Exercise the real view and delegated History handlers without writing live bills.
+  const nodes = new Map();
+  class Element extends EventTarget {
+    value = ''; innerHTML = ''; textContent = ''; hidden = false; disabled = false; open = false;
+    style = { setProperty() {} }; classList = { toggle() {} }; dataset = {};
+    querySelector(selector) { if (selector === '[data-value-split]') return null; if (!nodes.has(selector)) nodes.set(selector, new Element()); return nodes.get(selector); }
+    querySelectorAll(selector) { return selector === 'dialog[open]' ? [...nodes.values()].filter(node => node.open) : []; }
+    setAttribute() {} removeAttribute() {} insertAdjacentHTML(_position, html) { this.innerHTML += html; }
+    showModal() { this.open = true; } close() { this.open = false; }
+    focus() {} select() {} remove() {} append() {} appendChild() {} closest() { return { offsetTop: 0 }; }
+  }
+  const root = new Element(), location = { hash: '#/new-bill' };
+  const original = { document: globalThis.document, window: globalThis.window, location: globalThis.location };
+  Object.assign(globalThis, {
+    location, window: { history: { replaceState(_state, _title, url) { location.hash = url; } } },
+    document: { createRange: () => ({ selectNodeContents() {}, getBoundingClientRect: () => ({ width: 80 }) }), createElement: () => new Element(), getElementById: () => new Element(), body: new Element() }
+  });
+  t.after(() => Object.assign(globalThis, original));
+  t.mock.method(globalThis, 'setTimeout', () => 0);
+  const customer = { id: 1, name: 'Draft customer', state_code: '33', gstin: '', is_registered: 0 };
+  const product = { id: 1, name: 'Draft sample product', hsn: '19023090', unit: 'PCS', rate: 100, gst_rate: 12 };
+  const meta = { customers: [customer], products: [product], states: { 33: 'Tamil Nadu' }, company: { stateCode: '33' }, thresholds: {}, gstMode: 'sandbox' };
+  const records = new Map(), writes = [];
+  let rejectSave = false, releaseSave;
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    if (url === '/api/meta') return Response.json(meta);
+    if (url === '/api/bills?deleted=all') return Response.json({ bills: [...records.values()] });
+    if (options.method === 'POST' || options.method === 'PUT') {
+      writes.push({ url, body: JSON.parse(options.body) });
+      if (releaseSave) await new Promise(resolve => { releaseSave = resolve; });
+      if (rejectSave) return Response.json({ error: 'Draft save failed' }, { status: 500 });
+      const body = JSON.parse(options.body), id = url === '/api/bills' ? 'DRAFT-1' : url.split('/').at(-1);
+      const bill = { ...body, id, createdRole: 'l1', createdBy: 'main', status: 'preparing', customerName: customer.name, customerId: customer.id,
+        placeOfSupply: '33', total: 112, subtotal: 100, taxable: 100, cgst: 6, sgst: 6, igst: 0, roundOff: 0,
+        updatedAt: '2027-01-01T10:00:00Z', assessment: { ewbRequired: false, einvRequired: false }, canDelete: true };
+      records.set(id, bill); return Response.json({ bill });
+    }
+    const bill = records.get(url.split('/').at(-1));
+    assert.ok(bill, url); return Response.json({ bill, history: [] });
+  });
+  const ctx = { state: { user: { role: 'l1' } }, query: {}, refreshMeta: async () => {} };
+  const element = selector => root.querySelector(selector);
+  const addProduct = () => {
+    element('#billing-customer').value = '1'; element('#billing-customer').onchange();
+    element('#billing-product-search').value = 'Draft'; element('#billing-product-search').oninput();
+    element('#billing-product-search').onkeydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+  };
+  const assertFresh = () => {
+    assert.equal(location.hash, '#/new-bill');
+    assert.equal(element('#billing-identity').innerHTML, '');
+    assert.equal(element('#billing-customer').value, '');
+    assert.equal(element('#billing-line-count').textContent, '(0)');
+    assert.equal(element('#billing-notes').value, '');
+    assert.equal(element('#billing-payment-status').textContent, 'Not selected');
+  };
+  await billingView.render(root, ctx);
+  addProduct(); element('#billing-notes').value = 'Keep this saved note'; element('#billing-notes').oninput();
+  releaseSave = true;
+  const saving = element('#billing-save').onclick();
+  await setImmediate();
+  await element('#billing-save').onclick();
+  assert.equal(writes.length, 1, 'A second click while saving must not create a duplicate');
+  assert.equal(element('#billing-line-count').textContent, '(1)', 'Keep the bill until the save succeeds');
+  const release = releaseSave; releaseSave = null; release(); await saving;
+  assertFresh();
+  assert.match(element('#billing-message').textContent, /Draft saved.*DRAFT-1/);
+  assert.equal(records.get('DRAFT-1').notes, 'Keep this saved note');
+  assert.equal(records.get('DRAFT-1').items.length, 1);
+  await billingView.render(root, ctx); assertFresh();
+  await element('#billing-recent').onclick();
+  assert.match(element('[data-rows]').innerHTML, /data-action="edit" data-id="DRAFT-1">Resume<\/button>/);
+  assertFresh();
+  const button = { dataset: { action: 'edit', id: 'DRAFT-1' }, closest() { return this; } };
+  await element('[data-rows]').onclick({ target: button });
+  assert.equal(location.hash, '#/new-bill?id=DRAFT-1');
+  assert.equal(element('#billing-line-count').textContent, '(1)');
+  assert.equal(element('#billing-notes').value, 'Keep this saved note');
+  await element('#billing-save').onclick(); assertFresh();
+  assert.equal(writes.length, 1, 'Saving an unchanged resumed draft clears the desk without another write');
+  await element('#billing-recent').onclick();
+  await element('[data-rows]').onclick({ target: button });
+  element('#billing-notes').value = 'Updated saved draft'; element('#billing-notes').oninput();
+  await element('#billing-save').onclick(); assertFresh();
+  assert.equal(writes.at(-1).url, '/api/bills/DRAFT-1', 'Resumed drafts update the same saved record');
+  assert.equal(records.size, 1);
+  addProduct(); rejectSave = true;
+  await element('#billing-save').onclick();
+  assert.equal(element('#billing-line-count').textContent, '(1)', 'A failed save must keep the entered bill');
+  assert.match(element('#billing-message').textContent, /Draft save failed/);
+  assert.equal(element('#billing-save').disabled, false);
+});
+
 test('Main records moves Save draft to the summary and removes only its entry footer', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ customers: [], products: [], company: {}, gstMode: 'sandbox' }));
   const rendered = {};
