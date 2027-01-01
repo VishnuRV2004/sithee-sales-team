@@ -420,6 +420,7 @@ function updateBill(id, input, user) {
     });
     if (discount >= computed.subtotal) throw new HttpError(400, "Discount cannot equal or exceed the bill value");
     const invoiceDate = input.invoiceDate ? isoDate(input.invoiceDate) : row.invoice_date;
+    if (row.posted_at && invoiceDate !== row.invoice_date) throw new HttpError(400, "A posted bill keeps its original invoice date.");
     if (invoiceDate > isoDate()) throw new HttpError(400, "Invoice date cannot be in the future");
     const fy = fiscalYear(new Date(invoiceDate + "T00:00:00+05:30"));
     const paymentPlan = input.paymentPlan ? normalizePaymentPlan(input.paymentPlan, computed.total, customer.id) : repricePaymentPlan(row.payment_plan, computed.total, customer.id);
@@ -690,7 +691,8 @@ function postBill(id, user) {
   }
   transaction(() => {
     require('./inventory').saleMovements(row, user);
-    run("UPDATE bills SET status='posted', posted_at=?, updated_at=? WHERE id=?", isoNow(), isoNow(), id);
+    const now = isoNow();
+    run("UPDATE bills SET status='posted', posted_at=COALESCE(posted_at, ?), updated_at=? WHERE id=?", now, now, id);
     appendAudit(id, user.username, user.role, `Sale posted — ${row.invoice_no} locked as an issued record`, null);
   });
   return serialize(getBill(id), { company, gst });

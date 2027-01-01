@@ -36,8 +36,9 @@ export async function render(root, ctx) {
       <form id="billing-form">
         <section class="billing-customer-bar"><div class="billing-meta-grid"><label class="field billing-customer"><span>Customer</span><select class="select" id="billing-customer" required></select></label>
             <button type="button" class="btn" id="billing-add-customer" title="Add customer" aria-label="Add customer">${icon("plus")}</button><button type="button" class="btn" id="billing-view-customer" title="View customer details" aria-label="View customer details">${icon("eye")}</button>
-            ${field("Date", "billing-date", "date", todayISO(), `max="${todayISO()}" required`)}
+            ${field("Date", "billing-date", "date", todayISO(), `max="${todayISO()}" required aria-describedby="billing-date-hint"`)}
           </div>
+          <p id="billing-date-hint" class="sr-only"></p>
           <div class="billing-number-row">
             ${field("Bill number", "billing-invoice-number", "text", "", 'placeholder="Assign automatically" maxlength="16" autocomplete="off" spellcheck="false" aria-describedby="billing-invoice-number-hint"')}
             <p class="tiny muted" id="billing-invoice-number-hint"></p>
@@ -108,6 +109,7 @@ export async function render(root, ctx) {
   function refreshButtons() {
     $("#billing-fields").disabled = busy || readOnly();
     for (const id of ["billing-customer", "billing-date", "billing-add-customer"]) $("#" + id).disabled = busy || readOnly();
+    $("#billing-date").readOnly = !!bill?.postedAt;
     $("#billing-invoice-number").readOnly = busy || !canEditBillNumber();
     $("#billing-view-customer").disabled = busy || !selectedCustomer();
     root.querySelectorAll("#billing-customer-editor input, #billing-customer-editor select, #billing-customer-editor button").forEach(control => { control.disabled = busy; });
@@ -417,6 +419,7 @@ export async function render(root, ctx) {
     customerOptions(next?.customerId || "");
     $("#billing-discount").value = next?.discount || 0;
     $("#billing-date").value = next?.invoiceDate || todayISO();
+    $("#billing-date-hint").textContent = next?.postedAt ? "The original invoice date stays on this bill." : "";
     $("#billing-invoice-number").value = next?.draftInvoiceNo || next?.invoiceNo || "";
     $("#billing-notes").value = next?.notes || "";
     $("#billing-file").value = "";

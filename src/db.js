@@ -216,6 +216,13 @@ db.exec("CREATE INDEX IF NOT EXISTS idx_bills_draft_invoice_no ON bills(draft_in
 db.exec("CREATE INDEX IF NOT EXISTS idx_bills_invoice_no_nocase ON bills(invoice_no COLLATE NOCASE) WHERE invoice_no IS NOT NULL");
 db.exec(`UPDATE bills SET created_role = (SELECT role FROM users WHERE username = bills.created_by)
   WHERE created_role IS NULL`);
+// Older versions cleared the posting time when reopening a bill. Recover it from the last posted snapshot.
+db.exec(`UPDATE bills SET posted_at = (
+  SELECT COALESCE(json_extract(v.before_snapshot, '$.posted_at'), bills.created_at)
+  FROM bill_versions v WHERE v.bill_id = bills.id AND v.action = 'Reopened for editing'
+    AND json_extract(v.before_snapshot, '$.status') = 'posted'
+  ORDER BY v.id DESC LIMIT 1
+) WHERE posted_at IS NULL AND edit_session > 0`);
 
 // Additive operations schema: existing invoices and products are preserved.
 db.exec(`

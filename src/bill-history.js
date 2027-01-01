@@ -34,10 +34,8 @@ function documentLock(row) {
 }
 
 function canRenumber(row) {
-  return !!row.invoice_no && row.created_role === "l2" && !row.customer_gstin && !row.deleted_at &&
-    row.edit_session > 0 && ["preparing", "awaiting"].includes(row.status) &&
-    !!get(`SELECT 1 FROM bill_versions WHERE bill_id=? AND action='Reopened for editing'
-      AND json_extract(before_snapshot, '$.status')='posted' LIMIT 1`, row.id);
+  return !!row.invoice_no && !!row.posted_at && row.created_role === "l2" && !row.customer_gstin && !row.deleted_at &&
+    row.edit_session > 0 && ["preparing", "awaiting"].includes(row.status);
 }
 
 function capabilities(row) {
@@ -70,8 +68,9 @@ function reopen(id, input, user) {
     if (row.status === "preparing") return bills().serialize(row);
     if (row.status === "posted") require("./inventory").reverseSaleMovements(row, user);
     const plan = row.payment_plan ? { ...JSON.parse(row.payment_plan), needsReview: true } : null;
-    run(`UPDATE bills SET status='preparing', approved=0, posted_at=NULL, reviewed_by=NULL, reviewed_at=NULL,
-      approval_note=NULL, edit_session=edit_session+1, payment_plan=?, updated_at=? WHERE id=?`, plan ? JSON.stringify(plan) : null, isoNow(), id);
+    const postedAt = row.posted_at || (row.status === "posted" ? row.created_at : null);
+    run(`UPDATE bills SET status='preparing', approved=0, posted_at=?, reviewed_by=NULL, reviewed_at=NULL,
+      approval_note=NULL, edit_session=edit_session+1, payment_plan=?, updated_at=? WHERE id=?`, postedAt, plan ? JSON.stringify(plan) : null, isoNow(), id);
     const after = bills().getBill(id);
     checkpoint(row, after, user, "Reopened for editing");
     bills().appendAudit(id, user.username, user.role, "Bill reopened for editing — previous approved/posted record preserved", JSON.stringify({ before: row, after }));
@@ -87,6 +86,10 @@ function move(id, direction, input, user) {
     const v = get(`SELECT * FROM bill_versions WHERE bill_id=? AND session=? AND superseded_at IS NULL AND undone_at IS ${undo ? "NULL" : "NOT NULL"} ORDER BY id ${undo ? "DESC" : "ASC"} LIMIT 1`, id, row.edit_session || 0);
     if (!v) throw new HttpError(400, `No saved change to ${direction}`);
     const snapshot = JSON.parse(undo ? v.before_snapshot : v.after_snapshot);
+    if (row.posted_at) {
+      snapshot.invoice_date = row.invoice_date;
+      snapshot.fy = row.fy;
+    }
     if (row.invoice_no && !canRenumber(row)) snapshot.draft_invoice_no = null;
     bills().assertInvoiceNumberAvailable(snapshot.draft_invoice_no, id);
     run(`UPDATE bills SET ${editableFields.map(f => `${f}=?`).join(",")}, updated_at=? WHERE id=?`, ...editableFields.map(f => snapshot[f] ?? null), isoNow(), id);
