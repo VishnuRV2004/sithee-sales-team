@@ -4,7 +4,7 @@ const { all, get, run, transaction } = require("./db");
 const { HttpError } = require("./http");
 const { isoNow } = require("./util");
 
-const editableFields = `invoice_date fy customer_id customer_name customer_gstin customer_state customer_address customer_pan customer_pin customer_city customer_phone customer_email place_of_supply items discount subtotal taxable cgst sgst igst cess round_off total ship_to dispatch_from payment_terms notes original_file payment_plan ai_revised ai_reason ai_reviewer ai_analysis active_regeneration_id`.split(" ");
+const editableFields = `invoice_date fy customer_id customer_name customer_gstin customer_state customer_address customer_pan customer_pin customer_city customer_phone customer_email place_of_supply items discount subtotal taxable cgst sgst igst cess round_off total ship_to dispatch_from payment_terms notes original_file payment_plan ai_revised ai_reason ai_reviewer ai_analysis active_regeneration_id draft_invoice_no`.split(" ");
 const bills = () => require("./bills");
 
 function checkpoint(before, after, user, action) {
@@ -79,6 +79,8 @@ function move(id, direction, input, user) {
     const v = get(`SELECT * FROM bill_versions WHERE bill_id=? AND session=? AND superseded_at IS NULL AND undone_at IS ${undo ? "NULL" : "NOT NULL"} ORDER BY id ${undo ? "DESC" : "ASC"} LIMIT 1`, id, row.edit_session || 0);
     if (!v) throw new HttpError(400, `No saved change to ${direction}`);
     const snapshot = JSON.parse(undo ? v.before_snapshot : v.after_snapshot);
+    if (row.invoice_no) snapshot.draft_invoice_no = null;
+    bills().assertInvoiceNumberAvailable(snapshot.draft_invoice_no, id);
     run(`UPDATE bills SET ${editableFields.map(f => `${f}=?`).join(",")}, updated_at=? WHERE id=?`, ...editableFields.map(f => snapshot[f] ?? null), isoNow(), id);
     if (snapshot.active_regeneration_id) run("UPDATE bill_regenerations SET discarded_at=NULL WHERE id=? AND bill_id=?", snapshot.active_regeneration_id, id);
     run("UPDATE bill_versions SET undone_at=? WHERE id=?", undo ? isoNow() : null, v.id);

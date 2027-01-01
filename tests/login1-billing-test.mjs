@@ -122,5 +122,38 @@ test("Login 1 shared billing desk: B2B, B2C, documents, history and role boundar
       await request(`/api/bills/${l2.id}/reopen`, "POST", { expectedUpdatedAt: l2.updatedAt }, 403);
       await request(`/api/bills/${l2.id}/versions`, "GET", undefined, 403);
     });
+    await t.test("both workspaces reserve unique custom numbers and Login 2 corrections replace the posted amount", async () => {
+      const localCustomer = meta.customers.find(c => !c.gstin && c.state_code === meta.company.stateCode);
+      assert.ok(localCustomer);
+      const input = { customerId: localCustomer.id, items: [{ ...item, qty: 1, rate: 86000, gstRate: 0 }] };
+      const mainDraft = (await request("/api/bills", "POST", { ...input, draftInvoiceNo: "Main/QA-001" }, 201)).bill;
+      assert.equal(mainDraft.draftInvoiceNo, "Main/QA-001");
+      assert.equal(mainDraft.invoiceNo, null);
+      await login("prep");
+      await request("/api/bills", "POST", { ...input, draftInvoiceNo: "main/qa-001" }, 409);
+      await request("/api/bills", "POST", { ...input, draftInvoiceNo: "Bad number" }, 400);
+      bill = (await request("/api/bills", "POST", { ...input, draftInvoiceNo: "Prep/QA-001" }, 201)).bill;
+      bill = (await request(`/api/bills/${bill.id}`, "PUT", { draftInvoiceNo: "Prep/QA-002" })).bill;
+      await change("undo"); assert.equal(bill.draftInvoiceNo, "Prep/QA-001");
+      await change("redo"); assert.equal(bill.draftInvoiceNo, "Prep/QA-002");
+      bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "upi" })).bill;
+      await change("add-to-sales");
+      const saleId = bill.id;
+      assert.equal(bill.invoiceNo, "Prep/QA-002"); assert.equal(bill.total, 86000);
+      assert.equal(bill.draftInvoiceNo, null);
+      await change("reopen");
+      await request(`/api/bills/${bill.id}`, "PUT", { draftInvoiceNo: "Prep/QA-003" }, 400);
+      bill = (await request(`/api/bills/${bill.id}`, "PUT", { items: [{ ...input.items[0], rate: 90000 }] })).bill;
+      await request(`/api/bills/${bill.id}/add-to-sales`, "POST", {}, 400);
+      bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "upi" })).bill;
+      await change("add-to-sales");
+      await login("main");
+      const posted = (await request("/api/bills?status=posted&q=Prep%2FQA-002")).bills;
+      assert.deepEqual(posted.map(b => [b.id, b.invoiceNo, b.total]), [[saleId, "Prep/QA-002", 90000]]);
+      await request("/api/bills", "POST", { ...input, draftInvoiceNo: "PREP/qa-002" }, 409);
+      bill = (await request(`/api/bills/${mainDraft.id}/payment`, "PUT", { method: "upi" })).bill;
+      await change("add-to-sales");
+      assert.equal(bill.invoiceNo, "Main/QA-001");
+    });
   } finally { await stop(); await rm(dir, { recursive: true, force: true }); }
 });

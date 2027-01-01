@@ -222,7 +222,8 @@ test('Sales Register renders status navigation and required/generated document b
     { id: 'B-2', invoiceNo: 'SN-2', customerName: 'Pending buyer', status: 'approved', invoiceDate: '2026-12-31', total: 112000, assessment: { einvRequired: true, ewbRequired: true }, canGenerateIrn: true },
     { id: 'B-3', invoiceNo: 'SN-3', customerName: 'Retail buyer', status: 'posted', invoiceDate: '2026-12-31', total: 154392, ewbNo: '331234567891', ewbStatus: 'ACT', assessment: { einvRequired: false, ewbRequired: true } },
     { id: 'MAIN-DRAFT', customerName: 'Main draft buyer', createdRole: 'l1', status: 'preparing', invoiceDate: '2027-01-01', total: 112 },
-    { id: 'PREP-DRAFT', customerName: 'Preparation draft buyer', createdRole: 'l2', status: 'preparing', invoiceDate: '2027-01-01', total: 112 }
+    { id: 'PREP-DRAFT', draftInvoiceNo: 'Prep/QA-1', customerName: 'Preparation draft buyer', createdRole: 'l2', status: 'preparing', invoiceDate: '2027-01-01', total: 112 },
+    { id: 'PREP-FINISHED', customerName: 'Preparation sale', createdRole: 'l2', status: 'posted', invoiceDate: '2027-01-01', total: 112, canReopen: true }
   ];
   let requested;
   globalThis.fetch = async url => { requested = url; return new Response(JSON.stringify({ bills: fixtures })); };
@@ -259,6 +260,9 @@ test('Sales Register renders status navigation and required/generated document b
     const row = id => root.innerHTML.match(new RegExp('<tr data-id="' + id + '"[\\s\\S]*?</tr>'))[0];
     assert.match(row(ownDraft), new RegExp('href="#/new-bill\\?id=' + ownDraft + '">Resume</a>'));
     assert.doesNotMatch(row(otherDraft), />Resume<\/a>/);
+    assert.match(row('PREP-DRAFT'), /Prep\/QA-1/);
+    assert.doesNotMatch(row('B-3'), /Edit finished bill/);
+    assert.equal(row('PREP-FINISHED').includes('Edit finished bill'), role === 'l2');
   }
 });
 
@@ -273,7 +277,8 @@ test('Bill preparation shows inline approval and posting actions for the appropr
     { ...fixture, id: 'ready', status: 'preparing', paymentPlan },
     { ...fixture, id: 'approved', status: 'approved', paymentPlan, assessment: {}, canPost: true },
     { ...fixture, id: 'eway', status: 'approved', paymentPlan, assessment: { ewbRequired: true }, canGenerateEwb: true, canPost: false },
-    { ...fixture, id: 'posted', status: 'posted' }
+    { ...fixture, id: 'posted', status: 'posted', canReopen: true },
+    { ...fixture, id: 'locked', status: 'posted', canReopen: false }
   ] }));
   const view = await load('../public/js/views/preparation.js');
   const root = { innerHTML: '', querySelector: selector => selector === 'tbody' ? null : {} };
@@ -287,6 +292,10 @@ test('Bill preparation shows inline approval and posting actions for the appropr
   assert.match(row('eway'), /data-prep-action="eway"/);
   assert.match(row('eway'), /data-prep-action="post" disabled/);
   assert.match(row('posted'), /View invoice/);
+  assert.match(row('posted'), /data-prep-action="reopen">Edit finished bill/);
+  assert.doesNotMatch(row('locked'), /Edit finished bill/);
+  await view.render(root, { state: { user: { role: 'l1' } } });
+  assert.doesNotMatch(root.innerHTML, /Edit finished bill/);
 });
 
 function shortcutFixture() {

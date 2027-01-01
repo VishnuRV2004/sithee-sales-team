@@ -7,6 +7,7 @@ import { mountValueSplit } from "./value-split.js";
 import { showRevisionDetails, historyForRole, workspaceText } from "../presentation.js";
 import { activityTimeline } from "../activity-timeline.js";
 import { openEwayGeneration } from "../eway-generation.js";
+import { canEditFinishedBill, editFinishedBill } from "../reopen-bill.js";
 import {
   esc, money, money2, num, fmtDate, fmtDateTime, statusPill, docChip, icon, paymentTypeLabel,
   openModal, confirmDialog, toast, emptyState, setBusy, fieldErr, todayISO
@@ -51,7 +52,7 @@ export async function render(root, ctx) {
       <div class="bill-head">
         <div>
           <div class="flex wrap" style="gap:10px">
-            <div class="bill-id">${esc(b.invoiceNo || b.id)}</div>
+            <div class="bill-id">${esc(b.invoiceNo || b.draftInvoiceNo || b.id)}</div>
             ${statusPill(b.status)}
             ${showRevisions && b.aiRevised ? '<span class="pill gold">AI-assisted draft</span>' : ""}
             ${b.ewbExpired ? '<span class="pill danger">e-Way expired</span>' : ""}
@@ -67,6 +68,7 @@ export async function render(root, ctx) {
         <div class="bill-actions">
           <div class="bill-action-group" role="group" aria-label="Bill actions">
             ${canEdit ? `<a class="btn" href="#/new-bill?id=${b.id}">${icon("edit")} Edit draft</a>` : ""}
+            ${canEditFinishedBill(b, role) ? `<button type="button" class="btn" id="edit-finished-bill">${icon("edit")} Edit finished bill</button>` : ""}
             ${canEdit && role === "l2" ? `<button class="btn" id="ai-btn">${icon("sparkles")} AI assist</button>` : ""}
             ${role === "l2" && b.canRegenerate ? `<button class="btn btn-primary" id="regenerate-btn">${icon("sparkles")} AI regenerate bill</button>` : ""}
             ${role === "l2" && b.status === "preparing" && b.activeRegenerationId ? `<button class="btn" id="discard-regeneration">Discard regenerated draft</button>` : ""}
@@ -364,6 +366,17 @@ export async function render(root, ctx) {
 
     const continueButton = root.querySelector("#continue-issuing");
     if (continueButton) continueButton.onclick = () => doContinue(continueButton);
+    const editFinished = root.querySelector("#edit-finished-bill");
+    if (editFinished) editFinished.onclick = async () => {
+      setBusy(editFinished, true, "Opening…");
+      try {
+        if (await editFinishedBill(data.bill)) ctx.refreshMeta?.();
+      } catch (error) {
+        toast(error.message, "err");
+      } finally {
+        setBusy(editFinished, false);
+      }
+    };
     const ret = root.querySelector("#return-btn");
     if (ret) ret.onclick = () => returnModal();
     const ai = root.querySelector("#ai-btn");

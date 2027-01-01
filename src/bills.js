@@ -10,7 +10,7 @@ const irp = require("./gst/irp");
 const ewb = require("./gst/ewb");
 const { normalizePaymentPlan, repricePaymentPlan } = require("./payment-plan");
 
-const BILL_FIELDS = `id, invoice_no, invoice_date, customer_id, customer_name, customer_gstin, customer_state,
+const BILL_FIELDS = `id, invoice_no, draft_invoice_no, invoice_date, customer_id, customer_name, customer_gstin, customer_state,
   customer_address, customer_pan, customer_pin, customer_city, customer_phone, customer_email, place_of_supply,
   items, discount, subtotal, taxable, cgst, sgst, igst, cess, round_off, total, source_value,
   ai_revised, ai_reason, ai_reviewer, ai_analysis, status, approved, approval_note, reviewed_by, reviewed_at,
@@ -62,9 +62,9 @@ function listBills({ status, q, role, deleted } = {}) {
   if (status === "pending") where.push("status IN ('preparing','awaiting','approved')");
   else if (status) where.push("status = ?", params.push(status));
   if (q) {
-    where.push("(id LIKE ? OR customer_name LIKE ? OR invoice_no LIKE ?)");
+    where.push("(id LIKE ? OR customer_name LIKE ? OR invoice_no LIKE ? OR draft_invoice_no LIKE ?)");
     const like = `%${q}%`;
-    params.push(like, like, like);
+    params.push(like, like, like, like);
   }
   if (where.length) sql += " WHERE " + where.join(" AND ");
   sql += " ORDER BY COALESCE(posted_at, created_at) DESC, invoice_date DESC, id DESC";
@@ -76,9 +76,30 @@ function appendAudit(billId, actor, role, action, detail) {
     billId, actor, role, action, detail || null, isoNow());
 }
 
+function invoiceNumberInUse(number, billId = "") {
+  return !!get(`SELECT id FROM bills WHERE id <> ? AND
+    (invoice_no = ? COLLATE NOCASE OR draft_invoice_no = ? COLLATE NOCASE) LIMIT 1`, billId, number, number);
+}
+
+function assertInvoiceNumberAvailable(number, billId) {
+  if (number && invoiceNumberInUse(number, billId)) throw new HttpError(409, "This bill number is already in use. Enter a different number.");
+}
+
+function normalizeDraftInvoiceNumber(value) {
+  const number = String(value ?? "").trim();
+  if (number && !/^[A-Za-z0-9/-]{1,16}$/.test(number)) {
+    throw new HttpError(400, "Bill number must be up to 16 characters using letters, numbers, hyphens or slashes.");
+  }
+  return number || null;
+}
+
 function nextInvoiceNo(prefix, fy) {
-  const n = nextCounter(`invoice:${fy}`);
-  return `${prefix}${fy.replace("-", "")}-${pad(n, 4)}`;
+  let number;
+  do {
+    const n = nextCounter(`invoice:${fy}`);
+    number = `${prefix}${fy.replace("-", "")}-${pad(n, 4)}`;
+  } while (invoiceNumberInUse(number));
+  return number;
 }
 
 function nextCnNo(fy) {
@@ -118,6 +139,7 @@ function serialize(row, ctx = {}) {
     deletionReason: row.deletion_reason,
     ...require("./bill-history").capabilities(row),
     invoiceNo: row.invoice_no,
+    draftInvoiceNo: row.draft_invoice_no ?? null,
     invoiceDate: row.invoice_date,
     fiscalYear: row.fy,
     customerId: row.customer_id,
@@ -211,7 +233,7 @@ function serializeList(rows, ctx) {
   return rows.map(r => {
     const s = serialize(r, ctx);
     return {
-      id: s.id, invoiceNo: s.invoiceNo, invoiceDate: s.invoiceDate, customerName: s.customerName,
+      id: s.id, invoiceNo: s.invoiceNo, draftInvoiceNo: s.draftInvoiceNo, invoiceDate: s.invoiceDate, customerName: s.customerName,
       customerId: s.customerId, customerState: s.customerState, customerPhone: s.customerPhone, customerCity: s.customerCity,
       createdAt: s.createdAt, createdBy: s.createdBy, paymentPlan: s.paymentPlan,
       deletedAt: s.deletedAt, deletedBy: s.deletedBy, deletionReason: s.deletionReason,
@@ -330,83 +352,92 @@ function createBill(input, user) {
   });
   if (discount >= computed.subtotal) throw new HttpError(400, "Discount cannot equal or exceed the bill value");
   const paymentPlan = normalizePaymentPlan(input.paymentPlan, computed.total, customer.id);
-  const id = "TXN-" + nextCounter("txn");
-  const now = isoNow();
-  const originalFile = saveUpload(input.originalFile, id);
-  const row = {
-    id, invoice_no: null, invoice_date: invoiceDate, customer_id: customer.id,
-    customer_name: customer.name, customer_gstin: customer.gstin, customer_state: customer.stateCode,
-    customer_address: customer.address, customer_pan: customer.pan, customer_pin: customer.pin,
-    customer_city: customer.city, customer_phone: customer.phone, customer_email: customer.email,
-    place_of_supply: customer.stateCode, items: JSON.stringify(computed.items), discount: computed.discount,
-    subtotal: computed.subtotal, taxable: computed.taxable, cgst: computed.cgst, sgst: computed.sgst,
-    igst: computed.igst, cess: computed.cess, round_off: computed.roundOff, total: computed.total,
-    source_value: computed.taxable, ai_revised: 0, ai_reason: null, ai_reviewer: null, ai_analysis: null,
-    status: "preparing", approved: 0, approval_note: null, reviewed_by: null, reviewed_at: null,
-    return_reason: null, irn: null, ack_no: null, ack_dt: null, irn_status: null,
-    signed_invoice: null, signed_qr: null, irn_payload: null, irn_response: null,
-    ewb_no: null, ewb_dt: null, ewb_valid_till: null, ewb_payload: null, ewb_response: null, ewb_status: null,
-    transporter: null, dispatch_from: company.address1, ship_to: customer.shipping,
-    payment_terms: String(input.paymentTerms || "30 days").slice(0, 60),
-    notes: String(input.notes || "").slice(0, 300), original_file: originalFile,
-    fy, created_by: user.username, created_role: user.role, created_at: now, updated_at: now, posted_at: null,
-    payment_plan: paymentPlan ? JSON.stringify(paymentPlan) : null
-  };
-  row.original_snapshot = JSON.stringify(row);
-  const keys = Object.keys(row);
-  const sql = `INSERT INTO bills(${keys.join(",")}) VALUES(${keys.map(() => "?").join(",")})`;
-  transaction(() => {
+  const draftInvoiceNo = normalizeDraftInvoiceNumber(input.draftInvoiceNo);
+  return transaction(() => {
+    assertInvoiceNumberAvailable(draftInvoiceNo);
+    const id = "TXN-" + nextCounter("txn");
+    const now = isoNow();
+    const originalFile = saveUpload(input.originalFile, id);
+    const row = {
+      id, invoice_no: null, draft_invoice_no: draftInvoiceNo, invoice_date: invoiceDate, customer_id: customer.id,
+      customer_name: customer.name, customer_gstin: customer.gstin, customer_state: customer.stateCode,
+      customer_address: customer.address, customer_pan: customer.pan, customer_pin: customer.pin,
+      customer_city: customer.city, customer_phone: customer.phone, customer_email: customer.email,
+      place_of_supply: customer.stateCode, items: JSON.stringify(computed.items), discount: computed.discount,
+      subtotal: computed.subtotal, taxable: computed.taxable, cgst: computed.cgst, sgst: computed.sgst,
+      igst: computed.igst, cess: computed.cess, round_off: computed.roundOff, total: computed.total,
+      source_value: computed.taxable, ai_revised: 0, ai_reason: null, ai_reviewer: null, ai_analysis: null,
+      status: "preparing", approved: 0, approval_note: null, reviewed_by: null, reviewed_at: null,
+      return_reason: null, irn: null, ack_no: null, ack_dt: null, irn_status: null,
+      signed_invoice: null, signed_qr: null, irn_payload: null, irn_response: null,
+      ewb_no: null, ewb_dt: null, ewb_valid_till: null, ewb_payload: null, ewb_response: null, ewb_status: null,
+      transporter: null, dispatch_from: company.address1, ship_to: customer.shipping,
+      payment_terms: String(input.paymentTerms || "30 days").slice(0, 60),
+      notes: String(input.notes || "").slice(0, 300), original_file: originalFile,
+      fy, created_by: user.username, created_role: user.role, created_at: now, updated_at: now, posted_at: null,
+      payment_plan: paymentPlan ? JSON.stringify(paymentPlan) : null
+    };
+    row.original_snapshot = JSON.stringify(row);
+    const keys = Object.keys(row);
+    const sql = `INSERT INTO bills(${keys.join(",")}) VALUES(${keys.map(() => "?").join(",")})`;
     run(sql, ...keys.map(k => row[k]));
     appendAudit(id, user.username, user.role, `Original bill uploaded (₹${Math.round(computed.taxable).toLocaleString("en-IN")})`, null);
     if (row.payment_plan) appendAudit(id, user.username, user.role, "Payment allocation saved", row.payment_plan);
+    return serialize(getBill(id), { company, gst });
   });
-  return serialize(getBill(id), { company, gst });
 }
 
 function updateBill(id, input, user) {
-  const row = getBill(id);
-  if (input.expectedUpdatedAt && input.expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before saving");
-  if (user.role === "l2") assertLogin2Bill(row);
-  assertDraftEditable(row, user.role);
-  const company = getCompany();
-  const gst = getGst();
-  const customer = input.customerId || input.customerName ? resolveCustomer(input) : {
-    id: row.customer_id, name: row.customer_name, gstin: row.customer_gstin,
-    stateCode: row.place_of_supply, pan: row.customer_pan, address: row.customer_address,
-    pin: row.customer_pin, phone: row.customer_phone, email: row.customer_email,
-    city: row.customer_city, shipping: row.ship_to
-  };
-  if (user.role === "l2" && customer.gstin) throw new HttpError(400, "Bill preparation bills are limited to unregistered customers");
-  const items = validateItems(input.items || parseJson(row.items));
-  const discount = input.discount !== undefined ? Math.max(0, Number(input.discount) || 0) : row.discount;
-  const computed = computeInvoice(items, {
-    discount, supplierStateCode: company.stateCode, placeOfSupply: customer.stateCode
-  });
-  if (discount >= computed.subtotal) throw new HttpError(400, "Discount cannot equal or exceed the bill value");
-  const invoiceDate = input.invoiceDate ? isoDate(input.invoiceDate) : row.invoice_date;
-  if (invoiceDate > isoDate()) throw new HttpError(400, "Invoice date cannot be in the future");
-  const fy = fiscalYear(new Date(invoiceDate + "T00:00:00+05:30"));
-  const newFile = input.originalFile ? saveUpload(input.originalFile, id) : row.original_file;
-  const paymentPlan = input.paymentPlan ? normalizePaymentPlan(input.paymentPlan, computed.total, customer.id) : repricePaymentPlan(row.payment_plan, computed.total, customer.id);
-  if (paymentPlan && !input.paymentPlan && customer.id !== row.customer_id) paymentPlan.needsReview = true;
-  const storedPayment = paymentPlan ? JSON.stringify(paymentPlan) : null;
-  transaction(() => {
+  return transaction(() => {
+    const row = getBill(id);
+    if (input.expectedUpdatedAt && input.expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before saving");
+    if (user.role === "l2") assertLogin2Bill(row);
+    assertDraftEditable(row, user.role);
+    const draftInvoiceNo = Object.hasOwn(input, "draftInvoiceNo")
+      ? normalizeDraftInvoiceNumber(input.draftInvoiceNo) : row.draft_invoice_no;
+    if (draftInvoiceNo !== row.draft_invoice_no) {
+      assertBillingOwner(row, user);
+      if (row.invoice_no) throw new HttpError(400, "The bill number is already assigned and cannot be changed.");
+    }
+    const company = getCompany();
+    const gst = getGst();
+    const customer = input.customerId || input.customerName ? resolveCustomer(input) : {
+      id: row.customer_id, name: row.customer_name, gstin: row.customer_gstin,
+      stateCode: row.place_of_supply, pan: row.customer_pan, address: row.customer_address,
+      pin: row.customer_pin, phone: row.customer_phone, email: row.customer_email,
+      city: row.customer_city, shipping: row.ship_to
+    };
+    if (user.role === "l2" && customer.gstin) throw new HttpError(400, "Bill preparation bills are limited to unregistered customers");
+    const items = validateItems(input.items || parseJson(row.items));
+    const discount = input.discount !== undefined ? Math.max(0, Number(input.discount) || 0) : row.discount;
+    const computed = computeInvoice(items, {
+      discount, supplierStateCode: company.stateCode, placeOfSupply: customer.stateCode
+    });
+    if (discount >= computed.subtotal) throw new HttpError(400, "Discount cannot equal or exceed the bill value");
+    const invoiceDate = input.invoiceDate ? isoDate(input.invoiceDate) : row.invoice_date;
+    if (invoiceDate > isoDate()) throw new HttpError(400, "Invoice date cannot be in the future");
+    const fy = fiscalYear(new Date(invoiceDate + "T00:00:00+05:30"));
+    const paymentPlan = input.paymentPlan ? normalizePaymentPlan(input.paymentPlan, computed.total, customer.id) : repricePaymentPlan(row.payment_plan, computed.total, customer.id);
+    if (paymentPlan && !input.paymentPlan && customer.id !== row.customer_id) paymentPlan.needsReview = true;
+    const storedPayment = paymentPlan ? JSON.stringify(paymentPlan) : null;
+    assertInvoiceNumberAvailable(draftInvoiceNo, id);
+    const newFile = input.originalFile ? saveUpload(input.originalFile, id) : row.original_file;
     run(`UPDATE bills SET invoice_date=?, fy=?, customer_id=?, customer_name=?, customer_gstin=?, customer_state=?,
       customer_address=?, customer_pan=?, customer_pin=?, customer_city=?, customer_phone=?, customer_email=?,
       place_of_supply=?, items=?, discount=?, subtotal=?, taxable=?, cgst=?, sgst=?, igst=?, cess=?,
-      round_off=?, total=?, ship_to=?, payment_terms=?, notes=?, original_file=?,
+      round_off=?, total=?, ship_to=?, payment_terms=?, notes=?, original_file=?, draft_invoice_no=?,
       ai_revised=0, ai_reason=NULL, ai_reviewer=NULL, ai_analysis=NULL, active_regeneration_id=NULL, payment_plan=?, updated_at=? WHERE id=?`,
       invoiceDate, fy, customer.id, customer.name, customer.gstin, customer.stateCode,
       customer.address, customer.pan, customer.pin, customer.city, customer.phone, customer.email,
       customer.stateCode, JSON.stringify(computed.items), computed.discount, computed.subtotal,
       computed.taxable, computed.cgst, computed.sgst, computed.igst, computed.cess, computed.roundOff,
       computed.total, customer.shipping, String(input.paymentTerms || row.payment_terms).slice(0, 60),
-      String(input.notes || row.notes || "").slice(0, 300), newFile, storedPayment, isoNow(), id);
+      String(input.notes || row.notes || "").slice(0, 300), newFile, draftInvoiceNo, storedPayment, isoNow(), id);
     appendAudit(id, user.username, user.role, "Draft updated (items and GST recomputed)", null);
     if (input.paymentPlan && storedPayment !== row.payment_plan) appendAudit(id, user.username, user.role, "Payment allocation saved", storedPayment);
     require("./bill-history").checkpoint(row, getBill(id), user, "Bill details saved");
+    return serialize(getBill(id), { company, gst });
   });
-  return serialize(getBill(id), { company, gst });
 }
 
 function saveUpload(dataUrl, billId) {
@@ -440,36 +471,39 @@ function submitBill(id, user) {
 }
 
 function approveBill(id, note, user, expectedUpdatedAt) {
-  const row = getBill(id);
-  if (expectedUpdatedAt && expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before continuing");
-  if (user.role === "l2") {
-    assertLogin2Bill(row);
-    requireReviewedPayment(row);
-    if (!["preparing", "awaiting"].includes(row.status)) throw new HttpError(400, "Only a draft or awaiting bill can be approved");
-  } else {
-    if (user.role !== "l1") throw new HttpError(403, "Your role cannot approve this bill");
-    if (row.status === "preparing") { assertBillingOwner(row, user); requireReviewedPayment(row); }
-    else if (row.status !== "awaiting") throw new HttpError(400, "Only a draft or a bill awaiting review can be approved");
-  }
-  if (row.customer_gstin) {
-    const v = validateGstin(row.customer_gstin);
-    if (!v.ok) throw new HttpError(400, "Customer GSTIN: " + v.error);
-  }
-  const company = getCompany();
-  const gst = getGst();
-  const items = parseJson(row.items, []);
-  const recomputed = computeInvoice(items, {
-    discount: row.discount, supplierStateCode: company.stateCode, placeOfSupply: row.place_of_supply
+  return transaction(() => {
+    const row = getBill(id);
+    if (expectedUpdatedAt && expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before continuing");
+    if (user.role === "l2") {
+      assertLogin2Bill(row);
+      requireReviewedPayment(row);
+      if (!["preparing", "awaiting"].includes(row.status)) throw new HttpError(400, "Only a draft or awaiting bill can be approved");
+    } else {
+      if (user.role !== "l1") throw new HttpError(403, "Your role cannot approve this bill");
+      if (row.status === "preparing") { assertBillingOwner(row, user); requireReviewedPayment(row); }
+      else if (row.status !== "awaiting") throw new HttpError(400, "Only a draft or a bill awaiting review can be approved");
+    }
+    if (row.customer_gstin) {
+      const v = validateGstin(row.customer_gstin);
+      if (!v.ok) throw new HttpError(400, "Customer GSTIN: " + v.error);
+    }
+    const company = getCompany();
+    const gst = getGst();
+    const items = parseJson(row.items, []);
+    const recomputed = computeInvoice(items, {
+      discount: row.discount, supplierStateCode: company.stateCode, placeOfSupply: row.place_of_supply
+    });
+    if (Math.abs(recomputed.total - row.total) > 0.05) {
+      throw new HttpError(400, "Bill totals do not reconcile; the draft must be corrected before approval");
+    }
+    assertInvoiceNumberAvailable(row.draft_invoice_no, id);
+    const invoiceNo = row.invoice_no || row.draft_invoice_no || nextInvoiceNo(company.invoicePrefix || "SN", row.fy);
+    run(`UPDATE bills SET status='approved', approved=1, approval_note=?, reviewed_by=?, reviewed_at=?,
+         invoice_no=?, draft_invoice_no=NULL, updated_at=? WHERE id=?`,
+      String(note || "Approved").slice(0, 200), user.username, isoNow(), invoiceNo, isoNow(), id);
+    appendAudit(id, user.username, user.role, `Draft approved — invoice number ${invoiceNo} reserved`, null);
+    return serialize(getBill(id), { company, gst });
   });
-  if (Math.abs(recomputed.total - row.total) > 0.05) {
-    throw new HttpError(400, "Bill totals do not reconcile; the draft must be corrected before approval");
-  }
-  const invoiceNo = row.invoice_no || nextInvoiceNo(company.invoicePrefix || "SN", row.fy);
-  run(`UPDATE bills SET status='approved', approved=1, approval_note=?, reviewed_by=?, reviewed_at=?,
-       invoice_no=?, updated_at=? WHERE id=?`,
-    String(note || "Approved").slice(0, 200), user.username, isoNow(), invoiceNo, isoNow(), id);
-  appendAudit(id, user.username, user.role, `Draft approved — invoice number ${invoiceNo} reserved`, null);
-  return serialize(getBill(id), { company, gst });
 }
 
 function returnBill(id, reason, user) {
@@ -717,7 +751,7 @@ async function generateCreditNoteIrn(billId, cnId, user) {
 
 module.exports = {
   REGENERATION_THRESHOLD,
-  getBill, listBills, serialize, serializeList, appendAudit, nextInvoiceNo,
+  getBill, listBills, serialize, serializeList, appendAudit, nextInvoiceNo, assertInvoiceNumberAvailable,
   createBill, updateBill, submitBill, approveBill, returnBill, assertLogin2Bill, assertBillingOwner,
   generateIrnFor, generateEwbFor, cancelIrnFor, cancelEwbFor, extendEwbFor, updateTransporterFor,
   postBill, addToSales, addCreditNote, generateCreditNoteIrn, creditNotes, history,
