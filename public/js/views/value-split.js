@@ -5,7 +5,7 @@ import { esc, money, toast } from "../ui.js";
 export async function mountValueSplit(root, bill, ctx) {
   const desk = root.querySelector(".billing-desk") || root;
   desk.querySelector("[data-value-split]")?.remove();
-  if (!bill || !(bill.canSplitValue || bill.dual)) return;
+  if (ctx.state.user.role === "l2" || !bill || !(bill.canSplitValue || bill.dual)) return;
   const host = document.createElement("details");
   host.className = "card card-pad value-split";
   host.dataset.valueSplit = "";

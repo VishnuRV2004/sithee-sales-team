@@ -497,23 +497,54 @@ export async function render(root, ctx) {
       title: "Link a credit note",
       subtitle: "Recorded separately — the original invoice is never modified.",
       body: `<div class="review-callout"><div class="grow"><b>Remaining value</b><div class="tiny muted">${money(remaining)} of ${money(data.bill.total)}</div></div><div class="amount">${money(remaining)}</div></div>
-        <div class="form-grid mt-2">
-          <label class="field"><span>Amount <span class="required">*</span></span><input class="input num" type="number" name="amount" min="1" max="${remaining}" placeholder="₹"></label>
-          <label class="field"><span>Reason <span class="required">*</span></span><input class="input" name="reason" placeholder="Documented return — 4 cases"></label>
-        </div>
+        <form id="link-credit-note-form" class="form-grid mt-2">
+          <label class="field"><span>Amount <span class="required">*</span></span><input class="input num" type="number" name="amount" min="0.01" max="${remaining.toFixed(2)}" step="0.01" placeholder="₹" required></label>
+          <label class="field"><span>Reason <span class="required">*</span></span>
+            <select class="select" name="reason" required>
+              <option value="" disabled selected>Select a reason</option>
+              <option>Goods returned</option>
+              <option>Goods damaged</option>
+              <option>Incorrect price</option>
+              <option>Incorrect quantity</option>
+              <option>Agreed discount</option>
+              <option>Incorrect GST charged</option>
+              <option value="other">Other reason</option>
+            </select>
+          </label>
+          <label class="field span-2" hidden><span>Your reason <span class="required">*</span></span>
+            <input class="input" name="customReason" minlength="5" maxlength="300" placeholder="Describe the reason for this credit note" required disabled>
+          </label>
+        </form>
         <div class="alert-strip mt-2">${icon("info")}<div>Credit note number is generated automatically. You can generate its IRN from the Documents tab.</div></div>`,
-      footer: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-primary" data-ok>Link credit note</button>`
+      footer: `<button class="btn" type="button" data-cancel>Cancel</button><button class="btn btn-primary" type="submit" form="link-credit-note-form" data-ok>Link credit note</button>`
     });
+    const form = m.querySelector("form");
+    const reasonSelect = form.elements.namedItem("reason");
+    const customReason = form.elements.namedItem("customReason");
+    const submit = m.querySelector("[data-ok]");
     m.querySelector("[data-cancel]").onclick = close;
-    m.querySelector("[data-ok]").onclick = async e => {
-      const v = {};
-      m.querySelectorAll("[name]").forEach(el => { v[el.name] = el.value; });
-      setBusy(e.target, true, "Linking…");
+    reasonSelect.onchange = () => {
+      const isOther = reasonSelect.value === "other";
+      customReason.parentElement.hidden = !isOther;
+      customReason.disabled = !isOther;
+      if (isOther) customReason.focus();
+    };
+    customReason.oninput = () => customReason.setCustomValidity("");
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (submit.disabled) return;
+      const reason = reasonSelect.value === "other" ? customReason.value.trim() : reasonSelect.value;
+      if (reason.length < 5) {
+        customReason.setCustomValidity("Enter a reason of at least 5 characters");
+        customReason.reportValidity();
+        return;
+      }
+      setBusy(submit, true, "Linking…");
       try {
-        const res = await post(`/api/bills/${id}/credit-note`, { amount: Number(v.amount), reason: v.reason });
+        const res = await post(`/api/bills/${id}/credit-note`, { amount: form.elements.namedItem("amount").valueAsNumber, reason });
         close(); toast("Credit note linked", "ok", res.creditNote.cnNo);
         await reload("documents"); ctx.refreshMeta();
-      } catch (err) { toast(err.message, "err"); setBusy(e.target, false); }
+      } catch (err) { toast(err.message, "err"); setBusy(submit, false); }
     };
   }
 
