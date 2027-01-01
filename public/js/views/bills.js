@@ -1,8 +1,9 @@
 /* Sales register with status filters, search and CSV export. */
 
-import { get, downloadCsv } from "../api.js";
+import { get, downloadCsv, salesChangeKey } from "../api.js";
 import { canContinueIssuing, continuesToDocuments, continueIssuing } from "../billing-next-step.js";
 import { renderWorkspace, tabs } from "../operations-ui.js";
+import { canEditFinishedBill, editFinishedBill } from "../reopen-bill.js";
 import {
   esc, money, fmtDate, statusPill, icon, emptyState, filterDisclosure, toast, docChip
 } from "../ui.js";
@@ -87,17 +88,27 @@ export async function render(root, ctx) {
   const controller = new AbortController();
   const { signal } = controller;
   let refreshing = false;
+  let liveRefreshPending = false;
   const timer = setInterval(refreshRows, 15000);
   signal.addEventListener("abort", () => clearInterval(timer), { once: true });
   window.addEventListener("hashchange", () => controller.abort(), { signal });
   window.addEventListener("auth:expired", () => controller.abort(), { signal });
   window.addEventListener("focus", refreshRows, { signal });
   document.addEventListener("visibilitychange", refreshRows, { signal });
+  window.addEventListener("storage", event => {
+    if (event.key !== salesChangeKey) return;
+    liveRefreshPending = true;
+    refreshRows();
+  }, { signal });
+  tbody.addEventListener?.("focusout", () => {
+    if (liveRefreshPending) queueMicrotask(refreshRows);
+  }, { signal });
 
   async function refreshRows() {
     if (!results.isConnected || location.hash !== requestedHash) return controller.abort();
-    if (document.hidden || refreshing || tbody.contains(document.activeElement)) return;
+    if ((document.hidden && !liveRefreshPending) || refreshing || tbody.contains(document.activeElement)) return;
     refreshing = true;
+    liveRefreshPending = false;
     try {
       const { bills: next } = await get(endpoint, { signal });
       if (!results.isConnected || signal.aborted || tbody.contains(document.activeElement)) return;
@@ -110,11 +121,14 @@ export async function render(root, ctx) {
       results.querySelector("#bill-empty").hidden = Boolean(next.length);
       filterRows();
     } catch { /* Retain the current records during a connection interruption. */ }
-    finally { refreshing = false; }
+    finally {
+      refreshing = false;
+      if (liveRefreshPending) refreshRows();
+    }
   }
 
   root.querySelector("#bill-table")?.addEventListener("click", async event => {
-    const button = event.target.closest("button[data-bill-actions], button[data-download-document], button[data-continue-issuing]");
+    const button = event.target.closest("button[data-bill-actions], button[data-download-document], button[data-continue-issuing], button[data-edit-finished]");
     if (!button || button.disabled) return;
     const row = button.closest("tr");
     const bill = currentBills.get(row.dataset.id);
@@ -128,6 +142,8 @@ export async function render(root, ctx) {
       if (button.dataset.downloadDocument) {
         const { downloadBillDocument } = await import("../bill-document-download.js");
         await downloadBillDocument(bill.id, button.dataset.downloadDocument, ctx.state);
+      } else if (button.hasAttribute("data-edit-finished")) {
+        if (canEditFinishedBill(bill, role) && await editFinishedBill(bill)) ctx.refreshMeta?.();
       } else {
         const next = await continueIssuing(bill);
         if (location.hash === requestedHash) {
@@ -153,7 +169,7 @@ export async function render(root, ctx) {
 function row(b, role) {
   const billId = encodeURIComponent(b.id);
   const billUrl = "#/bills/" + billId;
-  const invoiceNumber = esc(b.invoiceNo || b.id);
+  const invoiceNumber = esc(b.draftInvoiceNo || b.invoiceNo || b.id);
   const ownDraft = ["l1", "l2"].includes(role) && b.createdRole === role &&
     ["preparing", "awaiting"].includes(b.status);
   const documentsNext = continuesToDocuments(b);
@@ -185,6 +201,7 @@ function row(b, role) {
     <td role="cell" class="actions register-action-cell">
       <div class="sales-register-row-actions">
         ${nextStep || viewBill}
+        ${canEditFinishedBill(b, role) ? `<button type="button" class="btn" data-edit-finished>Edit finished bill</button>` : ""}
         <button type="button" class="btn" data-bill-actions aria-haspopup="dialog" aria-label="More actions for ${invoiceNumber}">More</button>
       </div>
       ${invoiceActions(b, billId, invoiceNumber, nextStep ? viewBill : "")}

@@ -5,6 +5,7 @@ import { continueIssuing } from "../billing-next-step.js";
 import { openEwayGeneration } from "../eway-generation.js";
 import { postPendingSale, savesSaleOnPrint } from "../invoice-completion.js";
 import { showRevisionDetails } from "../presentation.js";
+import { canEditFinishedBill, editFinishedBill } from "../reopen-bill.js";
 import {
   esc, money, money2, fmtDate, statusPill, icon, emptyState, confirmDialog, filterDisclosure, setBusy, toast
 } from "../ui.js";
@@ -39,7 +40,8 @@ export async function render(root, ctx) {
   const actionMarkup = b => {
     const href = billHref(b);
     if (role !== "l2") return `<a class="btn btn-sm" data-bill-action href="${href}">Open bill</a>`;
-    if (b.status === "posted") return `<a class="btn btn-sm" data-bill-action href="${href}">View invoice</a>`;
+    if (b.status === "posted") return `<a class="btn btn-sm" data-bill-action href="${href}">View invoice</a>` +
+      (canEditFinishedBill(b, role) ? `<button type="button" class="btn btn-sm" data-prep-action="reopen">Edit finished bill</button>` : "");
     if (!paymentSaved(b)) return `<a class="btn btn-sm btn-primary" data-bill-action href="${href}">Resume</a>`;
     const secondary = `<a class="btn btn-sm" data-bill-action href="${href}">${b.status === "preparing" ? "Resume" : "Open bill"}</a>`;
     if (["preparing", "awaiting"].includes(b.status)) {
@@ -53,8 +55,8 @@ export async function render(root, ctx) {
 
   function rowMarkup(b) {
     return `
-      <tr class="table-click" data-id="${esc(b.id)}" data-status="${esc(b.status)}" data-search="${esc([b.id, b.invoiceNo, b.customerName].filter(Boolean).join(" ").toLowerCase())}">
-        <td><span class="record-name">${esc(b.invoiceNo || b.id)}</span>${b.invoiceNo ? `<small class="record-detail">${esc(b.id)}</small>` : ""}</td>
+      <tr class="table-click" data-id="${esc(b.id)}" data-status="${esc(b.status)}" data-search="${esc([b.id, b.invoiceNo, b.draftInvoiceNo, b.customerName].filter(Boolean).join(" ").toLowerCase())}">
+        <td><span class="record-name">${esc(b.draftInvoiceNo || b.invoiceNo || b.id)}</span>${b.invoiceNo || b.draftInvoiceNo ? `<small class="record-detail">${esc(b.id)}</small>` : ""}</td>
         <td class="customer"><b>${esc(b.customerName)}</b><small>${b.registered ? esc(b.customerGstin) : "Unregistered"}</small></td>
         <td>${fmtDate(b.invoiceDate)}</td>
         ${showRevisions ? `<td class="num">${money(b.sourceTotal)}</td>` : ""}
@@ -146,12 +148,16 @@ export async function render(root, ctx) {
       return;
     }
     const bill = bills.get(row.dataset.id);
-    if (role !== "l2" || button.disabled || pendingActions.has(bill.id) || !savesSaleOnPrint(bill, role)) return;
-    pendingActions.add(bill.id);
     const action = button.dataset.prepAction;
-    setBusy(button, true, action === "approve" ? "Approving…" : action === "eway" ? "Loading…" : "Posting…");
+    const allowed = action === "reopen" ? canEditFinishedBill(bill, role) : savesSaleOnPrint(bill, role);
+    if (role !== "l2" || button.disabled || pendingActions.has(bill.id) || !allowed) return;
+    pendingActions.add(bill.id);
+    const busyLabel = { approve: "Approving…", eway: "Loading…", post: "Posting…", reopen: "Opening…" };
+    setBusy(button, true, busyLabel[action]);
     try {
-      if (action === "approve") {
+      if (action === "reopen") {
+        if (await editFinishedBill(bill)) ctx.refreshMeta?.();
+      } else if (action === "approve") {
         const next = await continueIssuing(bill, "Approved in Bill preparation");
         updateBill(row, next);
         toast("Bill approved", "ok", next.invoiceNo);

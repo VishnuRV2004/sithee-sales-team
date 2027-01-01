@@ -192,6 +192,9 @@ CREATE TABLE IF NOT EXISTS bill_versions (
   superseded_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_bill_versions ON bill_versions(bill_id, session, id);
+CREATE INDEX IF NOT EXISTS idx_bill_versions_former_invoice_no ON bill_versions(
+  json_extract(before_snapshot, '$.invoice_no') COLLATE NOCASE
+) WHERE action = 'Bill number corrected';
 `);
 
 // Existing databases predate the explicit customer locality field.
@@ -206,11 +209,20 @@ for (const column of ['barcode', 'item_code']) {
 if (!productColumns.has('inclusive_rate')) db.exec('ALTER TABLE products ADD COLUMN inclusive_rate REAL');
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode) WHERE barcode IS NOT NULL AND barcode <> ''");
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_products_item_code ON products(item_code COLLATE NOCASE) WHERE item_code IS NOT NULL AND item_code <> ''");
-for (const [column, type] of Object.entries({ created_role: "TEXT", original_snapshot: "TEXT", active_regeneration_id: "INTEGER", payment_plan: "TEXT", edit_session: "INTEGER NOT NULL DEFAULT 0", deleted_at: "TEXT", deleted_by: "TEXT", deletion_reason: "TEXT", deleted_stock_ref: "TEXT" })) {
+for (const [column, type] of Object.entries({ created_role: "TEXT", original_snapshot: "TEXT", active_regeneration_id: "INTEGER", payment_plan: "TEXT", edit_session: "INTEGER NOT NULL DEFAULT 0", deleted_at: "TEXT", deleted_by: "TEXT", deletion_reason: "TEXT", deleted_stock_ref: "TEXT", draft_invoice_no: "TEXT" })) {
   if (!billColumns.has(column)) db.exec(`ALTER TABLE bills ADD COLUMN ${column} ${type}`);
 }
+db.exec("CREATE INDEX IF NOT EXISTS idx_bills_draft_invoice_no ON bills(draft_invoice_no COLLATE NOCASE) WHERE draft_invoice_no IS NOT NULL");
+db.exec("CREATE INDEX IF NOT EXISTS idx_bills_invoice_no_nocase ON bills(invoice_no COLLATE NOCASE) WHERE invoice_no IS NOT NULL");
 db.exec(`UPDATE bills SET created_role = (SELECT role FROM users WHERE username = bills.created_by)
   WHERE created_role IS NULL`);
+// Older versions cleared the posting time when reopening a bill. Recover it from the last posted snapshot.
+db.exec(`UPDATE bills SET posted_at = (
+  SELECT COALESCE(json_extract(v.before_snapshot, '$.posted_at'), bills.created_at)
+  FROM bill_versions v WHERE v.bill_id = bills.id AND v.action = 'Reopened for editing'
+    AND json_extract(v.before_snapshot, '$.status') = 'posted'
+  ORDER BY v.id DESC LIMIT 1
+) WHERE posted_at IS NULL AND edit_session > 0`);
 
 // Additive operations schema: existing invoices and products are preserved.
 db.exec(`

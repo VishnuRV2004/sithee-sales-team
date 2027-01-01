@@ -1,6 +1,7 @@
 /* API client — same-origin fetch with cookies and JSON error handling. */
 
 let selectedUserId = null;
+export const salesChangeKey = "sithee-sales-changed";
 try { selectedUserId = sessionStorage.getItem('sithee-account'); } catch (_) { /* Memory-only selection when storage is unavailable. */ }
 
 export function selectSessionUser(id) {
@@ -45,6 +46,10 @@ export async function api(path, { method = "GET", body, raw = false, signal } = 
   if (!res.ok) {
     const msg = (out.json && (out.json.error || out.json.message)) || `Request failed (${res.status})`;
     throw new ApiError(msg, res.status, out.json);
+  }
+  if (method === "POST" && /^\/api\/bills\/[^/]+\/(?:post|add-to-sales|reopen)$/.test(path)) {
+    try { localStorage.setItem(salesChangeKey, String(performance.timeOrigin + performance.now())); }
+    catch (_) { /* The register also refreshes on focus and on a timer. */ }
   }
   return raw ? out : out.json;
 }

@@ -4,7 +4,7 @@ const { all, get, run, transaction } = require("./db");
 const { HttpError } = require("./http");
 const { isoNow } = require("./util");
 
-const editableFields = `invoice_date fy customer_id customer_name customer_gstin customer_state customer_address customer_pan customer_pin customer_city customer_phone customer_email place_of_supply items discount subtotal taxable cgst sgst igst cess round_off total ship_to dispatch_from payment_terms notes original_file payment_plan ai_revised ai_reason ai_reviewer ai_analysis active_regeneration_id`.split(" ");
+const editableFields = `invoice_date fy customer_id customer_name customer_gstin customer_state customer_address customer_pan customer_pin customer_city customer_phone customer_email place_of_supply items discount subtotal taxable cgst sgst igst cess round_off total ship_to dispatch_from payment_terms notes original_file payment_plan ai_revised ai_reason ai_reviewer ai_analysis active_regeneration_id draft_invoice_no`.split(" ");
 const bills = () => require("./bills");
 
 function checkpoint(before, after, user, action) {
@@ -33,6 +33,11 @@ function documentLock(row) {
   return null;
 }
 
+function canRenumber(row) {
+  return !!row.invoice_no && !!row.posted_at && row.created_role === "l2" && !row.customer_gstin && !row.deleted_at &&
+    row.edit_session > 0 && ["preparing", "awaiting"].includes(row.status);
+}
+
 function capabilities(row) {
   const origin = row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role;
   const eligible = (origin === "l1" || origin === "l2" && !row.customer_gstin) && !row.deleted_at;
@@ -40,6 +45,7 @@ function capabilities(row) {
   return {
     editBlockedReason: lock,
     canReopen: eligible && row.status !== "preparing" && !lock,
+    canRenumber: !lock && row.status === "preparing" && canRenumber(row),
     canDelete: eligible && !lock,
     canUndo: eligible && row.status === "preparing" && !!get("SELECT id FROM bill_versions WHERE bill_id=? AND session=? AND undone_at IS NULL AND superseded_at IS NULL LIMIT 1", row.id, row.edit_session || 0),
     canRedo: eligible && row.status === "preparing" && !!get("SELECT id FROM bill_versions WHERE bill_id=? AND session=? AND undone_at IS NOT NULL AND superseded_at IS NULL LIMIT 1", row.id, row.edit_session || 0)
@@ -62,8 +68,9 @@ function reopen(id, input, user) {
     if (row.status === "preparing") return bills().serialize(row);
     if (row.status === "posted") require("./inventory").reverseSaleMovements(row, user);
     const plan = row.payment_plan ? { ...JSON.parse(row.payment_plan), needsReview: true } : null;
-    run(`UPDATE bills SET status='preparing', approved=0, posted_at=NULL, reviewed_by=NULL, reviewed_at=NULL,
-      approval_note=NULL, edit_session=edit_session+1, payment_plan=?, updated_at=? WHERE id=?`, plan ? JSON.stringify(plan) : null, isoNow(), id);
+    const postedAt = row.posted_at || (row.status === "posted" ? row.created_at : null);
+    run(`UPDATE bills SET status='preparing', approved=0, posted_at=?, reviewed_by=NULL, reviewed_at=NULL,
+      approval_note=NULL, edit_session=edit_session+1, payment_plan=?, updated_at=? WHERE id=?`, postedAt, plan ? JSON.stringify(plan) : null, isoNow(), id);
     const after = bills().getBill(id);
     checkpoint(row, after, user, "Reopened for editing");
     bills().appendAudit(id, user.username, user.role, "Bill reopened for editing — previous approved/posted record preserved", JSON.stringify({ before: row, after }));
@@ -79,6 +86,12 @@ function move(id, direction, input, user) {
     const v = get(`SELECT * FROM bill_versions WHERE bill_id=? AND session=? AND superseded_at IS NULL AND undone_at IS ${undo ? "NULL" : "NOT NULL"} ORDER BY id ${undo ? "DESC" : "ASC"} LIMIT 1`, id, row.edit_session || 0);
     if (!v) throw new HttpError(400, `No saved change to ${direction}`);
     const snapshot = JSON.parse(undo ? v.before_snapshot : v.after_snapshot);
+    if (row.posted_at) {
+      snapshot.invoice_date = row.invoice_date;
+      snapshot.fy = row.fy;
+    }
+    if (row.invoice_no && !canRenumber(row)) snapshot.draft_invoice_no = null;
+    bills().assertInvoiceNumberAvailable(snapshot.draft_invoice_no, id);
     run(`UPDATE bills SET ${editableFields.map(f => `${f}=?`).join(",")}, updated_at=? WHERE id=?`, ...editableFields.map(f => snapshot[f] ?? null), isoNow(), id);
     if (snapshot.active_regeneration_id) run("UPDATE bill_regenerations SET discarded_at=NULL WHERE id=? AND bill_id=?", snapshot.active_regeneration_id, id);
     run("UPDATE bill_versions SET undone_at=? WHERE id=?", undo ? isoNow() : null, v.id);
@@ -111,4 +124,4 @@ function restore(id, input, user) {
   });
 }
 
-module.exports = { checkpoint, capabilities, documentLock, versions, reopen, move, remove, restore };
+module.exports = { checkpoint, capabilities, canRenumber, documentLock, versions, reopen, move, remove, restore };
