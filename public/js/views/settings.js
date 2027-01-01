@@ -6,6 +6,7 @@ import {
 } from "../ui.js";
 
 let TAB = "company";
+const gstModes = { sandbox: "Sandbox simulator", gsp: "GSP gateway", nic: "NIC direct" };
 
 export async function render(root, ctx) {
   const data = await get("/api/settings");
@@ -33,7 +34,7 @@ export async function render(root, ctx) {
   const panel = root.querySelector("#settings-panel");
   const paint = () => {
     if (TAB === "company") companyPanel(panel, s, states, ctx);
-    else if (TAB === "gst") gstPanel(panel, s, states, ctx);
+    else if (TAB === "gst") gstPanel(panel, s, ctx);
     else usersPanel(panel, data.users, ctx);
   };
   root.querySelectorAll("#settings-nav button").forEach(btn => {
@@ -87,7 +88,7 @@ function companyPanel(panel, s, states, ctx) {
   });
 }
 
-function gstPanel(panel, s, states, ctx) {
+function gstPanel(panel, s, ctx) {
   const g = s.gst;
   const t = s.transporter;
   const mode = g.mode;
@@ -95,40 +96,44 @@ function gstPanel(panel, s, states, ctx) {
     <form class="settings-card" id="gst-form">
       <div class="settings-head"><div><h3>GST integration</h3><p>IRN and e-way bill connectivity. Secrets are encrypted at rest and never returned in plain text.</p></div></div>
       <div class="settings-body">
-        <div class="mode-options" id="mode-options">
-          <button type="button" class="mode-option ${mode === "sandbox" ? "on" : ""}" data-mode="sandbox"><b>Sandbox simulator</b><small>Local documents using the NIC payload schema. No live call.</small></button>
-          <button type="button" class="mode-option ${mode === "gsp" ? "on" : ""}" data-mode="gsp"><b>GSP gateway</b><small>Bridge through a GST Suvidha Provider with a bearer token.</small></button>
-          <button type="button" class="mode-option ${mode === "nic" ? "on" : ""}" data-mode="nic"><b>NIC direct</b><small>JWT authentication against the IRP and e-way portal.</small></button>
+        <div class="mode-options" role="group" aria-label="GST connection mode">
+          <button type="button" class="mode-option" data-mode="sandbox"><b>${gstModes.sandbox}</b><small>Generate test documents locally.</small></button>
+          <button type="button" class="mode-option" data-mode="gsp"><b>${gstModes.gsp}</b><small>Send documents through your GST Suvidha Provider.</small></button>
+          <button type="button" class="mode-option" data-mode="nic"><b>${gstModes.nic}</b><small>Connect directly to the IRP and e-way bill endpoints.</small></button>
         </div>
         <input type="hidden" name="mode" id="mode-value" value="${esc(mode)}">
+        <p class="tiny mt-2" data-gst-mode-status role="status"></p>
 
-        <div id="sandbox-note" class="${mode === "sandbox" ? "" : "hidden"}" style="margin-top:14px">
-          <div class="alert-strip">${icon("info")}<div><b>Sandbox mode.</b> The system generates a valid 64-character IRN, acknowledgement number, signed QR and e-way bill number locally. Switch to GSP or NIC and configure credentials for live generation.</div></div>
+        <div id="sandbox-note" class="mt-2" hidden>
+          <div class="alert-strip">${icon("info")}<div>IRNs, acknowledgements, QR codes and e-way bill numbers are simulated for testing.</div></div>
         </div>
 
-        <div class="form-grid mt-2">
-          <label class="field ${mode === "gsp" ? "span-2" : ""}"><span>GSP gateway URL</span><input class="input" name="gspGatewayUrl" value="${esc(g.gspGatewayUrl)}" placeholder="https://your-gsp.example/api"></label>
+        <fieldset class="form-grid mt-2" data-gst-modes="gsp" aria-label="GSP gateway settings" hidden disabled>
+          <label class="field"><span>GSP gateway URL</span><input class="input" type="url" name="gspGatewayUrl" value="${esc(g.gspGatewayUrl)}" placeholder="https://your-gsp.example/api"></label>
           <label class="field"><span>GSP bearer token</span><input class="input" type="password" name="gspToken" placeholder="${g.hasGspToken ? "Configured — leave blank to keep" : "Paste token"}" autocomplete="new-password"><div class="hint">${g.hasGspToken ? "A token is stored." : "No token stored."}</div></label>
-        </div>
+        </fieldset>
 
-        <div class="form-grid mt-2">
-          <label class="field span-2"><span>IRP base URL</span><input class="input mono" name="irpBaseUrl" value="${esc(g.irpBaseUrl)}"></label>
+        <fieldset class="form-grid mt-2" data-gst-modes="gsp nic" aria-label="Live connection settings" hidden disabled>
+          <label class="field"><span>Client ID</span><input class="input mono" name="clientId" value="${esc(g.clientId)}" autocomplete="off"></label>
+        </fieldset>
+
+        <fieldset class="form-grid mt-2" data-gst-modes="nic" aria-label="NIC direct endpoints" hidden disabled>
+          <label class="field span-2"><span>IRP base URL</span><input class="input mono" type="url" name="irpBaseUrl" value="${esc(g.irpBaseUrl)}"></label>
           <label class="field"><span>IRN endpoint path</span><input class="input mono" name="irnPath" value="${esc(g.irnPath)}"></label>
           <label class="field"><span>Cancel IRN path</span><input class="input mono" name="cancelIrnPath" value="${esc(g.cancelIrnPath)}"></label>
-          <label class="field span-2"><span>e-Way bill base URL</span><input class="input mono" name="ewbBaseUrl" value="${esc(g.ewbBaseUrl)}"></label>
+          <label class="field span-2"><span>e-Way bill base URL</span><input class="input mono" type="url" name="ewbBaseUrl" value="${esc(g.ewbBaseUrl)}"></label>
           <label class="field"><span>Generate e-way path</span><input class="input mono" name="generateEwbPath" value="${esc(g.generateEwbPath)}"></label>
           <label class="field"><span>Cancel e-way path</span><input class="input mono" name="cancelEwbPath" value="${esc(g.cancelEwbPath)}"></label>
-        </div>
+        </fieldset>
 
-        <div class="form-grid mt-2">
-          <label class="field"><span>Client ID</span><input class="input mono" name="clientId" value="${esc(g.clientId)}" autocomplete="off"></label>
+        <fieldset class="form-grid mt-2" data-gst-modes="nic" aria-label="NIC direct credentials" hidden disabled>
           <label class="field"><span>Client secret</span><input class="input" type="password" name="clientSecret" placeholder="${g.hasClientSecret ? "Configured — leave blank to keep" : "Enter"}" autocomplete="new-password"></label>
           <label class="field"><span>Portal username</span><input class="input" name="gstinUsername" value="${esc(g.gstinUsername)}" autocomplete="off"></label>
           <label class="field"><span>Portal password</span><input class="input" type="password" name="password" placeholder="${g.hasPassword ? "Configured — leave blank to keep" : "Enter"}" autocomplete="new-password"></label>
           <label class="field"><span>App key (base64, 32 bytes)</span><input class="input" type="password" name="appKey" placeholder="${g.hasAppKey ? "Configured — leave blank to keep" : "Enter"}" autocomplete="new-password"></label>
           <label class="field"><span>E-way auth token</span><input class="input" type="password" name="ewbAuthToken" placeholder="${g.hasEwbAuthToken ? "Configured — leave blank to keep" : "Enter"}" autocomplete="new-password"></label>
           <label class="field span-2"><span>NIC private key (PEM)</span><textarea class="textarea mono" name="privateKeyPem" placeholder="${g.hasPrivateKey ? "Configured — leave blank to keep" : "-----BEGIN PRIVATE KEY-----"}" style="min-height:90px" autocomplete="off"></textarea></label>
-        </div>
+        </fieldset>
 
         <hr class="divider">
         <div class="form-section-title">Thresholds and windows</div>
@@ -149,43 +154,80 @@ function gstPanel(panel, s, states, ctx) {
         </div>
 
         <div class="btn-row mt-2">
-          <button type="button" class="btn" id="test-gst">${icon("refresh")} Test connection</button>
+          <button type="button" class="btn" id="test-gst">${icon("refresh")} Test saved connection</button>
           <a class="btn" href="#/reports?tab=audit">${icon("audit")} API call log</a>
         </div>
-        <div id="test-result"></div>
+        <div id="test-result" role="status"></div>
       </div>
       <div class="settings-foot"><button type="button" class="btn" data-cancel>Revert</button><button type="submit" class="btn btn-primary">Save GST settings</button></div>
     </form>`;
 
-  const setValue = () => { panel.querySelector("#mode-value").value = panel.querySelector(".mode-option.on").dataset.mode; };
-  panel.querySelectorAll(".mode-option").forEach(btn => {
-    btn.onclick = () => {
-      panel.querySelectorAll(".mode-option").forEach(b => b.classList.remove("on"));
-      btn.classList.add("on");
-      setValue();
-      panel.querySelector("#sandbox-note").classList.toggle("hidden", btn.dataset.mode !== "sandbox");
-    };
+  const form = panel.querySelector("#gst-form");
+  const modeValue = form.elements.mode;
+  const modeStatus = form.querySelector("[data-gst-mode-status]");
+  const modeButtons = form.querySelectorAll(".mode-option");
+  const connectionGroups = form.querySelectorAll("[data-gst-modes]");
+  const connectionFields = form.querySelectorAll("[data-gst-modes] [name]");
+  const testButton = form.querySelector("#test-gst");
+  const testResult = form.querySelector("#test-result");
+  let testing = false;
+  const hasConnectionChanges = () => modeValue.value !== mode ||
+    Array.from(connectionFields).some(field => !field.matches(":disabled") && field.value !== field.defaultValue);
+
+  function syncConnectionStatus() {
+    const changed = hasConnectionChanges();
+    modeStatus.textContent = `Active mode: ${gstModes[mode]}.` + (changed
+      ? ` Save GST settings to use the selected ${gstModes[modeValue.value]} settings.`
+      : "");
+    testButton.disabled = changed || testing;
+  }
+  function selectMode(nextMode) {
+    modeValue.value = nextMode;
+    modeButtons.forEach(button => {
+      const selected = button.dataset.mode === nextMode;
+      button.classList.toggle("on", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+    connectionGroups.forEach(group => {
+      const visible = group.dataset.gstModes.split(" ").includes(nextMode);
+      group.hidden = !visible;
+      group.disabled = !visible;
+    });
+    form.querySelector("#sandbox-note").hidden = nextMode !== "sandbox";
+    testResult.replaceChildren();
+    syncConnectionStatus();
+  }
+  modeButtons.forEach(button => { button.onclick = () => selectMode(button.dataset.mode); });
+  form.addEventListener("input", event => {
+    if (!event.target.closest("[data-gst-modes]")) return;
+    testResult.replaceChildren();
+    syncConnectionStatus();
   });
+  selectMode(mode);
 
   panel.querySelector("[data-cancel]").onclick = () => render(document.getElementById("view"), ctx);
 
-  panel.querySelector("#test-gst").onclick = async e => {
-    setBusy(e.target, true, "Testing…");
+  testButton.onclick = async () => {
+    testing = true;
+    setBusy(testButton, true, "Testing…");
     try {
       const res = await post("/api/settings/test");
-      const box = panel.querySelector("#test-result");
-      box.innerHTML = `<div class="test-result ${res.ok ? "ok" : "err"}"><b>${res.ok ? "Connection OK" : "Connection failed"}</b><div>${esc(res.message)}</div>${(res.checks || []).map(c => `<div class="tiny">${esc(c.name)}: ${esc(c.value)} · ${esc(c.status)}</div>`).join("")}</div>`;
+      if (!hasConnectionChanges()) {
+        testResult.innerHTML = `<div class="test-result ${res.ok ? "ok" : "err"}"><b>${esc(gstModes[res.mode])} · ${res.ok ? "Check complete" : "Check failed"}</b><div>${esc(res.message)}</div>${(res.checks || []).map(c => `<div class="tiny">${esc(c.name)}: ${esc(c.value)} · ${esc(c.status)}</div>`).join("")}</div>`;
+      }
     } catch (err) {
-      panel.querySelector("#test-result").innerHTML = `<div class="test-result err">${esc(err.message)}</div>`;
+      if (!hasConnectionChanges()) testResult.innerHTML = `<div class="test-result err">${esc(err.message)}</div>`;
     } finally {
-      setBusy(e.target, false);
+      testing = false;
+      setBusy(testButton, false);
+      syncConnectionStatus();
     }
   };
 
-  panel.querySelector("#gst-form").addEventListener("submit", async e => {
+  form.addEventListener("submit", async e => {
     e.preventDefault();
     const payload = {
-      mode: panel.querySelector("#mode-value").value,
+      mode: modeValue.value,
       reviewThreshold: Number(panel.querySelector("[name=reviewThreshold]").value) || 100000,
       ewbThreshold: Number(panel.querySelector("[name=ewbThreshold]").value) || 50000,
       tnIntraEwbThreshold: Number(panel.querySelector("[name=tnIntraEwbThreshold]").value) || 100000,
@@ -199,10 +241,13 @@ function gstPanel(panel, s, states, ctx) {
       }
     };
     const plainFields = ["gspGatewayUrl", "irpBaseUrl", "irnPath", "cancelIrnPath", "ewbBaseUrl", "generateEwbPath", "cancelEwbPath", "clientId", "gstinUsername"];
-    plainFields.forEach(k => { payload[k] = panel.querySelector(`[name=${k}]`).value; });
+    plainFields.forEach(k => {
+      const field = form.elements.namedItem(k);
+      if (!field.matches(":disabled")) payload[k] = field.value;
+    });
     ["gspToken", "clientSecret", "password", "appKey", "ewbAuthToken", "privateKeyPem"].forEach(k => {
-      const val = panel.querySelector(`[name=${k}]`).value;
-      if (val && val.trim()) payload[k] = val;
+      const field = form.elements.namedItem(k);
+      if (!field.matches(":disabled") && field.value.trim()) payload[k] = field.value;
     });
     try {
       await put("/api/settings/gst", payload);
