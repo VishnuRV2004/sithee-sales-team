@@ -5,20 +5,9 @@ const crypto = require("node:crypto");
 const qrcode = require("../../public/vendor/qrcode.js");
 const { buildIrnPayload, validateIrnPayload } = require("./payload");
 const { nicDateTime } = require("../util");
-const { run } = require("../db");
 const { assertProductionGst } = require("../settings");
-const { requestJson } = require("./provider-http");
-
-function logApi(provider, mode, endpoint, request, response, status) {
-  try {
-    run(`INSERT INTO api_log(provider,mode,endpoint,request,response,status,created_at)
-         VALUES(?,?,?,?,?,?,?)`,
-      provider, mode, endpoint,
-      typeof request === "string" ? request.slice(0, 12000) : JSON.stringify(request).slice(0, 12000),
-      typeof response === "string" ? response.slice(0, 12000) : JSON.stringify(response).slice(0, 12000),
-      status, new Date().toISOString());
-  } catch (e) { /* logging must never break a document call */ }
-}
+const { requestJson, logApi } = require("./provider-http");
+const clearTax = require("./cleartax");
 
 function simulateJwt(claims) {
   const b64 = o => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -66,6 +55,7 @@ async function generateIrn({ bill, company, gst, docType = "INV" }) {
   }
 
   const mode = gst.mode || "sandbox";
+  if (mode === "cleartax") return clearTax.generateIrn({ bill, company, gst, payload });
   if (mode === "sandbox") {
     await new Promise(r => setTimeout(r, 500 + Math.random() * 350));
     const irn = crypto.createHash("sha256")
@@ -156,6 +146,7 @@ async function generateIrn({ bill, company, gst, docType = "INV" }) {
 async function cancelIrn({ bill, company, gst, reason }) {
   assertProductionGst(gst);
   const mode = gst.mode || "sandbox";
+  if (mode === "cleartax") return clearTax.cancelIrn({ bill, company, gst, reason });
   const payload = { Irn: bill.irn, CnlRsn: "2", CnlRem: String(reason).slice(0, 100) };
   if (mode === "sandbox") {
     await new Promise(r => setTimeout(r, 350));

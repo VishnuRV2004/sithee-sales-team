@@ -7,6 +7,7 @@ const { saveCompany, saveGst, publicSettings, getGst } = require("../settings");
 const { hashPassword, validateNewPassword, revokeUserSessions } = require("../auth");
 const { isoNow } = require("../util");
 const { register } = require("./core");
+const { host: clearTaxHost } = require("../gst/cleartax");
 
 function registerRoutes(router) {
   register(router, "GET", "/api/settings", ["l1"], (req, res, ctx) => {
@@ -47,8 +48,12 @@ function registerRoutes(router) {
         }
       };
     }
+    if (gst.mode === "cleartax" && !gst.clearTaxToken) {
+      return { status: 200, body: { ok: false, mode: gst.mode, message: "Save the ClearTax workspace token first.", checks: [] } };
+    }
     const endpoints = gst.mode === "gsp"
       ? [["GSP gateway", gst.gspGatewayUrl]]
+      : gst.mode === "cleartax" ? [["ClearTax " + gst.clearTaxEnvironment, clearTaxHost(gst)]]
       : [["IRP endpoint", gst.irpBaseUrl], ["E-way bill endpoint", gst.ewbBaseUrl]];
     const headers = gst.mode === "gsp" && gst.gspToken ? { authorization: "Bearer " + gst.gspToken } : {};
     const results = await Promise.all(endpoints.map(async ([name, value]) => {

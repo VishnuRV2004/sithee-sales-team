@@ -4,7 +4,7 @@
 const { sendJson, HttpError } = require("../http");
 const { hashPassword, verifyPassword, validateNewPassword, passwordMinLength, createSession, destroySession, revokeUserSessions, clearCookie, workspaceCookie } = require("../auth");
 const { get, all, run, transaction, UPLOAD_DIR } = require("../db");
-const { getCompany, getGst, publicSettings } = require("../settings");
+const { getCompany, getGst, publicSettings, isGstSandbox } = require("../settings");
 const { validateGstin, validatePan, isoNow } = require("../util");
 const STATES = require("../util").STATES;
 const bills = require("../bills");
@@ -81,6 +81,7 @@ function registerRoutes(router) {
     if (!ctx.user) throw new HttpError(401, "Authentication required");
     const row = get("SELECT * FROM users WHERE id = ?", ctx.user.id);
     if (!row || !row.active) throw new HttpError(401, "Session is no longer valid");
+    const gst = getGst();
     return {
       status: 200,
       headers: req.headers['x-sithee-user'] === undefined ? {} : { 'Set-Cookie': workspaceCookie(req, row.id) },
@@ -88,7 +89,8 @@ function registerRoutes(router) {
         ok: true,
         user: publicUser(row),
         company: getCompany(),
-        gstMode: getGst().mode,
+        gstMode: gst.mode,
+        gstSandbox: isGstSandbox(gst),
         passwordMinLength,
         serverTime: new Date().toISOString()
       }
@@ -125,6 +127,7 @@ function registerRoutes(router) {
         ok: true,
         company,
         gstMode: gst.mode,
+        gstSandbox: isGstSandbox(gst),
         thresholds: { review: gst.reviewThreshold, ewb: gst.ewbThreshold, ewbTamilNadu: gst.tnIntraEwbThreshold, irnCancelHours: gst.irnCancelHours },
         fiscalYear: fy,
         products: all("SELECT * FROM products WHERE active = 1 ORDER BY id"),

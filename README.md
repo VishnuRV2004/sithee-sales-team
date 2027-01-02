@@ -8,7 +8,7 @@ The app is a zero-dependency Node.js application with SQLite persistence and a r
 The interface uses a fixed light theme across the login screen, navigation and workspaces, including when the device prefers dark mode.
 It ships with a **built-in GST sandbox simulator**, so the full e-invoice and e-way bill workflow can be exercised
 end-to-end without live portal credentials. Live connectivity is wired through configurable **GSP bridge** or
-**NIC direct (JWT)** modes in Settings.
+**NIC direct (JWT)** modes in Settings, with a separate ClearTax adapter for e-invoices and e-way bills.
 
 ---
 
@@ -209,7 +209,7 @@ Existing customer GSTINs and saved document payloads are not silently rewritten;
 
 ### e-Invoice and e-way bill integration
 
-Three integration modes are available in **Settings → GST integration**:
+Four integration modes are available in **Settings → GST integration**.
 
 1. **Sandbox simulator** (default) — generates a valid 64-character IRN, acknowledgement number/date, signed QR
    (JWT-shaped) and a 12-digit e-way bill number. Every request/response is logged. No live call is made.
@@ -217,6 +217,7 @@ Three integration modes are available in **Settings → GST integration**:
    flexibly (`Irn`/`AckNo`/`SignedQRCode` or lower-case equivalents).
 3. **NIC direct** — RS256 JWT signed with the private key configured in Settings, sent to the configured IRP
    endpoints. E-way bill calls use the configured access token, username and app key with AES-256-ECB payloads.
+4. **ClearTax** uses a workspace token for e-invoices and linked or standalone e-way bills. See [ClearTax sandbox setup](#cleartax-sandbox-setup).
 
 Secrets (client secret, portal password, app key, private key, GSP token, e-way auth token) are encrypted at rest
 with AES-256-GCM using a local master key in `data/.master-key`, and are never returned in plain text by the API.
@@ -367,6 +368,16 @@ settings masking.
 | `uploads/` | Original bill attachments (runtime) |
 
 ---
+
+## ClearTax sandbox setup
+
+Ask Clear to enable e-invoicing and e-way bill API access on a sandbox workspace. Use a seller GSTIN approved for that workspace and obtain its workspace token. In Sithee Main records, save the test seller under **Settings → Company**, then select **Settings → GST integration → ClearTax → Sandbox** and save the token. **Test saved connection** checks reachability. Verify the token and taxpayer permissions by creating test documents in the workspace.
+
+Generate the e-invoice first when it is required. Sithee uses the active IRN for linked e-way bills and ClearTax's standalone flow for invoices that do not require an IRN. The adapter also handles cancellation. Use the ClearTax portal for e-way bill extensions and transporter changes.
+
+The preview fixture in `tests/fixtures/cleartax-sandbox.cjs` returns local test responses. `npm run test:cleartax` exercises that fixture. Verify against the provisioned Clear sandbox before production cutover. Use a separate production database and token when switching to **Production**.
+
+[Clear account setup](https://docs.cleartax.in/cleartax-docs/e-invoicing-api/e-invoicing-api-reference/setting-up-your-account) · [Clear API environments](https://docs.cleartax.in/cleartax-docs/clear-finance-cloud/cfc-api-reference)
 
 ## Production setup
 

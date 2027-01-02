@@ -46,6 +46,7 @@ export async function render(root, ctx) {
     const posted = b.status === "posted";
     const irnCancellable = role === "l1" && b.irn && b.irnStatus === "ACT" && withinHours(b.ackDt, ctx.state.meta?.thresholds?.irnCancelHours || 24);
     const ewbCancellable = role === "l1" && b.ewbActive && b.ewbStatus === "ACT";
+    const managedInClearTax = b.ewbManagedInClearTax || ctx.state.gstMode === "cleartax";
     const ewbValidMs = b.ewbValidTill ? new Date(b.ewbValidTill).getTime() : 0;
     const canExtend = ewbCancellable && Date.now() >= ewbValidMs - 8 * 3600 * 1000 && Date.now() <= ewbValidMs + 8 * 3600 * 1000;
 
@@ -57,6 +58,7 @@ export async function render(root, ctx) {
             ${statusPill(b.status)}
             ${showRevisions && b.aiRevised ? '<span class="pill gold">AI-assisted draft</span>' : ""}
             ${b.ewbExpired ? '<span class="pill danger">e-Way expired</span>' : ""}
+            ${b.irnSimulated || b.ewbSimulated ? '<span class="pill info">Sandbox documents</span>' : ""}
           </div>
           <div class="bill-meta">
             <span class="mono">${esc(b.id)}</span>
@@ -87,8 +89,10 @@ export async function render(root, ctx) {
           ${irnCancellable || ewbCancellable ? `
             <div class="bill-action-group" role="group" aria-label="GST document actions">
               ${irnCancellable ? `<button class="btn btn-outline-danger" id="cancel-irn">Cancel IRN</button>` : ""}
-              ${ewbCancellable ? `<button class="btn" id="extend-btn" ${canExtend ? "" : "disabled"} title="${canExtend ? "" : "Extension opens 8 hours before expiry"}">${icon("calendar")} Extend e-way</button><button class="btn btn-outline-danger" id="cancel-ewb">Cancel e-way</button>` : ""}
-              ${ewbCancellable ? `<button class="btn" id="transporter-btn">${icon("truck")} Update transporter</button>` : ""}
+              ${ewbCancellable && !managedInClearTax ? `<button class="btn" id="extend-btn" ${canExtend ? "" : "disabled"} title="${canExtend ? "" : "Extension opens 8 hours before expiry"}">${icon("calendar")} Extend e-way</button>` : ""}
+              ${ewbCancellable ? '<button class="btn btn-outline-danger" id="cancel-ewb">Cancel e-way</button>' : ""}
+              ${ewbCancellable && !managedInClearTax ? `<button class="btn" id="transporter-btn">${icon("truck")} Update transporter</button>` : ""}
+              ${ewbCancellable && managedInClearTax ? '<span class="tiny muted">Manage transport changes in ClearTax.</span>' : ""}
             </div>` : ""}
         </div>
       </div>
@@ -303,7 +307,7 @@ export async function render(root, ctx) {
             <div class="detail-line"><span>Acknowledgement</span><b class="mono">${esc(b.ackNo)}</b></div>
             <div class="detail-line"><span>Ack date</span><b>${fmtDateTime(b.ackDt)}</b></div>
             <div class="detail-line"><span>Status</span><b>${esc(b.irnStatus || "—")}</b></div>
-            ${b.signedQr ? `<div class="mt-2" style="text-align:center"><img src="/api/bills/${b.id}/qr.svg" alt="Signed QR code" style="width:130px;height:130px;border:1px solid var(--border);border-radius:8px;background:#fff;padding:6px"><div class="tiny muted">Signed QR — scan to verify</div></div>` : ""}
+            ${b.signedQr ? `<div class="mt-2" style="text-align:center"><img src="/api/bills/${b.id}/qr.svg" alt="E-invoice QR code" style="width:130px;height:130px;border:1px solid var(--border);border-radius:8px;background:#fff;padding:6px"><div class="tiny muted">${b.irnSimulated ? "Sandbox QR for testing" : "Signed QR — scan to verify"}</div></div>` : ""}
             ${b.irnPayload ? `<details class="mt-2"><summary class="tiny muted" style="cursor:pointer">IRN request payload</summary><pre class="audit-json">${esc(JSON.stringify(b.irnPayload, null, 2))}</pre></details>` : ""}
           ` : `<p class="muted mt-2">${esc(b.assessment.einvReason)}</p>
             ${b.assessment.einvRequired && !posted && ["preparing", "awaiting"].includes(b.status) ? '<p class="muted mt-1">Continue issuing the bill to make e-invoice generation available.</p>' : ""}`}
@@ -320,7 +324,7 @@ export async function render(root, ctx) {
             ${b.transporter ? `
               <div class="detail-line"><span>Transporter</span><b>${esc(b.transporter.name)}</b></div>
               <div class="detail-line"><span>Vehicle</span><b class="mono">${esc(b.transporter.vehicle)}</b></div>
-              <div class="detail-line"><span>Distance</span><b>${esc(b.transporter.distance)} km · ${b.ewbValidityDays || 1} day validity</b></div>` : ""}
+              <div class="detail-line"><span>Distance</span><b>${esc(b.transporter.distance)} km</b></div>` : ""}
           ` : `<p class="muted mt-2">${b.assessment.ewbRequired ? "Not generated yet." : esc(b.assessment.ewbReason)}</p>`}
         </div>
       </div>

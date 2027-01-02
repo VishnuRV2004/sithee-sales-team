@@ -29,6 +29,7 @@ jobs:
       - run: npm run test:purchases
       - run: npm run test:sessions
       - run: npm run test:production
+      - run: npm run test:cleartax
       - run: npm run test:billing
       - run: npm run test:regeneration
       - run: npm run test:api:isolated

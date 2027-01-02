@@ -6,12 +6,13 @@ import { esc, money, money2, icon, toast } from "../ui.js";
 export async function render(root, ctx) {
   const data = await get("/api/reports/gst");
   const { months, totals } = data;
+  const sandbox = data.gstSandbox ?? data.gstMode === "sandbox";
 
   root.innerHTML = `
     <div class="page-head">
       <div>
         <div class="page-title">GST report</div>
-        <div class="page-sub">Posted invoices and credit notes by month · ${data.gstMode === "sandbox" ? "Sandbox" : "Live"} integration</div>
+        <div class="page-sub">Posted invoices and credit notes by month · ${sandbox ? "Sandbox" : "Live"} integration</div>
       </div>
       <div class="btn-row">
         <button class="btn" id="export-btn">${icon("download")} Export register CSV</button>
@@ -28,7 +29,7 @@ export async function render(root, ctx) {
     </div>
 
     <div class="card">
-      <div class="card-head"><div><div class="card-title">Month-wise GST summary</div><div class="card-sub">Basis: invoice date. Credit notes are shown against the original invoice month.</div></div><span class="pill ${data.gstMode === "sandbox" ? "info" : "ok"}">${data.gstMode === "sandbox" ? "Sandbox" : "Live"}</span></div>
+      <div class="card-head"><div><div class="card-title">Month-wise GST summary</div><div class="card-sub">Basis: invoice date. Credit notes are shown against the original invoice month.</div></div><span class="pill ${sandbox ? "info" : "ok"}">${sandbox ? "Sandbox" : "Live"}</span></div>
       ${months.length ? `<div class="table-wrap"><table class="table report-table">
         <thead><tr>
           <th>Month</th><th class="num">Invoices</th><th class="num">B2B / B2C</th>

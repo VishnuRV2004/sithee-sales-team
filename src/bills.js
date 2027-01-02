@@ -4,7 +4,7 @@
 const { get, all, run, nextCounter, transaction, UPLOAD_DIR } = require("./db");
 const { HttpError } = require("./http");
 const { computeInvoice, assess, ewbValidityDays } = require("./gst/tax");
-const { validateGstin, isoDate, fiscalYear, isoNow, round2, pad, displayDateTime } = require("./util");
+const { validateGstin, isoDate, ddmmyyyy, fiscalYear, isoNow, round2, pad, displayDateTime } = require("./util");
 const { getCompany, getGst, assertProductionCompany } = require("./settings");
 const irp = require("./gst/irp");
 const ewb = require("./gst/ewb");
@@ -172,6 +172,8 @@ function serialize(row, ctx = {}) {
   const cns = creditNotes(row.id);
   const cnTotal = cns.reduce((a, c) => a + Number(c.amount), 0);
   const assessment = assess(row, company, gst);
+  const irnResponse = parseJson(row.irn_response);
+  const ewbResponse = parseJson(row.ewb_response);
   const now = Date.now();
   const ewbExpired = row.ewb_no && !(Date.parse(row.ewb_valid_till) > now);
   const irnActive = row.irn && row.irn_status === "ACT";
@@ -242,14 +244,15 @@ function serialize(row, ctx = {}) {
     irnStatus: row.irn_status,
     irnActive,
     signedQr: row.signed_qr,
-    irnSimulated: parseJson(row.irn_response, null)?.simulated === true,
+    irnSimulated: irnResponse?.simulated === true,
     irnPayload: parseJson(row.irn_payload, null),
     ewbNo: row.ewb_no,
     ewbDt: row.ewb_dt,
     ewbValidTill: row.ewb_valid_till,
     ewbStatus: row.ewb_status,
     ewbPayload: parseJson(row.ewb_payload, null),
-    ewbSimulated: parseJson(row.ewb_response, null)?.alert === "Generated via sandbox simulator",
+    ewbSimulated: ewbResponse?.simulated === true || ewbResponse?.alert === "Generated via sandbox simulator",
+    ewbManagedInClearTax: Boolean(ewbResponse?.clearTaxEnvironment),
     ewbActive,
     ewbExpired: !!ewbExpired,
     transporter,
@@ -271,7 +274,8 @@ function serialize(row, ctx = {}) {
       (!assessment.einvRequired || irnActive) &&
       (!assessment.ewbRequired || ewbActive),
     canGenerateIrn: row.approved && assessment.einvRequired && !irnActive && row.status !== "posted",
-    canGenerateEwb: row.approved && !ewbActive && row.status !== "posted",
+    canGenerateEwb: row.approved && !ewbActive && row.status !== "posted" &&
+      (gst.mode !== "cleartax" || !assessment.einvRequired || irnActive),
     ewbValidityDays: transporter ? ewbValidityDays(transporter.distance) : null
   };
 }
@@ -640,7 +644,20 @@ async function generateEwbFor(id, input, user) {
   const transporter = validateTransporter(input || {});
   const company = getCompany();
   const gst = getGst();
-  if (user.role === "l2" && !assess(row, company, gst).ewbRequired) throw new HttpError(400, "An e-way bill is not required for this consignment value");
+  const assessment = assess(row, company, gst);
+  if (user.role === "l2" && !assessment.ewbRequired) throw new HttpError(400, "An e-way bill is not required for this consignment value");
+  if (gst.mode === "cleartax") {
+    if (assessment.einvRequired && !(row.irn && row.irn_status === "ACT")) {
+      throw new HttpError(400, "Generate the e-invoice before generating the ClearTax e-way bill");
+    }
+    if (row.irn && row.irn_status === "ACT") {
+      const document = parseJson(row.irn_response);
+      assertClearTaxDocumentEnvironment(document, gst);
+      if (document?.simulated && !document.clearTaxEnvironment) {
+        throw new HttpError(400, "This IRN was created by the built-in simulator. Use a new draft for ClearTax testing.");
+      }
+    }
+  }
   return issueDocument({ bill: row, type: "e-way bill", gst,
     submit: () => ewb.generateEwb({ bill: row, company, gst, transporter }),
     save: result => {
@@ -681,6 +698,12 @@ function validateTransporter(input) {
   };
 }
 
+function assertClearTaxDocumentEnvironment(document, gst) {
+  if (document?.clearTaxEnvironment && (gst.mode !== "cleartax" || document.clearTaxEnvironment !== gst.clearTaxEnvironment)) {
+    throw new HttpError(409, "Use the ClearTax environment that issued this document");
+  }
+}
+
 async function cancelIrnFor(id, reason, user) {
   const row = getBill(id);
   assertNoDocumentIssue(id);
@@ -688,6 +711,10 @@ async function cancelIrnFor(id, reason, user) {
   if (!row.irn || row.irn_status !== "ACT") throw new HttpError(400, "No active IRN to cancel");
   const gst = getGst();
   const company = getCompany();
+  assertClearTaxDocumentEnvironment(parseJson(row.irn_response), gst);
+  if (gst.mode === "cleartax" && row.ewb_no && row.ewb_status === "ACT") {
+    throw new HttpError(400, "Cancel the linked e-way bill before cancelling the ClearTax IRN");
+  }
   const ackTime = new Date(row.ack_dt || row.updated_at).getTime();
   const hours = Number(gst.irnCancelHours) || 24;
   if (Date.now() - ackTime > hours * 3600 * 1000) {
@@ -715,7 +742,9 @@ async function cancelEwbFor(id, reason, user) {
   if (new Date(row.ewb_valid_till) < new Date()) throw new HttpError(400, "An expired e-way bill cannot be cancelled");
   if (Date.now() - new Date(row.ewb_dt).getTime() > 24 * 3600 * 1000) throw new HttpError(400, "This e-way bill is outside the 24-hour cancellation window; use the official correction process");
   if (!String(reason || "").trim() || String(reason).trim().length < 5) throw new HttpError(400, "A cancellation reason of at least 5 characters is required");
-  const result = await ewb.cancelEwb({ bill: row, company: getCompany(), gst: getGst(), reason });
+  const gst = getGst();
+  assertClearTaxDocumentEnvironment(parseJson(row.ewb_response), gst);
+  const result = await ewb.cancelEwb({ bill: row, company: getCompany(), gst, reason });
   if (!result.ok) throw new HttpError(502, result.error);
   run("UPDATE bills SET ewb_status='CNL', ewb_response=?, updated_at=? WHERE id=?", JSON.stringify(result.response), isoNow(), id);
   appendAudit(id, user.username, user.role, `E-way bill cancelled — ${String(reason).slice(0, 100)}`, null);
@@ -727,6 +756,8 @@ async function extendEwbFor(id, input, user) {
   assertNoDocumentIssue(id);
   if (user.role !== "l1") throw new HttpError(403, "Only main records can extend an e-way bill");
   if (!row.ewb_no || row.ewb_status !== "ACT") throw new HttpError(400, "No active e-way bill to extend");
+  const gst = getGst();
+  assertClearTaxDocumentEnvironment(parseJson(row.ewb_response), gst);
   const hours = Math.round(Number(input.hours) || 0);
   if (hours < 1 || hours > 720) throw new HttpError(400, "Extension must be between 1 and 720 hours");
   if (!String(input.reason || "").trim() || String(input.reason).trim().length < 5) throw new HttpError(400, "An extension reason of at least 5 characters is required");
@@ -735,7 +766,7 @@ async function extendEwbFor(id, input, user) {
   if (now < validTill - 8 * 3600 * 1000 || now > validTill + 8 * 3600 * 1000) {
     throw new HttpError(400, "An e-way bill can be extended only within 8 hours before or after expiry");
   }
-  const result = await ewb.extendEwb({ bill: row, company: getCompany(), gst: getGst(), hours, reason: input.reason });
+  const result = await ewb.extendEwb({ bill: row, company: getCompany(), gst, hours, reason: input.reason });
   if (!result.ok) throw new HttpError(502, result.error);
   const nextExpiry = portalTimestamp(result.validTill);
   if (!nextExpiry || Date.parse(nextExpiry) <= Math.max(validTill, now)) {
@@ -751,9 +782,11 @@ async function updateTransporterFor(id, input, user) {
   assertNoDocumentIssue(id);
   if (user.role !== "l1") throw new HttpError(403, "Only main records can update a transporter");
   if (!row.ewb_no || row.ewb_status !== "ACT") throw new HttpError(400, "No active e-way bill to update");
+  const gst = getGst();
+  assertClearTaxDocumentEnvironment(parseJson(row.ewb_response), gst);
   if (new Date(row.ewb_valid_till) < new Date()) throw new HttpError(400, "An expired e-way bill cannot be updated");
   const transporter = validateTransporter(input || {});
-  const result = await ewb.updateTransporter({ bill: row, company: getCompany(), gst: getGst(), transporter });
+  const result = await ewb.updateTransporter({ bill: row, company: getCompany(), gst, transporter });
   if (!result.ok) throw new HttpError(502, result.error);
   run("UPDATE bills SET transporter=?, updated_at=? WHERE id=?", JSON.stringify(transporter), isoNow(), id);
   appendAudit(id, user.username, user.role, `Transporter updated — ${transporter.name}, vehicle ${transporter.vehicle}`, null);
@@ -849,6 +882,7 @@ async function generateCreditNoteIrn(billId, cnId, user) {
   }];
   const cnBill = {
     ...row, invoice_no: cn.cn_no, invoice_date: isoDate(cn.created_at),
+    precedingInvoice: { InvNo: row.invoice_no, InvDt: ddmmyyyy(row.invoice_date) },
     items: cnItems, taxable, cgst: intra ? round2(tax / 2) : 0,
     sgst: intra ? round2(tax - round2(tax / 2)) : 0, igst: intra ? 0 : tax,
     cess: 0, round_off: 0, total: cn.amount, payment_terms: "Credit note"
