@@ -187,7 +187,7 @@ async function login(user, pass) {
     const requests = [];
     const testEndpoints = createServer((request, response) => {
       requests.push([request.method, request.url, request.headers.authorization]);
-      response.writeHead(request.url === "/eway" ? 503 : 200).end();
+      response.writeHead(200).end();
     });
     await new Promise(resolve => testEndpoints.listen(0, "127.0.0.1", resolve));
     try {
@@ -203,9 +203,10 @@ async function login(user, pass) {
       requests.length = 0;
       await req("/api/settings/gst", { method: "PUT", body: { mode: "nic" } });
       const nic = await req("/api/settings/test", { method: "POST" });
-      ok(nic.json?.mode === "nic" && !nic.json.ok && nic.json.checks.some(check => check.name === "E-way bill endpoint" && check.status === "HTTP 503") &&
-        requests.map(([, path]) => path).sort().join(",") === "/eway,/irp" && requests.every(([method, , auth]) => method === "GET" && !auth),
-        "NIC connection test checks both saved direct endpoints without the gateway token");
+      ok(nic.status === 200 && nic.json?.mode === "nic" && !nic.json.ok &&
+        nic.json.checks.length === 2 && nic.json.checks.every(check => !check.ok && check.status.includes("API credentials")) &&
+        requests.length === 0,
+        "NIC connection test requires credentials for both services without calling legacy endpoints");
     } finally {
       await new Promise(resolve => testEndpoints.close(resolve));
       const { irpBaseUrl, ewbBaseUrl, gspGatewayUrl } = settings.json.settings.gst;
