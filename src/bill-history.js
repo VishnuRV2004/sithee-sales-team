@@ -40,7 +40,7 @@ function canRenumber(row) {
 
 function capabilities(row) {
   const origin = row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role;
-  const eligible = (origin === "l1" || origin === "l2" && !row.customer_gstin) && !row.deleted_at;
+  const eligible = ["l1", "l2"].includes(origin) && !row.deleted_at;
   const lock = documentLock(row);
   return {
     editBlockedReason: lock,

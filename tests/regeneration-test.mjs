@@ -54,9 +54,14 @@ test("regeneration: preview, source retention, discard, permissions, persistence
     customerId = customers.find(c => !c.gstin).id;
     let bill;
     await t.test("GST-registered customers cannot preview or accept regeneration", async () => {
-      await request("/api/bills", "POST", { customerId: customers.find(c => c.gstin).id, items: [line()] }, 400);
+      const gstBuyer = customers.find(c => c.gstin);
+      const prepBill = (await request("/api/bills", "POST", { customerId: gstBuyer.id, items: [line()] })).bill;
+      assert.equal(prepBill.canRegenerate, false);
+      const prepDenied = await request(`/api/bills/${prepBill.id}/regeneration/preview`, "POST", { targetTotal: 100000 }, 400);
+      assert.match(prepDenied.error, /GST-registered/);
+      await request(`/api/bills/${prepBill.id}/ai-analyze`, "POST", {}, 403);
       await login("main");
-      const registered = (await request("/api/bills", "POST", { customerId: customers.find(c => c.gstin).id, items: [line()] })).bill;
+      const registered = (await request("/api/bills", "POST", { customerId: gstBuyer.id, items: [line()] })).bill;
       await login("prep");
       assert.equal(registered.canRegenerate, false);
       await request(`/api/bills/${registered.id}/approve`, "POST", {}, 403);
@@ -200,6 +205,7 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       assert.equal(kept.preparationOnly, true);
       assert.equal(kept.status, "preparing");
       assert.equal(kept.invoiceNo, null);
+      await request(path, "PUT", { customerId: customers.find(c => c.gstin).id }, 400);
       assert.ok((await request("/api/bills?status=preparing")).bills.some(entry => entry.id === draft.id));
       const { bill: paid } = await request(`${path}/payment`, "PUT", { method: "upi" });
       for (const action of ["approve", "add-to-sales", "dual/push"]) {

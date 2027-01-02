@@ -120,7 +120,8 @@ function registerRoutes(router) {
         thresholds: { review: gst.reviewThreshold, ewb: gst.ewbThreshold, ewbTamilNadu: gst.tnIntraEwbThreshold, irnCancelHours: gst.irnCancelHours },
         fiscalYear: fy,
         products: all("SELECT * FROM products WHERE active = 1 ORDER BY id"),
-        customers: all("SELECT * FROM customers ORDER BY name").filter(c => ctx.user.role !== "l2" || (!c.gstin && !c.is_registered)),
+        customers: all("SELECT * FROM customers ORDER BY name").filter(c =>
+          ctx.user.role !== "l2" || ctx.query.scope === "billing" || (!c.gstin && !c.is_registered)),
         states: STATES,
         transporter: settings.transporter,
         gstRates: [0, 0.1, 0.25, 1, 1.5, 3, 5, 7.5, 12, 18, 28],
@@ -325,13 +326,13 @@ function registerRoutes(router) {
 
   register(router, "POST", "/api/bills/:id/ai-analyze", ["l2"], (req, res, ctx) => {
     const row = bills.getBill(ctx.params.id);
-    bills.assertLogin2Bill(row);
+    bills.assertUnregisteredPrepBill(row);
     if (row.status !== "preparing") throw new HttpError(400, "AI assist is available only on a bill in preparation");
     return { status: 200, body: { ok: true, analysis: ai.analyze(ctx.params.id) } };
   });
 
   register(router, "POST", "/api/bills/:id/ai-apply", ["l2"], (req, res, ctx) => {
-    bills.assertLogin2Bill(bills.getBill(ctx.params.id));
+    bills.assertUnregisteredPrepBill(bills.getBill(ctx.params.id));
     const bill = ai.apply(ctx.params.id, ctx.body, ctx.user);
     return { status: 200, body: { ok: true, bill, message: "AI-assist draft accepted — submit it for review" } };
   });
