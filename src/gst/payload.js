@@ -1,7 +1,8 @@
 "use strict";
 /* IRN and e-way bill payload builders, following the NIC/GSTN JSON schema shape. */
 
-const { ddmmyyyy, pad } = require("../util");
+const { ddmmyyyy, pad, round2 } = require("../util");
+const { HttpError } = require("../http");
 
 function splitAddress(address, city) {
   const parts = String(address || "").split(",").map(s => s.trim()).filter(Boolean);
@@ -222,9 +223,50 @@ function validateEwbPayload(p) {
   return { ok: errors.length === 0, errors };
 }
 
-function round2(n) { return Math.round((Number(n) + Number.EPSILON) * 100) / 100; }
+const party = ({ Stcd, Pos, Ph, Em, ...details }, invoice = false) => ({
+  ...details, Stcd: String(Stcd).padStart(2, "0"),
+  ...(invoice && Pos && { Pos: String(Pos).padStart(2, "0") }),
+  ...(invoice && Ph && { Ph }), ...(invoice && Em && { Em })
+});
 
-module.exports = {
+function requireDocumentAddress(label, party, provider) {
+  if (!party.Addr1 || !party.Loc || !/^[1-9]\d{5}$/.test(String(party.Pin))) {
+    throw new HttpError(400, `Save the ${label} address, city and six-digit PIN before generating a ${provider} document`);
+  }
+}
+
+function officialIrnPayload(bill, payload, provider) {
+  const seller = party(payload.SellerDtls, true);
+  const buyer = party(payload.BuyerDtls, true);
+  requireDocumentAddress("seller", seller, provider);
+  requireDocumentAddress("buyer", buyer, provider);
+  const items = Array.isArray(bill.items) ? bill.items : JSON.parse(bill.items);
+  return {
+    Version: "1.1",
+    TranDtls: { TaxSch: "GST", SupTyp: payload.TranDtls.SupTyp, RegRev: "N", IgstOnIntra: "N" },
+    DocDtls: { ...payload.DocDtls, Dt: ddmmyyyy(bill.invoice_date) },
+    SellerDtls: seller,
+    BuyerDtls: buyer,
+    ItemList: payload.ItemList.map((item, index) => {
+      const line = items[index];
+      return {
+        SlNo: item.SlNo, PrdDesc: item.PrdDesc, IsServc: "N", HsnCd: line.hsn,
+        Qty: item.Qty, Unit: item.Unit, UnitPrice: Number(item.UnitPrice.toFixed(3)), TotAmt: item.TotAmt,
+        Discount: round2(item.TotAmt - item.AssAmt), AssAmt: item.AssAmt,
+        GstRt: Number(line.gstRate), CgstAmt: item.CgstAmt, SgstAmt: item.SgstAmt, IgstAmt: item.IgstAmt,
+        TotItemVal: round2(item.AssAmt + item.CgstAmt + item.SgstAmt + item.IgstAmt)
+      };
+    }),
+    ValDtls: {
+      AssVal: payload.ValDtls.AssVal, CgstVal: payload.ValDtls.CgstVal, SgstVal: payload.ValDtls.SgstVal,
+      IgstVal: payload.ValDtls.IgstVal, CesVal: payload.ValDtls.CessVal,
+      RndOffAmt: payload.ValDtls.RndOff, TotInvVal: payload.ValDtls.TotInvVal
+    },
+    ...(bill.precedingInvoice && { RefDtls: { PrecDocDtls: [bill.precedingInvoice] } })
+  };
+}
+
+module.exports = { party, requireDocumentAddress, officialIrnPayload,
   buildIrnPayload, buildEwbPayload, validateIrnPayload, validateEwbPayload,
   sellerDtls, buyerDtls
 };

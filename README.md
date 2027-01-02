@@ -8,7 +8,7 @@ The app is a zero-dependency Node.js application with SQLite persistence and a r
 The interface uses a fixed light theme across the login screen, navigation and workspaces, including when the device prefers dark mode.
 It ships with a **built-in GST sandbox simulator**, so the full e-invoice and e-way bill workflow can be exercised
 end-to-end without live portal credentials. Live connectivity is wired through configurable **GSP bridge** or
-**NIC direct (JWT)** modes in Settings, with a separate ClearTax adapter for e-invoices and e-way bills.
+**NIC direct** modes in Settings, with a separate ClearTax adapter for e-invoices and e-way bills.
 
 ---
 
@@ -215,16 +215,18 @@ Four integration modes are available in **Settings → GST integration**.
    (JWT-shaped) and a 12-digit e-way bill number. Every request/response is logged. No live call is made.
 2. **GSP gateway** — sends the NIC-shaped payload to your GSP bridge with a bearer token. Response fields are mapped
    flexibly (`Irn`/`AckNo`/`SignedQRCode` or lower-case equivalents).
-3. **NIC direct** — RS256 JWT signed with the private key configured in Settings, sent to the configured IRP
-   endpoints. E-way bill calls use the configured access token, username and app key with AES-256-ECB payloads.
+3. **NIC direct** uses the NIC-issued API credentials and service public keys. Sithee manages authentication
+   and session renewal for IRN, e-way bill by IRN, and standalone e-way bill.
 4. **ClearTax** uses a workspace token for e-invoices and linked or standalone e-way bills. See [ClearTax sandbox setup](#cleartax-sandbox-setup).
 
-Secrets (client secret, portal password, app key, private key, GSP token, e-way auth token) are encrypted at rest
-with AES-256-GCM using a local master key in `data/.master-key`, and are never returned in plain text by the API.
+Client secrets, API passwords and provider tokens are encrypted at rest and never returned by the settings API.
 
-> **Before live use:** confirm the exact endpoint paths and authentication flow against the current NIC/GSP release
-> notes and your portal onboarding. Validate with the NIC sandbox with real test credentials. The app validates the
-> IRN/e-way payload shape locally before every call and records the full request/response in the API log.
+#### NIC direct setup
+
+1. Request official sandbox access from your registered business email. Follow [NIC e-way bill onboarding](https://docs.ewaybillgst.gov.in/apidocs/on-boarding-process.html) and the [NIC e-invoice API guide](https://docs.ewaybillgst.gov.in/Documents/eInvoice_process.pdf).
+2. Use a sandbox server and a separate database. Save the approved seller GSTIN in **Settings → Company**. In **GST integration → NIC direct**, enter your NIC-issued credentials, base URLs and public encryption keys. For e-way bills, enter the portion of the URL before `/v1.03/auth`. Select **Separate e-way bill credentials** if NIC issues a different set for that service.
+3. Select **Test saved connection** to authenticate with both services. Test an e-invoice, an e-way bill using its IRN, and a standalone e-way bill in the official sandbox. Submit the NIC test summary and register the Indian static outbound IP of the server.
+4. After approval, save the production credentials, endpoints and public keys on the production server. Use the NIC portal to extend e-way bill validity, which requires the shipment’s current location and remaining distance.
 
 ---
 

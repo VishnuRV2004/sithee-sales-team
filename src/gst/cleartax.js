@@ -1,8 +1,7 @@
 "use strict";
 
 const { HttpError } = require("../http");
-const { ddmmyyyy, round2 } = require("../util");
-const { sellerDtls, buyerDtls } = require("./payload");
+const { sellerDtls, buyerDtls, party, requireDocumentAddress, officialIrnPayload } = require("./payload");
 const { requestJson, logApi, portalTimestamp } = require("./provider-http");
 
 function host(gst) {
@@ -56,47 +55,8 @@ async function send({ gst, company, kind, path, method = "POST", payload, read, 
   };
 }
 
-const party = ({ Stcd, Pos, Ph, Em, ...details }, invoice = false) => ({
-  ...details, Stcd: String(Stcd).padStart(2, "0"),
-  ...(invoice && Pos && { Pos: String(Pos).padStart(2, "0") }),
-  ...(invoice && Ph && { Ph }), ...(invoice && Em && { Em })
-});
-
-function requireAddress(label, party) {
-  if (!party.Addr1 || !party.Loc || !/^[1-9]\d{5}$/.test(String(party.Pin))) {
-    throw new HttpError(400, `Save the ${label} address, city and six-digit PIN before generating a ClearTax document`);
-  }
-}
-
 async function generateIrn({ bill, company, gst, payload }) {
-  const seller = party(payload.SellerDtls, true);
-  const buyer = party(payload.BuyerDtls, true);
-  requireAddress("seller", seller);
-  requireAddress("buyer", buyer);
-  const items = Array.isArray(bill.items) ? bill.items : JSON.parse(bill.items);
-  const request = {
-    Version: "1.1",
-    TranDtls: { TaxSch: "GST", SupTyp: payload.TranDtls.SupTyp, RegRev: "N", IgstOnIntra: "N" },
-    DocDtls: { ...payload.DocDtls, Dt: ddmmyyyy(bill.invoice_date) },
-    SellerDtls: seller,
-    BuyerDtls: buyer,
-    ItemList: payload.ItemList.map((item, index) => {
-      const line = items[index];
-      return {
-        SlNo: item.SlNo, PrdDesc: item.PrdDesc, IsServc: "N", HsnCd: line.hsn,
-        Qty: item.Qty, Unit: item.Unit, UnitPrice: Number(item.UnitPrice.toFixed(3)), TotAmt: item.TotAmt,
-        Discount: round2(item.TotAmt - item.AssAmt), AssAmt: item.AssAmt,
-        GstRt: Number(line.gstRate), CgstAmt: item.CgstAmt, SgstAmt: item.SgstAmt, IgstAmt: item.IgstAmt,
-        TotItemVal: round2(item.AssAmt + item.CgstAmt + item.SgstAmt + item.IgstAmt)
-      };
-    }),
-    ValDtls: {
-      AssVal: payload.ValDtls.AssVal, CgstVal: payload.ValDtls.CgstVal, SgstVal: payload.ValDtls.SgstVal,
-      IgstVal: payload.ValDtls.IgstVal, CesVal: payload.ValDtls.CessVal,
-      RndOffAmt: payload.ValDtls.RndOff, TotInvVal: payload.ValDtls.TotInvVal
-    },
-    ...(bill.precedingInvoice && { RefDtls: { PrecDocDtls: [bill.precedingInvoice] } })
-  };
+  const request = officialIrnPayload(bill, payload, "ClearTax");
   const result = await send({
     gst, company, kind: "IRP", path: "/einv/v1/govt/api/Invoice/", payload: request,
     accepted: data => data?.Success === "Y"
@@ -137,8 +97,8 @@ async function generateEwb({ bill, company, gst, payload }) {
   } else {
     const buyer = party(buyerDtls(bill));
     const seller = party(sellerDtls(company));
-    requireAddress("seller", seller);
-    requireAddress("buyer", buyer);
+    requireDocumentAddress("seller", seller, "ClearTax");
+    requireDocumentAddress("buyer", buyer, "ClearTax");
     const items = Array.isArray(bill.items) ? bill.items : JSON.parse(bill.items);
     const request = {
       DocumentType: payload.docType, DocumentNumber: payload.docNo, DocumentDate: payload.docDt,

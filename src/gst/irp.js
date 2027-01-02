@@ -8,6 +8,7 @@ const { nicDateTime } = require("../util");
 const { assertProductionGst } = require("../settings");
 const { requestJson, logApi } = require("./provider-http");
 const clearTax = require("./cleartax");
+const nic = require("./nic");
 
 function simulateJwt(claims) {
   const b64 = o => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -24,24 +25,6 @@ function makeQrSvg(token, cellSize = 3) {
   return qr.createSvgTag({ cellSize, margin: cellSize * 2, scalable: true, alt: "e-Invoice signed QR", title: "GST e-Invoice" });
 }
 
-/** Build a NIC-style RS256 JWT from the configured private key (NIC direct mode). */
-function makeNicJwt(gstConfig) {
-  const b64 = o => Buffer.from(JSON.stringify(o)).toString("base64url");
-  const now = Math.floor(Date.now() / 1000);
-  const header = b64({ alg: "RS256", typ: "JWT" });
-  const payload = b64({
-    iss: gstConfig.gstinUsername || gstConfig.clientId,
-    sub: gstConfig.gstinUsername || gstConfig.clientId,
-    exp: now + 3600,
-    iat: now
-  });
-  const signer = crypto.createSign("RSA-SHA256");
-  signer.update(`${header}.${payload}`);
-  signer.end();
-  const signature = signer.sign(gstConfig.privateKeyPem).toString("base64url");
-  return `${header}.${payload}.${signature}`;
-}
-
 /**
  * Generate an IRN.
  * Returns { ok, irn, ackNo, ackDt, signedInvoice, signedQr, status, error, payload, response, mode }
@@ -56,6 +39,10 @@ async function generateIrn({ bill, company, gst, docType = "INV" }) {
 
   const mode = gst.mode || "sandbox";
   if (mode === "cleartax") return clearTax.generateIrn({ bill, company, gst, payload });
+  if (mode === "nic") {
+    const result = await nic.generateIrn({ bill, company, gst, payload });
+    return result.ok ? { ...result, qrSvg: makeQrSvg(result.signedQr) } : result;
+  }
   if (mode === "sandbox") {
     await new Promise(r => setTimeout(r, 500 + Math.random() * 350));
     const irn = crypto.createHash("sha256")
@@ -109,44 +96,14 @@ async function generateIrn({ bill, company, gst, docType = "INV" }) {
     };
   }
 
-  // NIC direct
-  if (!gst.privateKeyPem) return { ok: false, error: "NIC private key is not configured", payload };
-  const url = (gst.irpBaseUrl || "").replace(/\/$/, "") + (gst.irnPath || "/v1.03/Invoice");
-  let res;
-  try {
-    res = await requestJson(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "authorization": "Bearer " + makeNicJwt(gst),
-        "client_id": gst.clientId || "",
-        "client_secret": gst.clientSecret || "",
-        "gstin": company.gstin,
-        "user_name": gst.gstinUsername || ""
-      },
-      body: JSON.stringify(payload)
-    });
-  } catch (e) {
-    logApi("IRP", "nic", url, payload, { error: e.message }, "failed");
-    return { ok: false, uncertain: true, error: "Could not confirm the IRP response", payload };
-  }
-  logApi("IRP", "nic", url, payload, res.body, res.status === 200 ? "success" : "failed");
-  const b = res.body || {};
-  if (res.status !== 200 || b.Status === 0 || b.Status === "0") {
-    return { ok: false, error: b.ErrorMessage || b.InfoDtls || "IRP rejected the invoice", payload, response: res.body };
-  }
-  return {
-    ok: true, irn: b.Irn, ackNo: b.AckNo, ackDt: b.AckDt,
-    signedInvoice: b.SignedInvoice || "", signedQr: b.SignedQRCode || "",
-    status: b.IrnStatus || b.Status || "ACT", payload, response: res.body, mode,
-    qrSvg: b.SignedQRCode ? makeQrSvg(b.SignedQRCode) : ""
-  };
+  return { ok: false, error: "Unknown GST mode", payload };
 }
 
 async function cancelIrn({ bill, company, gst, reason }) {
   assertProductionGst(gst);
   const mode = gst.mode || "sandbox";
   if (mode === "cleartax") return clearTax.cancelIrn({ bill, company, gst, reason });
+  if (mode === "nic") return nic.cancelIrn({ bill, company, gst, reason });
   const payload = { Irn: bill.irn, CnlRsn: "2", CnlRem: String(reason).slice(0, 100) };
   if (mode === "sandbox") {
     await new Promise(r => setTimeout(r, 350));
@@ -154,14 +111,11 @@ async function cancelIrn({ bill, company, gst, reason }) {
     logApi("IRP", "sandbox", gst.cancelIrnPath || "/v1.03/CancelIRN", payload, response, "success");
     return { ok: true, ...response, payload, response, mode, simulated: true };
   }
-  const base = gst.irpBaseUrl?.replace(/\/$/, "");
-  const url = mode === "gsp" ? gst.gspGatewayUrl : base + (gst.cancelIrnPath || "/v1.03/CancelIRN");
+  const url = gst.gspGatewayUrl;
   if (!url) return { ok: false, error: "GSP gateway URL is not configured" };
-  const headers = mode === "gsp"
-    ? { "content-type": "application/json", authorization: "Bearer " + (gst.gspToken || "") }
-    : { "content-type": "application/json", authorization: "Bearer " + makeNicJwt(gst), client_id: gst.clientId || "", client_secret: gst.clientSecret || "", gstin: company.gstin };
+  const headers = { "content-type": "application/json", authorization: "Bearer " + (gst.gspToken || "") };
   let res;
-  try { res = await requestJson(url, { method: "POST", headers, body: JSON.stringify(mode === "gsp" ? { action: "CANCELIRN", payload } : payload) }); }
+  try { res = await requestJson(url, { method: "POST", headers, body: JSON.stringify({ action: "CANCELIRN", payload }) }); }
   catch (e) { return { ok: false, error: "Could not reach the IRP: " + e.message }; }
   logApi("IRP", mode, url, payload, res.body, res.status === 200 ? "success" : "failed");
   if (res.status !== 200 || res.body?.Status === 0) return { ok: false, error: res.body?.ErrorMessage || "IRP cancellation failed" };

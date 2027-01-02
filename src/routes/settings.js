@@ -3,11 +3,12 @@
 
 const { HttpError } = require("../http");
 const { get, all, run, transaction } = require("../db");
-const { saveCompany, saveGst, publicSettings, getGst } = require("../settings");
+const { saveCompany, saveGst, publicSettings, getGst, getCompany } = require("../settings");
 const { hashPassword, validateNewPassword, revokeUserSessions } = require("../auth");
 const { isoNow } = require("../util");
 const { register } = require("./core");
 const { host: clearTaxHost } = require("../gst/cleartax");
+const { testConnections: testNicConnections } = require("../gst/nic-session");
 
 function registerRoutes(router) {
   register(router, "GET", "/api/settings", ["l1"], (req, res, ctx) => {
@@ -48,13 +49,21 @@ function registerRoutes(router) {
         }
       };
     }
+    if (gst.mode === "nic") {
+      const checks = await testNicConnections(gst, getCompany());
+      const ok = checks.every(check => check.ok);
+      return { status: 200, body: {
+        ok, mode: gst.mode, checks,
+        message: ok ? "Both NIC services accepted the saved credentials. No documents were issued."
+          : "Check the settings and API access for each NIC service below."
+      } };
+    }
     if (gst.mode === "cleartax" && !gst.clearTaxToken) {
       return { status: 200, body: { ok: false, mode: gst.mode, message: "Save the ClearTax workspace token first.", checks: [] } };
     }
     const endpoints = gst.mode === "gsp"
       ? [["GSP gateway", gst.gspGatewayUrl]]
-      : gst.mode === "cleartax" ? [["ClearTax " + gst.clearTaxEnvironment, clearTaxHost(gst)]]
-      : [["IRP endpoint", gst.irpBaseUrl], ["E-way bill endpoint", gst.ewbBaseUrl]];
+      : [["ClearTax " + gst.clearTaxEnvironment, clearTaxHost(gst)]];
     const headers = gst.mode === "gsp" && gst.gspToken ? { authorization: "Bearer " + gst.gspToken } : {};
     const results = await Promise.all(endpoints.map(async ([name, value]) => {
       if (!value) return { name, value: "No URL", status: "Not configured", reachable: false };

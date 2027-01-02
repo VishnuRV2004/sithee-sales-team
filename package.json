@@ -17,7 +17,7 @@
     "dev": "node --watch server.js",
     "seed": "node src/seed.js",
     "test:sessions": "node --test tests/workspace-session-test.mjs",
-    "test:production": "node --test tests/production-readiness-test.mjs",
+    "test:production": "node --test --test-concurrency=1 tests/production-readiness-test.mjs tests/nic-direct-test.mjs",
     "test:cleartax": "node --test tests/cleartax-test.mjs",
     "test": "node tests/api-test.mjs",
     "test:dual": "node tests/dual-value-test.mjs",

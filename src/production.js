@@ -6,7 +6,7 @@ const { getGst } = require("./settings");
 
 function checkProductionStartup() {
   if (get("SELECT 1 FROM settings WHERE key='sandbox_seeded'") ||
-      get("SELECT 1 FROM api_log WHERE mode='sandbox' LIMIT 1") ||
+      get("SELECT 1 FROM api_log WHERE mode='sandbox' OR (mode='nic-sandbox' AND status='success') LIMIT 1") ||
       get(`SELECT 1 FROM bills WHERE
         (id='TXN-1042' AND invoice_no='SN2627-0012' AND created_at='2026-12-16T04:30:00.000Z')
         OR (id='TXN-1046' AND invoice_no='SN2627-0013' AND created_at='2026-12-17T04:30:00.000Z') LIMIT 1`)) {

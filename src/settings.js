@@ -7,6 +7,7 @@ const crypto = require("node:crypto");
 const { DB_PATH, get, run, transaction } = require("./db");
 const { HttpError } = require("./http");
 const { validateGstin, STATES } = require("./util");
+const { validateNicEnvironment, nicBase, publicKey } = require("./gst/nic-config");
 
 const DATA_DIR = path.join(__dirname, "..", "data");
 const KEY_PATH = path.resolve(process.env.SITHEE_MASTER_KEY_FILE ||
@@ -48,7 +49,8 @@ function decrypt(value) {
   return Buffer.concat([decipher.update(Buffer.from(dataB64, "base64")), decipher.final()]).toString("utf8");
 }
 
-const SECRET_KEYS = ["clientSecret", "password", "appKey", "privateKeyPem", "gspToken", "ewbAuthToken", "clearTaxToken"];
+const NIC_SECRETS = ["nicClientSecret", "nicPassword", "nicEwbClientSecret", "nicEwbPassword"];
+const SECRET_KEYS = ["clientSecret", "password", "appKey", "privateKeyPem", "gspToken", "ewbAuthToken", "clearTaxToken", ...NIC_SECRETS];
 
 const DEFAULTS = {
   company: {
@@ -90,6 +92,20 @@ const DEFAULTS = {
     clearTaxEnvironment: "sandbox",
     clearTaxToken: "",
     ewbAuthToken: "",
+    nicEnvironment: "sandbox",
+    nicIrpBaseUrl: "",
+    nicEwbBaseUrl: "",
+    nicClientId: "",
+    nicClientSecret: "",
+    nicUsername: "",
+    nicPassword: "",
+    nicIrpPublicKey: "",
+    nicEwbPublicKey: "",
+    nicEwbClientId: "",
+    nicEwbClientSecret: "",
+    nicEwbUsername: "",
+    nicEwbPassword: "",
+    nicEwbCredentials: "shared",
     reviewThreshold: 100000,
     ewbThreshold: 50000,
     tnIntraEwbThreshold: 100000,
@@ -127,7 +143,8 @@ function getGst() {
 function getTransporter() { return readJson("transporter", DEFAULTS.transporter); }
 
 function isGstSandbox(gst) {
-  return gst.mode === "sandbox" || (gst.mode === "cleartax" && gst.clearTaxEnvironment === "sandbox");
+  return gst.mode === "sandbox" || (gst.mode === "cleartax" && gst.clearTaxEnvironment === "sandbox") ||
+    (gst.mode === "nic" && gst.nicEnvironment === "sandbox");
 }
 
 function assertProductionCompany() {
@@ -137,16 +154,17 @@ function assertProductionCompany() {
 }
 
 function assertProductionGst(gst) {
+  if (gst.mode === "nic") validateNicEnvironment(gst);
   if (process.env.NODE_ENV !== "production") return;
   assertProductionCompany();
   if (!["gsp", "nic", "cleartax"].includes(gst.mode)) {
     throw new HttpError(409, "Configure the production GST provider in Main records before generating documents");
   }
-  if (!isGstSandbox(gst) && get("SELECT 1 FROM api_log WHERE mode='cleartax-sandbox' AND status='success' LIMIT 1")) {
-    throw new HttpError(409, "This database contains ClearTax sandbox documents. Use a separate database for live GST.");
+  if (!isGstSandbox(gst) && get("SELECT 1 FROM api_log WHERE mode IN ('cleartax-sandbox', 'nic-sandbox') AND status='success' LIMIT 1")) {
+    throw new HttpError(409, "This database contains provider sandbox documents. Use a separate database for live GST.");
   }
-  if (gst.mode === "cleartax") return; // The adapter uses fixed HTTPS provider hosts.
-  const endpoints = gst.mode === "gsp" ? [gst.gspGatewayUrl] : [gst.irpBaseUrl, gst.ewbBaseUrl];
+  if (gst.mode === "cleartax" || gst.mode === "nic") return; // Each adapter validates its provider endpoints.
+  const endpoints = [gst.gspGatewayUrl];
   for (const endpoint of endpoints) {
     let url;
     try { url = new URL(endpoint); } catch { /* Validation below. */ }
@@ -190,6 +208,21 @@ function saveGst(input) {
     if (next.clearTaxEnvironment !== current.clearTaxEnvironment && current.clearTaxToken && !String(input.clearTaxToken || "").trim()) {
       throw new HttpError(400, "Enter the token for the selected ClearTax environment");
     }
+  }
+  if (next.mode === "nic") {
+    validateNicEnvironment(next);
+    if (!["shared", "separate"].includes(next.nicEwbCredentials)) throw new HttpError(400, "Choose how NIC e-way bill credentials are supplied");
+    if (next.nicEnvironment !== current.nicEnvironment) {
+      for (const key of NIC_SECRETS) {
+        if (current[key] && !String(input[key] || "").trim()) {
+          throw new HttpError(400, "Enter the NIC credentials for the selected environment");
+        }
+      }
+    }
+    nicBase(next, "irp");
+    if (next.nicEwbBaseUrl) nicBase(next, "ewb");
+    if (next.nicIrpPublicKey) publicKey(next.nicIrpPublicKey, "e-invoice");
+    if (next.nicEwbPublicKey) publicKey(next.nicEwbPublicKey, "e-way bill");
   }
   next.reviewThreshold = Number(next.reviewThreshold) || 100000;
   next.ewbThreshold = Number(next.ewbThreshold) || 50000;
@@ -238,7 +271,21 @@ function publicSettings() {
       hasAppKey: !!gst.appKey,
       hasPrivateKey: !!gst.privateKeyPem,
       hasGspToken: !!gst.gspToken,
-      hasEwbAuthToken: !!gst.ewbAuthToken
+      nicEnvironment: gst.nicEnvironment,
+      nicLocalFixture: process.env.NODE_ENV !== "production" && process.env.SITHEE_NIC_LOCAL_FIXTURE === "1",
+      nicIrpBaseUrl: gst.nicIrpBaseUrl,
+      nicEwbBaseUrl: gst.nicEwbBaseUrl,
+      nicClientId: gst.nicClientId,
+      nicUsername: gst.nicUsername,
+      nicIrpPublicKey: gst.nicIrpPublicKey,
+      nicEwbPublicKey: gst.nicEwbPublicKey,
+      nicEwbClientId: gst.nicEwbClientId,
+      nicEwbUsername: gst.nicEwbUsername,
+      nicEwbCredentials: gst.nicEwbCredentials,
+      hasNicClientSecret: !!gst.nicClientSecret,
+      hasNicPassword: !!gst.nicPassword,
+      hasNicEwbClientSecret: !!gst.nicEwbClientSecret,
+      hasNicEwbPassword: !!gst.nicEwbPassword
     },
     transporter: getTransporter()
   };

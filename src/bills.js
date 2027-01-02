@@ -646,15 +646,16 @@ async function generateEwbFor(id, input, user) {
   const gst = getGst();
   const assessment = assess(row, company, gst);
   if (user.role === "l2" && !assessment.ewbRequired) throw new HttpError(400, "An e-way bill is not required for this consignment value");
-  if (gst.mode === "cleartax") {
+  if (gst.mode === "cleartax" || gst.mode === "nic") {
+    const provider = gst.mode === "nic" ? "NIC" : "ClearTax";
     if (assessment.einvRequired && !(row.irn && row.irn_status === "ACT")) {
-      throw new HttpError(400, "Generate the e-invoice before generating the ClearTax e-way bill");
+      throw new HttpError(400, "Generate the e-invoice before generating the " + provider + " e-way bill");
     }
     if (row.irn && row.irn_status === "ACT") {
       const document = parseJson(row.irn_response);
-      assertClearTaxDocumentEnvironment(document, gst);
-      if (document?.simulated && !document.clearTaxEnvironment) {
-        throw new HttpError(400, "This IRN was created by the built-in simulator. Use a new draft for ClearTax testing.");
+      assertGstDocumentEnvironment(document, gst);
+      if (document?.simulated && !document.clearTaxEnvironment && !document.nicEnvironment) {
+        throw new HttpError(400, "This IRN was created by the built-in simulator. Use a new draft for " + provider + " testing.");
       }
     }
   }
@@ -698,9 +699,12 @@ function validateTransporter(input) {
   };
 }
 
-function assertClearTaxDocumentEnvironment(document, gst) {
+function assertGstDocumentEnvironment(document, gst) {
   if (document?.clearTaxEnvironment && (gst.mode !== "cleartax" || document.clearTaxEnvironment !== gst.clearTaxEnvironment)) {
     throw new HttpError(409, "Use the ClearTax environment that issued this document");
+  }
+  if (document?.nicEnvironment && (gst.mode !== "nic" || document.nicEnvironment !== gst.nicEnvironment)) {
+    throw new HttpError(409, "Use the NIC environment that issued this document");
   }
 }
 
@@ -711,9 +715,9 @@ async function cancelIrnFor(id, reason, user) {
   if (!row.irn || row.irn_status !== "ACT") throw new HttpError(400, "No active IRN to cancel");
   const gst = getGst();
   const company = getCompany();
-  assertClearTaxDocumentEnvironment(parseJson(row.irn_response), gst);
-  if (gst.mode === "cleartax" && row.ewb_no && row.ewb_status === "ACT") {
-    throw new HttpError(400, "Cancel the linked e-way bill before cancelling the ClearTax IRN");
+  assertGstDocumentEnvironment(parseJson(row.irn_response), gst);
+  if ((gst.mode === "cleartax" || gst.mode === "nic") && row.ewb_no && row.ewb_status === "ACT") {
+    throw new HttpError(400, "Cancel the linked e-way bill before cancelling the IRN");
   }
   const ackTime = new Date(row.ack_dt || row.updated_at).getTime();
   const hours = Number(gst.irnCancelHours) || 24;
@@ -743,7 +747,7 @@ async function cancelEwbFor(id, reason, user) {
   if (Date.now() - new Date(row.ewb_dt).getTime() > 24 * 3600 * 1000) throw new HttpError(400, "This e-way bill is outside the 24-hour cancellation window; use the official correction process");
   if (!String(reason || "").trim() || String(reason).trim().length < 5) throw new HttpError(400, "A cancellation reason of at least 5 characters is required");
   const gst = getGst();
-  assertClearTaxDocumentEnvironment(parseJson(row.ewb_response), gst);
+  assertGstDocumentEnvironment(parseJson(row.ewb_response), gst);
   const result = await ewb.cancelEwb({ bill: row, company: getCompany(), gst, reason });
   if (!result.ok) throw new HttpError(502, result.error);
   run("UPDATE bills SET ewb_status='CNL', ewb_response=?, updated_at=? WHERE id=?", JSON.stringify(result.response), isoNow(), id);
@@ -757,7 +761,7 @@ async function extendEwbFor(id, input, user) {
   if (user.role !== "l1") throw new HttpError(403, "Only main records can extend an e-way bill");
   if (!row.ewb_no || row.ewb_status !== "ACT") throw new HttpError(400, "No active e-way bill to extend");
   const gst = getGst();
-  assertClearTaxDocumentEnvironment(parseJson(row.ewb_response), gst);
+  assertGstDocumentEnvironment(parseJson(row.ewb_response), gst);
   const hours = Math.round(Number(input.hours) || 0);
   if (hours < 1 || hours > 720) throw new HttpError(400, "Extension must be between 1 and 720 hours");
   if (!String(input.reason || "").trim() || String(input.reason).trim().length < 5) throw new HttpError(400, "An extension reason of at least 5 characters is required");
@@ -783,12 +787,15 @@ async function updateTransporterFor(id, input, user) {
   if (user.role !== "l1") throw new HttpError(403, "Only main records can update a transporter");
   if (!row.ewb_no || row.ewb_status !== "ACT") throw new HttpError(400, "No active e-way bill to update");
   const gst = getGst();
-  assertClearTaxDocumentEnvironment(parseJson(row.ewb_response), gst);
+  assertGstDocumentEnvironment(parseJson(row.ewb_response), gst);
   if (new Date(row.ewb_valid_till) < new Date()) throw new HttpError(400, "An expired e-way bill cannot be updated");
   const transporter = validateTransporter(input || {});
   const result = await ewb.updateTransporter({ bill: row, company: getCompany(), gst, transporter });
   if (!result.ok) throw new HttpError(502, result.error);
-  run("UPDATE bills SET transporter=?, updated_at=? WHERE id=?", JSON.stringify(transporter), isoNow(), id);
+  const savedTransporter = gst.mode === "nic"
+    ? { ...(parseJson(row.transporter) || {}), name: transporter.name, gstin: transporter.gstin }
+    : transporter;
+  run("UPDATE bills SET transporter=?, updated_at=? WHERE id=?", JSON.stringify(savedTransporter), isoNow(), id);
   appendAudit(id, user.username, user.role, `Transporter updated — ${transporter.name}, vehicle ${transporter.vehicle}`, null);
   return serialize(getBill(id));
 }
