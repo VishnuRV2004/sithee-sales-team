@@ -2,9 +2,10 @@ import { get, post } from "../api.js";
 import { esc, money2, fmtDate, fmtDateTime, confirmDialog, toast, paymentTypeLabel, filterLabel } from "../ui.js";
 import { historyForRole } from "../presentation.js";
 import { activityTimeline } from "../activity-timeline.js";
+import { prefixSearch } from "../list-search.js";
 
 const statusName = status => ({ preparing: "Draft", awaiting: "Awaiting review", approved: "Approved", posted: "Completed" }[status] || status);
-const select = (label, name, options) => `<label class="field"><span>${label}</span><select class="select" name="${name}"><option value="">All</option>${options.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("")}</select></label>`;
+const select = (label, name, options, attrs = "") => `<label class="field"><span>${label}</span><select class="select" name="${name}" ${attrs}><option value="">All</option>${options.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("")}</select></label>`;
 const input = (label, name, type = "text") => `<label class="field"><span>${label}</span><input class="input" name="${name}" type="${type}" ${type === "number" ? 'min="0" step="0.01"' : ""}></label>`;
 const snapshotView = snapshot => `<p>${esc(snapshot.customer_name)} · ${esc(snapshot.invoice_date)}</p><table class="billing-history-table"><thead><tr><th>Product / HSN</th><th>Qty</th><th>Rate</th><th>GST</th></tr></thead><tbody>${JSON.parse(snapshot.items).map(i => `<tr><td>${esc(i.description)}<small>${esc(i.hsn)} · ${esc(i.unit)}</small></td><td>${esc(i.qty)}</td><td>${money2(i.rate)}</td><td>${esc(i.gstRate)}%</td></tr>`).join("")}</tbody></table><p>Discount ${money2(snapshot.discount)} · Total ${money2(snapshot.total)}</p><p>${snapshot.payment_plan ? JSON.parse(snapshot.payment_plan).parts.map(p => `${esc(p.method.toUpperCase())} ${money2(p.amount)}`).join(" · ") : "Payment not selected"}</p>`;
 
@@ -56,7 +57,7 @@ export function createBillHistory(dialog, { states, supplierState, mode, role = 
     <div class="billing-history-tabs" role="tablist" aria-label="Bill records">${[["drafts", "Drafts"], ["all", "All bills"], ["deleted", "Deleted"]].map(([id, name]) => `<button class="btn" role="tab" data-tab="${id}" aria-selected="false">${name} <span data-count="${id}"></span></button>`).join("")}</div>
     <form class="billing-history-search" role="search"><label class="field"><span>Search bills</span><input class="input" name="q" type="search" placeholder="Bill number, customer, phone, product, HSN or e-way number"></label><button class="btn" type="button" data-reset>Reset filters</button></form>
     <details class="billing-history-filters"><summary class="btn filter-button">${filterLabel()}</summary><div class="billing-history-filter-grid">
-    ${select("Customer", "customer", [])}${select("Status", "status", ["preparing", "awaiting", "approved", "posted"].map(s => [s, statusName(s)]))}
+    ${select("Customer", "customer", [], 'data-search-options="Search customers"')}${select("Status", "status", ["preparing", "awaiting", "approved", "posted"].map(s => [s, statusName(s)]))}
     ${select("Payment method", "payment", [["none", "Not selected"], ...["cash", "card", "upi", "split", "credit"].map(s => [s, s.toUpperCase()])])}
     ${select("Date to search", "dateType", [["invoiceDate", "Invoice date"], ["createdAt", "Created date"], ["updatedAt", "Last updated"], ["deletedAt", "Deleted date"]])}
     ${input("From date", "from", "date")}${input("To date", "to", "date")}${input("Minimum total ₹", "min", "number")}${input("Maximum total ₹", "max", "number")}
@@ -76,12 +77,12 @@ export function createBillHistory(dialog, { states, supplierState, mode, role = 
     $(".billing-history-filters .filter-label").textContent = `Filters${filterCount ? ` (${filterCount})` : ""}`;
     dialog.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
     for (const [name, count] of [["drafts", bills.filter(b => canManage(b) && !b.deletedAt && b.status === "preparing").length], ["all", bills.filter(b => !b.deletedAt).length], ["deleted", bills.filter(b => b.deletedAt).length]]) $(`[data-count="${name}"]`).textContent = count;
-    const q = value("q").toLocaleLowerCase(), payment = value("payment"), eway = value("eway");
+    const matches = prefixSearch(value("q")), payment = value("payment"), eway = value("eway");
     const dateType = value("dateType") || "invoiceDate";
     let rows = bills.filter(b => {
       if (tab === "deleted" ? !b.deletedAt : b.deletedAt || (tab === "drafts" && (b.status !== "preparing" || !canManage(b)))) return false;
-      const search = [b.id, b.invoiceNo, b.draftInvoiceNo, b.customerName, b.customerPhone, b.customerCity, b.ewbNo, b.deletionReason, ...b.items.flatMap(i => [i.description, i.hsn])].join(" ").toLocaleLowerCase();
-      if (q && !q.split(/\s+/).every(word => search.includes(word))) return false;
+      if (!matches(b.id, b.invoiceNo, b.draftInvoiceNo, b.customerName, b.customerPhone, b.customerCity, b.ewbNo, b.deletionReason,
+        ...b.items.flatMap(i => [i.description, i.hsn]))) return false;
       if (value("customer") && String(b.customerId) !== value("customer")) return false;
       if (value("status") && b.status !== value("status")) return false;
       if (payment && (payment === "none" ? !!b.paymentPlan : b.paymentPlan?.method !== payment && !b.paymentPlan?.parts?.some(p => p.method === payment))) return false;

@@ -2,7 +2,8 @@
 import { post } from "./api.js";
 
 export function savesSaleOnPrint(bill, role) {
-  return bill.createdRole === role && !bill.deletedAt && ["preparing", "awaiting", "approved"].includes(bill.status) && !!bill.paymentPlan && !bill.paymentPlan.needsReview;
+  return bill.createdRole === role && !bill.preparationOnly && !bill.deletedAt &&
+    ["preparing", "awaiting", "approved"].includes(bill.status) && !!bill.paymentPlan && !bill.paymentPlan.needsReview;
 }
 
 export function missingInvoiceDocuments(bill) {

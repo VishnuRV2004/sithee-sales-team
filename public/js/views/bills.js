@@ -4,6 +4,7 @@ import { get, downloadCsv, salesChangeKey } from "../api.js";
 import { canContinueIssuing, continuesToDocuments, continueIssuing } from "../billing-next-step.js";
 import { renderWorkspace, tabs } from "../operations-ui.js";
 import { canEditFinishedBill, editFinishedBill } from "../reopen-bill.js";
+import { prefixSearch } from "../list-search.js";
 import {
   esc, money, fmtDate, statusPill, icon, emptyState, filterDisclosure, toast, docChip
 } from "../ui.js";
@@ -27,8 +28,10 @@ export async function render(root, ctx) {
   const role = ctx.state.user.role;
   const activeFilter = status && FILTERS.find(filter => filter.key === status);
   const renderRow = bill => row(bill, role);
-  let rendered = bills.map(renderRow).join("");
-  let currentBills = new Map(bills.map(bill => [bill.id, bill]));
+  const registerBills = bills => bills.filter(bill => !bill.preparationOnly);
+  const listedBills = registerBills(bills);
+  let rendered = listedBills.map(renderRow).join("");
+  let currentBills = new Map(listedBills.map(bill => [bill.id, bill]));
 
   renderWorkspace(root, `<div class="sales-register ops-workspace" data-workspace="bills">
       <header class="page-head">
@@ -53,7 +56,7 @@ export async function render(root, ctx) {
             <span id="result-count" role="status"></span>
           </div>
         </div>
-        <div class="table-wrap" ${bills.length ? "" : "hidden"}><table class="table" id="bill-table" role="table" aria-label="Sales register bills">
+        <div class="table-wrap" ${listedBills.length ? "" : "hidden"}><table class="table" id="bill-table" role="table" aria-label="Sales register bills">
           <colgroup><col class="register-col-invoice"><col class="register-col-customer"><col class="register-col-date">
             <col class="register-col-total"><col class="register-col-status"><col class="register-col-actions"></colgroup>
           <thead role="rowgroup"><tr role="row">
@@ -62,7 +65,7 @@ export async function render(root, ctx) {
           </tr></thead>
           <tbody role="rowgroup">${rendered}</tbody>
         </table></div>
-        <div id="bill-empty" ${bills.length ? "hidden" : ""}>${emptyState("No bills in this view", "Change the filter or create a new bill.", "register")}</div>
+        <div id="bill-empty" ${listedBills.length ? "hidden" : ""}>${emptyState("No bills in this view", "Change the filter or create a new bill.", "register")}</div>
         <p class="sales-register-empty" id="bill-no-matches" hidden>No bills match your search. Try another invoice or customer.</p>
       </div>
     </div>`);
@@ -73,10 +76,10 @@ export async function render(root, ctx) {
   const count = root.querySelector("#result-count");
   const noMatches = root.querySelector("#bill-no-matches");
   function filterRows() {
-    const term = search.value.trim().toLowerCase();
+    const matches = prefixSearch(search.value);
     let visible = 0;
     for (const tr of tbody.rows) {
-      tr.hidden = !`${tr.dataset.search} ${tr.textContent}`.toLowerCase().includes(term);
+      tr.hidden = !matches(tr.dataset.search, tr.textContent);
       if (!tr.hidden) visible++;
     }
     count.textContent = `${visible} bill${visible === 1 ? "" : "s"}`;
@@ -110,7 +113,8 @@ export async function render(root, ctx) {
     refreshing = true;
     liveRefreshPending = false;
     try {
-      const { bills: next } = await get(endpoint, { signal });
+      const { bills: refreshed } = await get(endpoint, { signal });
+      const next = registerBills(refreshed);
       if (!results.isConnected || signal.aborted || tbody.contains(document.activeElement)) return;
       const markup = next.map(renderRow).join("");
       currentBills = new Map(next.map(bill => [bill.id, bill]));
@@ -198,7 +202,7 @@ function row(b, role) {
     </td>
     <td role="cell" class="num record-value register-total-cell">${money(shownTotal)}</td>
     <td role="cell" class="register-status-cell">
-      ${statusPill(paidSale ? "posted" : b.status)}
+      ${statusPill(b.status)}
       ${documents ? `<div class="sales-register-documents">${documents}</div>` : ""}
     </td>
     <td role="cell" class="actions register-action-cell">

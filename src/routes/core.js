@@ -126,7 +126,7 @@ function registerRoutes(router) {
         gstRates: [0, 0.1, 0.25, 1, 1.5, 3, 5, 7.5, 12, 18, 28],
         counts: {
           pending: get("SELECT COUNT(*) c FROM bills WHERE deleted_at IS NULL AND status = 'awaiting'").c,
-          preparing: get("SELECT COUNT(*) c FROM bills WHERE deleted_at IS NULL AND status = 'preparing'").c,
+          preparing: get("SELECT COUNT(*) c FROM bills WHERE deleted_at IS NULL AND status = 'preparing' AND (preparation_only=0 OR ?='l2')", ctx.user.role).c,
           approved: get("SELECT COUNT(*) c FROM bills WHERE deleted_at IS NULL AND status = 'approved'").c,
           posted: get("SELECT COUNT(*) c FROM bills WHERE deleted_at IS NULL AND status = 'posted'").c
         }
@@ -196,6 +196,10 @@ function registerRoutes(router) {
     const bill = bills.addToSales(ctx.params.id, ctx.body, ctx.user);
     return { status: 200, body: { ok: true, bill, message: "Sale added successfully" } };
   });
+
+  register(router, "POST", "/api/bills/:id/preparation-destination", ["l2"], (req, res, ctx) => ({
+    status: 200, body: { ok: true, bill: bills.setPreparationDestination(ctx.params.id, ctx.body, ctx.user) }
+  }));
 
   register(router, "POST", "/api/bills/:id/credit-note", ["l1"], (req, res, ctx) => {
     const cn = bills.addCreditNote(ctx.params.id, ctx.body, ctx.user);
@@ -335,9 +339,9 @@ function registerRoutes(router) {
   /* ---------- customers ---------- */
   router.get("/api/customers", (req, res, ctx) => {
     if (!ctx.user) throw new HttpError(401, "Authentication required");
-    let rows = all(`SELECT c.*, (SELECT COUNT(*) FROM bills b WHERE b.deleted_at IS NULL AND b.customer_id = c.id) AS bill_count,
+    let rows = all(`SELECT c.*, (SELECT COUNT(*) FROM bills b WHERE b.deleted_at IS NULL AND b.customer_id = c.id AND (b.preparation_only=0 OR ?='l2')) AS bill_count,
       (SELECT COALESCE(SUM(total),0) FROM bills b WHERE b.deleted_at IS NULL AND b.customer_id = c.id AND b.status = 'posted') AS posted_value
-      FROM customers c ORDER BY c.name`);
+      FROM customers c ORDER BY c.name`, ctx.user.role);
     if (ctx.query.registered === "1") rows = rows.filter(r => r.is_registered);
     if (ctx.user.role === "l2") rows = rows.filter(r => !r.gstin && !r.is_registered);
     return { status: 200, body: { ok: true, customers: rows } };
@@ -347,11 +351,12 @@ function registerRoutes(router) {
     const name = String(input.name || "").trim();
     if (name.length < 3) throw new HttpError(400, "Customer name must be at least 3 characters");
     const gstin = String(input.gstin || "").trim().toUpperCase();
-    let pan = String(input.pan || "").trim().toUpperCase();
+    // An explicit null leaves the optional PAN empty. Other callers can omit it to derive it from GSTIN.
+    let pan = input.pan === null ? null : String(input.pan || "").trim().toUpperCase();
     if (gstin) {
       const v = validateGstin(gstin);
       if (!v.ok) throw new HttpError(400, "GSTIN: " + v.error);
-      if (v.pan && !pan) pan = v.pan;
+      if (pan === "") pan = v.pan;
     }
     if (pan && !validatePan(pan)) throw new HttpError(400, "PAN format is invalid (AAAAA0000A)");
     const stateCode = String(input.state_code || "33");

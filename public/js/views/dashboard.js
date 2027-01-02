@@ -3,6 +3,7 @@
 import { get } from "../api.js";
 import { showRevisionDetails, historyForRole } from "../presentation.js";
 import { activityTimeline } from "../activity-timeline.js";
+import { bindListSearch, listSearchField } from "../operations-ui.js";
 import {
   esc, money, fmtDate, docChip, icon, emptyState
 } from "../ui.js";
@@ -47,15 +48,15 @@ export async function render(root, ctx) {
     </div>
 
     <div class="grid-2 dashboard-panels">
-      <div class="card dashboard-review">
+      <div class="card dashboard-review" data-search-section>
         <div class="card-head">
           <div><div class="card-title">Pending review queue</div><div class="card-sub">Approve, generate documents and post</div></div>
           <a class="link" href="#/bills?status=awaiting">View all</a>
         </div>
-        ${q.length ? `<div class="table-wrap"><table class="table">
+        ${q.length ? `<div class="record-search-bar">${listSearchField("Search pending reviews", "Bill or customer")}</div><div class="table-wrap"><table class="table">
           <thead><tr><th>Bill</th><th>Customer</th><th class="num">Invoice total</th><th class="num">GST</th>${showRevisions ? "<th>AI</th>" : ""}<th></th></tr></thead>
           <tbody>${q.map(b => `
-            <tr class="table-click" data-id="${b.id}">
+            <tr class="table-click" data-id="${b.id}" data-list-row>
               <td><span class="mono">${b.id}</span><div class="tiny muted">${fmtDate(b.invoiceDate)}</div></td>
               <td class="customer"><b>${esc(b.customerName)}</b><small>${b.registered ? esc(b.customerGstin) : "Unregistered"}</small></td>
               <td class="num">${money(b.total)}</td>
@@ -96,8 +97,9 @@ export async function render(root, ctx) {
         <div class="stat-line"><span>Compliance score</span><b>${Math.round((s.irnCompliance + s.ewbCompliance) / 2)}%</b></div>
       </div>
 
-      <div class="card dashboard-activity">
+      <div class="card dashboard-activity" data-search-section>
         <div class="card-head"><div class="card-title">Recent activity</div><a class="link" href="#/reports?tab=audit">Audit trail</a></div>
+        ${summary.activity.length ? `<div class="record-search-bar">${listSearchField("Search recent activity", "Bill or activity")}</div>` : ""}
         <div class="card-pad dashboard-activity-list" style="padding-top:6px" role="region" aria-label="Recent activity entries" tabindex="0">
           ${activityTimeline(summary.activity, { compact: true })}
         </div>
@@ -105,11 +107,11 @@ export async function render(root, ctx) {
     </div>
 
     <div class="section-head"><div><div class="section-title">Posted sales · immutable register</div><div class="section-sub">Issued records are locked — later changes are separate credit notes</div></div><a class="link" href="#/bills">Full register</a></div>
-    <div class="card">
-      ${p.length ? `<div class="table-wrap"><table class="table">
+    <div class="card" data-search-section>
+      ${p.length ? `<div class="record-search-bar">${listSearchField("Search recent posted sales", "Invoice or customer")}</div><div class="table-wrap"><table class="table">
         <thead><tr><th>Invoice</th><th>Customer</th><th class="num">Taxable</th><th class="num">GST</th><th class="num">Invoice total</th><th class="num">Credit notes</th><th class="num">Net</th><th>Documents</th></tr></thead>
         <tbody>${p.slice(0, 6).map(b => `
-          <tr class="table-click" data-id="${b.id}">
+          <tr class="table-click" data-id="${b.id}" data-list-row>
             <td><b class="mono">${esc(b.invoiceNo)}</b><div class="tiny muted">${fmtDate(b.invoiceDate)}</div></td>
             <td class="customer"><b>${esc(b.customerName)}</b><small>${b.registered ? esc(b.customerGstin) : "Unregistered"}</small></td>
             <td class="num">${money(b.taxable)}</td>
@@ -122,6 +124,7 @@ export async function render(root, ctx) {
       </table></div>` : emptyState("No posted sales yet", "Post an approved bill to populate the register.", "register")}
     </div>`;
 
+  bindListSearch(root);
   root.querySelectorAll("tr[data-id]").forEach(tr => {
     tr.onclick = e => { if (!e.target.closest("button")) location.hash = "#/bills/" + tr.dataset.id; };
   });

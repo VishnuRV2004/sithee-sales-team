@@ -97,7 +97,7 @@ export function invoiceMarkup(b, c, states = {}, variant = "official", { eInvoic
           </div>
           <div class="inv-title">
             ${eInvoice && sandbox ? '<p class="eway-status-warning">Sandbox — simulated e-invoice</p>' : ""}
-            <h1>${eInvoice ? "E-invoice" : variant === "actual" ? "Tax invoice — full value" : posted ? "Tax invoice" : "Draft invoice"}</h1>
+            <h1>${b.preparationOnly ? "Bill preparation draft" : eInvoice ? "E-invoice" : variant === "actual" ? "Tax invoice — full value" : posted ? "Tax invoice" : "Draft invoice"}</h1>
             <div class="tagline">${String(b.placeOfSupply) === String(c.stateCode) ? "Intra-state supply" : "Inter-state supply"}${taxWords ? " · " + taxWords : ""}${variant === "actual" ? ` · books value ${money(b.total)}` : b.dual ? ` · full value ${money(b.dual.actualTotal)}` : ""}</div>
             <div class="inv-meta">
               Invoice no. <b>${esc(b.draftInvoiceNo || b.invoiceNo || b.id)}</b><br>

@@ -7,6 +7,7 @@ const { getCompany, getGst } = require("../settings");
 const { assess } = require("../gst/tax");
 const { round2 } = require("../util");
 const { register } = require("./core");
+const { assertBillVisible } = require("../bills");
 
 function monthKey(date) { return String(date || "").slice(0, 7); }
 function monthLabel(key) {
@@ -21,7 +22,7 @@ function registerRoutes(router) {
     const company = getCompany();
     const gst = getGst();
     const postedRows = all("SELECT * FROM bills WHERE deleted_at IS NULL AND status = 'posted'");
-    const pipeline = all("SELECT * FROM bills WHERE deleted_at IS NULL AND status IN ('preparing','awaiting','approved')");
+    const pipeline = all("SELECT * FROM bills WHERE preparation_only=0 AND deleted_at IS NULL AND status IN ('preparing','awaiting','approved')");
 
     const invoiceTotal = postedRows.reduce((a, r) => a + Number(r.total), 0);
     const taxable = postedRows.reduce((a, r) => a + Number(r.taxable), 0);
@@ -70,8 +71,8 @@ function registerRoutes(router) {
       return (a.einvRequired && !(r.irn && r.irn_status === "ACT")) || (a.ewbRequired && !(r.ewb_no && r.ewb_status === "ACT"));
     }).slice(0, 6);
 
-    const activity = all(`SELECT bill_id, actor, role, action, created_at FROM audit
-      WHERE bill_id IS NOT NULL ORDER BY id DESC LIMIT 8`);
+    const activity = all(`SELECT a.bill_id, a.actor, a.role, a.action, a.created_at FROM audit a
+      LEFT JOIN bills b ON b.id=a.bill_id WHERE a.bill_id IS NOT NULL AND COALESCE(b.preparation_only,0)=0 ORDER BY a.id DESC LIMIT 8`);
 
     return {
       status: 200,
@@ -135,7 +136,7 @@ function registerRoutes(router) {
   register(router, "GET", "/api/reports/export", ["l1", "l3"], (req, res, ctx) => {
     const rows = all(`SELECT id, invoice_no, invoice_date, customer_name, customer_gstin, place_of_supply,
       items, taxable, cgst, sgst, igst, cess, round_off, total, irn, irn_status, ewb_no, ewb_status, status, posted_at
-      FROM bills WHERE deleted_at IS NULL AND (? IS NULL OR status = ?) ORDER BY invoice_date, id`,
+      FROM bills WHERE preparation_only=0 AND deleted_at IS NULL AND (? IS NULL OR status = ?) ORDER BY invoice_date, id`,
       ctx.query.status || null, ctx.query.status || null);
     const cnMap = {};
     all("SELECT bill_id, SUM(amount) AS amt FROM credit_notes GROUP BY bill_id").forEach(r => { cnMap[r.bill_id] = r.amt; });
@@ -168,9 +169,11 @@ function registerRoutes(router) {
 
   register(router, "GET", "/api/audit", ["l1", "l3"], (req, res, ctx) => {
     const limit = Math.min(200, Math.max(1, Number(ctx.query.limit) || 50));
+    if (ctx.query.bill) assertBillVisible(ctx.query.bill, ctx.user);
     const rows = ctx.query.bill
       ? all("SELECT * FROM audit WHERE bill_id = ? ORDER BY id DESC LIMIT ?", ctx.query.bill, limit)
-      : all("SELECT * FROM audit WHERE action != 'Signed in' ORDER BY id DESC LIMIT ?", limit);
+      : all(`SELECT a.* FROM audit a LEFT JOIN bills b ON b.id=a.bill_id
+          WHERE a.action != 'Signed in' AND COALESCE(b.preparation_only,0)=0 ORDER BY a.id DESC LIMIT ?`, limit);
     return { status: 200, body: { ok: true, audit: rows } };
   });
 

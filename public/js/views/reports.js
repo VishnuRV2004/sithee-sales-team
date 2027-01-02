@@ -1,6 +1,6 @@
 import { get, downloadCsv } from '../api.js';
 import {
-  activityPeriodSelect, bindSearch, esc, exported, field, icon, kpi, money2, option, qty, renderWorkspace,
+  activityPeriodSelect, bindListSearch, esc, exported, field, icon, kpi, listSearchField, money2, option, qty, renderWorkspace,
   select, signedMoney, simpleEmpty, simpleHeader, tabs, toast, todayISO, workspaceToolbar
 } from '../operations-ui.js';
 import { activityPeriod, activityPeriods, previousActivityRange } from '../operations-overview.js';
@@ -32,8 +32,8 @@ function reportFacts(facts) {
     `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`;
 }
 
-function reportRow(name, { meta = '', status = '', facts, actions = '', details = '', searchable = false }) {
-  return `<article class="ops-record report-row"${searchable ? ' data-report-card' : ''}>
+function reportRow(name, { meta = '', status = '', facts, actions = '', details = '' }) {
+  return `<article class="ops-record report-row" data-list-row>
     <div class="ops-record-info">
       <div class="ops-record-name"><h3>${esc(name)}</h3>${status}</div>
       ${meta ? `<p>${meta}</p>` : ''}
@@ -49,12 +49,10 @@ function rowDetails(label, body) {
 }
 
 function reportSection(title, help, rows, empty, searchLabel) {
-  return `<section class="simple-section ops-records report-records">
+  return `<section class="simple-section ops-records report-records" data-search-section>
     <div class="simple-section-head">
       <div><h2>${title}</h2><p>${help}</p></div>
-      ${searchLabel ? `<div class="ops-record-filters"><label class="field"><span>${searchLabel}</span>
-        <input class="input" type="search" id="report-search" placeholder="Type a name">
-      </label></div>` : ''}
+      ${searchLabel && rows.length ? listSearchField(searchLabel) : ''}
     </div>
     ${rows.join('') || simpleEmpty(empty)}
   </section>`;
@@ -153,7 +151,6 @@ function overviewReport({ summary, inventory, salesProducts }, dates, previous, 
 function salesReport(products) {
   return reportSection('Sales by product', 'Posted sales bills in the chosen dates.', products.map(product =>
     reportRow(product.name, {
-      searchable: true,
       facts: [['Quantity sold', quantity(product.quantity, product.unit)], ['Sales before tax', money2(product.taxable)]]
     })
   ), 'No sales in these dates', 'Find a product');
@@ -171,12 +168,13 @@ function purchaseReport({ suppliers, purchases }) {
   }));
   return reportSection('Purchases by supplier', 'Received goods grouped by supplier bill date.', suppliers.map(supplier =>
     reportRow(supplier.name, {
-      searchable: true,
       facts: [['Purchase bills', qty(supplier.count)], ['Total including GST', money2(supplier.total)]],
       details: rowDetails('More details', reportFacts([['Before tax', money2(supplier.taxable)]]))
     })
   ), 'No received purchases in these dates', 'Find a supplier') +
-  reportDisclosure('See each purchase bill', bills.join('') || '<p class="ops-panel-empty">No purchase bills in these dates.</p>');
+  reportDisclosure('See each purchase bill', `<div data-search-section>
+    ${bills.length ? `<div class="report-disclosure-body">${listSearchField('Search purchase bills', 'Supplier or bill number')}</div>${bills.join('')}` : '<p class="ops-panel-empty">No purchase bills in these dates.</p>'}
+  </div>`);
 }
 
 function inventoryReport({ inventory, movements }) {
@@ -190,7 +188,7 @@ function inventoryReport({ inventory, movements }) {
   return reportSection('What stock do we have now?', 'Quantities and values show current stock.', inventory.map(product => {
     const [label, tone] = stockStatus(product);
     return reportRow(product.name, {
-      status: `<span class="pill ${tone}">${label}</span>`, searchable: true,
+      status: `<span class="pill ${tone}">${label}</span>`,
       facts: [
         ['In stock', product.tracked ? quantity(product.quantity, product.unit) : '— ' + esc(product.unit)],
         ['Stock value', product.tracked ? money2(product.stock_value) : 'Not counted yet']
@@ -201,16 +199,17 @@ function inventoryReport({ inventory, movements }) {
       ]))
     });
   }), 'No products yet', 'Find a product') + reportDisclosure('See stock changes in the chosen dates',
-    `<div class="report-disclosure-body report-disclosure-tools">
+    `<div data-search-section><div class="report-disclosure-body report-disclosure-tools">
       ${history.length === 1000 ? '<p class="report-note">Showing the latest 1,000 matching changes.</p>' : ''}
+      ${history.length ? listSearchField('Search stock changes', 'Product or reference') : ''}
       <button type="button" class="btn btn-sm" data-movements>Download stock changes (CSV)</button>
     </div>
-    ${history.join('') || '<p class="ops-panel-empty">No stock changes in these dates.</p>'}`);
+    ${history.join('') || '<p class="ops-panel-empty">No stock changes in these dates.</p>'}</div>`);
 }
 
 function gstReport(months) {
   const total = key => months.reduce((sum, month) => sum + Number(month[key] || 0), 0);
-  const rows = months.map(month => `<details class="report-tax-month">
+  const rows = months.map(month => `<details class="report-tax-month" data-list-row data-search-text="${esc(month.label)}">
     <summary class="report-tax-summary">
       <span><strong>${esc(month.label)}</strong><small>${count(month.invoices, 'posted bill')}</small></span>
       <span><small>Bill total</small><strong>${money2(month.total)}</strong></span>
@@ -227,7 +226,7 @@ function gstReport(months) {
     ${kpi('Bill totals', money2(total('total')), 'Including GST')}
     ${kpi('Tax on the bills', money2(total('cgst') + total('sgst') + total('igst')), 'Credit notes shown separately')}
     ${kpi('Credit notes', money2(total('creditNotes')), 'By original invoice month')}
-  </div>` + reportSection('Tax by month', 'Credit notes are grouped under the original invoice month.', rows, 'No posted bills in this month');
+  </div>` + reportSection('Tax by month', 'Credit notes are grouped under the original invoice month.', rows, 'No posted bills in this month', 'Search months');
 }
 
 export async function render(root, ctx) {
@@ -299,7 +298,7 @@ export async function render(root, ctx) {
     <p id="report-export-note" class="report-note report-footer">${gst ? 'The full sales register export includes every sales record. The month filter applies to this summary.' : 'Stock and account balances are current. Sales, purchases, payments and credit notes use the chosen activity dates.'}</p>
   </div>`);
 
-  bindSearch(root, '#report-search', '[data-report-card]');
+  bindListSearch(root);
   root.querySelector('[data-refresh]')?.addEventListener('click', () => render(root, ctx).catch(error => toast(error.message, 'err')));
   root.querySelector('[name=gst-month]')?.addEventListener('change', event => {
     location.hash = reportUrl(tab, dates, event.target.value);

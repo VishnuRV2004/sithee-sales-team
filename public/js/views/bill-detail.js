@@ -8,6 +8,7 @@ import { showRevisionDetails, historyForRole, workspaceText } from "../presentat
 import { activityTimeline } from "../activity-timeline.js";
 import { openEwayGeneration } from "../eway-generation.js";
 import { canEditFinishedBill, editFinishedBill } from "../reopen-bill.js";
+import { bindListSearch, listSearchField } from "../operations-ui.js";
 import {
   esc, money, money2, num, fmtDate, fmtDateTime, statusPill, docChip, icon, paymentTypeLabel,
   openModal, confirmDialog, toast, emptyState, setBusy, fieldErr, todayISO
@@ -237,7 +238,7 @@ export async function render(root, ctx) {
 
   function itemsTab(b) {
     const rows = b.items.map(it => `
-      <tr>
+      <tr data-list-row data-search-text="${esc([it.description, it.hsn, it.unit].join(" "))}">
         <td>${it.slNo || ""}</td>
         <td><b>${esc(it.description)}</b><div class="tiny muted mono">HSN ${esc(it.hsn)} · ${esc(it.unit)}</div></td>
         <td class="num">${num(it.qty)}</td>
@@ -250,8 +251,9 @@ export async function render(root, ctx) {
         <td class="num strong">${money2(it.amount)}</td>
       </tr>`).join("");
     return `<div class="stack">
-      <div class="items-card">
+      <div class="items-card" data-search-section>
         <div class="items-head"><div><div class="card-title">Line items</div><div class="card-sub">${b.items.length} item${b.items.length === 1 ? "" : "s"} · HSN and GST rate per line</div></div><span class="pill muted">${b.igst ? "IGST" : "CGST + SGST"}</span></div>
+        <div class="record-search-bar">${listSearchField("Search line items", "Product or HSN")}</div>
         <div class="items-body"><table class="item-table">
           <thead><tr><th>#</th><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Discount</th><th class="num">Taxable</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th><th class="num">Amount</th></tr></thead>
           <tbody>${rows}</tbody>
@@ -346,14 +348,16 @@ export async function render(root, ctx) {
   }
 
   function historyTab(h) {
-    return `<div class="card card-pad">
+    return `<div class="card card-pad" data-search-section>
       <h2 class="card-title" id="transaction-history-title" tabindex="-1">Transaction history</h2>
       <div class="card-sub mb-2">Newest activity first</div>
+      ${h.length ? listSearchField("Search bill activity") : ""}
       ${activityTimeline(h, { billOnly: true })}
     </div>`;
   }
 
   function bind() {
+    bindListSearch(root);
     root.querySelectorAll("#tabs .tab").forEach(tab => {
       tab.onclick = () => paint(tab.dataset.tab);
     });
@@ -382,7 +386,7 @@ export async function render(root, ctx) {
     const ai = root.querySelector("#ai-btn");
     if (ai) ai.onclick = () => aiModal();
     const regenerate = root.querySelector("#regenerate-btn");
-    if (regenerate) regenerate.onclick = () => openRegeneration(data.bill, ctx, () => reload("overview"));
+    if (regenerate) regenerate.onclick = reviseBill;
     const discard = root.querySelector("#discard-regeneration");
     if (discard) discard.onclick = async () => {
       if (!await confirmDialog({ title: "Discard regenerated draft?", message: "Restore the bill values from before regeneration. The revision history will be retained.", confirmLabel: "Discard draft" })) return;
@@ -697,7 +701,14 @@ export async function render(root, ctx) {
     };
   }
 
+  function reviseBill() {
+    openRegeneration(data.bill, ctx, async () => {
+      await ctx.refreshMeta();
+      await reload("overview");
+    }, root);
+  }
+
   paint();
-  if (ctx.query.regenerate === "1" && role === "l2" && data.bill.canRegenerate) openRegeneration(data.bill, ctx, () => reload("overview"));
+  if (ctx.query.regenerate === "1" && role === "l2" && data.bill.canRegenerate) reviseBill();
 }
 

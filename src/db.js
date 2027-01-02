@@ -212,6 +212,9 @@ db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_products_item_code ON products(it
 for (const [column, type] of Object.entries({ created_role: "TEXT", original_snapshot: "TEXT", active_regeneration_id: "INTEGER", payment_plan: "TEXT", edit_session: "INTEGER NOT NULL DEFAULT 0", deleted_at: "TEXT", deleted_by: "TEXT", deletion_reason: "TEXT", deleted_stock_ref: "TEXT", draft_invoice_no: "TEXT" })) {
   if (!billColumns.has(column)) db.exec(`ALTER TABLE bills ADD COLUMN ${column} ${type}`);
 }
+if (!billColumns.has("preparation_only")) {
+  db.exec("ALTER TABLE bills ADD COLUMN preparation_only INTEGER NOT NULL DEFAULT 0 CHECK(preparation_only IN (0, 1))");
+}
 db.exec("CREATE INDEX IF NOT EXISTS idx_bills_draft_invoice_no ON bills(draft_invoice_no COLLATE NOCASE) WHERE draft_invoice_no IS NOT NULL");
 db.exec("CREATE INDEX IF NOT EXISTS idx_bills_invoice_no_nocase ON bills(invoice_no COLLATE NOCASE) WHERE invoice_no IS NOT NULL");
 db.exec(`UPDATE bills SET created_role = (SELECT role FROM users WHERE username = bills.created_by)

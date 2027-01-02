@@ -1,6 +1,6 @@
 import { get, post, put, downloadCsv } from '../api.js';
 import { filterDisclosure, openModal, fmtDate } from '../ui.js';
-import { esc, icon, toast, money2, qty, field, select, option, tabs, todayISO, canWrite, formModal, bindSearch, exported, simpleEmpty, activityPeriodSelect, workspaceToolbar, renderWorkspace } from '../operations-ui.js';
+import { esc, icon, toast, money2, qty, field, select, option, tabs, todayISO, canWrite, formModal, bindListSearch, bindSearch, exported, simpleEmpty, activityPeriodSelect, workspaceToolbar, renderWorkspace } from '../operations-ui.js';
 import { activityPeriod } from '../operations-overview.js';
 import { draftQuantities, inventoryDashboard, inventoryUrl, movementLabels, reorderShortage, stockStatus } from './inventory-dashboard.js';
 
@@ -128,7 +128,7 @@ export async function render(root, ctx) {
         <div class="ops-record-filters inventory-record-filters"${filterActive ? ' data-filter-active' : ''}>
           <label class="field"><span>Find a product</span><input class="input" id="stock-search" type="search" placeholder="${history ? 'Product name' : 'Name, item code or barcode'}"></label>
           ${catalogView ? '' : filterDisclosure(history
-            ? select('Show history for', 'productId', option('', 'All products', productId) + products.map(product => option(product.id, product.name, productId)).join(''))
+            ? select('Show history for', 'productId', option('', 'All products', productId) + products.map(product => option(product.id, product.name, productId)).join(''), 'data-search-options="Search products"')
             : select('Show', 'status', stockFilters.map(([key, label]) => option(key, label, status)).join('')))}
         </div>
       </div>
@@ -148,6 +148,7 @@ export async function render(root, ctx) {
     ${view === 'overview' || catalogView ? '' : `<details class="simple-tools"><summary>More options</summary><div class="ops-disclosure-body">${reportAllowed ? '<button class="btn" data-export>Download spreadsheet (CSV)</button>' : ''}<p class="simple-help">Stock value uses the average cost before GST. Goods returned under a credit note need a separate stock change.</p></div></details>`}
     </div>`);
   bindSearch(root, '#stock-search', '[data-search-card]');
+  bindListSearch(root);
   root.querySelector('[name=period]')?.addEventListener('change', event => { location.hash = inventoryUrl(view, { period: event.target.value, productId, status }); });
   root.querySelector('[name=productId]')?.addEventListener('change', event => { location.hash = inventoryUrl(view, { period, productId: event.target.value }); });
   root.querySelector('[name=status]')?.addEventListener('change', event => { location.hash = inventoryUrl(view, { period, productId, status: event.target.value }); });

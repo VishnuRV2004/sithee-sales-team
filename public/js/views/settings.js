@@ -1,6 +1,7 @@
 /* Settings — company profile, GST integration and user management (Main records). */
 
 import { get, post, put } from "../api.js";
+import { bindListSearch, listSearchField } from "../operations-ui.js";
 import {
   esc, icon, openModal, toast, setBusy, confirmDialog, fmtDate, stateOptions
 } from "../ui.js";
@@ -56,7 +57,7 @@ function companyPanel(panel, s, states, ctx) {
           <label class="field span-2"><span>Address line 1</span><input class="input" name="address1" value="${esc(c.address1)}"></label>
           <label class="field span-2"><span>Address line 2</span><input class="input" name="address2" value="${esc(c.address2)}"></label>
           <label class="field"><span>City</span><input class="input" name="city" value="${esc(c.city)}"></label>
-          <label class="field"><span>State</span><select class="select" name="stateCode">${stateOptions(states).map(([code, name]) => `<option value="${code}" ${c.stateCode === code ? "selected" : ""}>${esc(name)} (${code})</option>`).join("")}</select></label>
+          <label class="field"><span>State</span><select class="select" name="stateCode" data-search-options="Search states">${stateOptions(states).map(([code, name]) => `<option value="${code}" ${c.stateCode === code ? "selected" : ""}>${esc(name)} (${code})</option>`).join("")}</select></label>
           <label class="field"><span>PIN</span><input class="input num" name="pin" maxlength="6" value="${esc(c.pin)}"></label>
           <label class="field"><span>Phone</span><input class="input" name="phone" value="${esc(c.phone)}"></label>
           <label class="field"><span>Email</span><input class="input" name="email" type="email" value="${esc(c.email)}"></label>
@@ -260,12 +261,12 @@ function gstPanel(panel, s, ctx) {
 
 function usersPanel(panel, users, ctx) {
   panel.innerHTML = `
-    <div class="settings-card">
+    <div class="settings-card" data-search-section>
       <div class="settings-head"><div><h3>Users</h3><p>Three workspaces: main records, bill preparation and owner view.</p></div>
-        <button class="btn btn-sm btn-primary" id="add-user">${icon("plus")} Add user</button></div>
+        <div class="btn-row">${users.length ? listSearchField("Search users", "Name, username or role") : ""}<button class="btn btn-sm btn-primary" id="add-user">${icon("plus")} Add user</button></div></div>
       ${users.length ? `<div class="table-wrap"><table class="table">
         <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Created</th><th></th></tr></thead>
-        <tbody>${users.map(u => `<tr>
+        <tbody>${users.map(u => `<tr data-list-row>
           <td class="mono">${esc(u.username)}</td>
           <td><b>${esc(u.name)}</b></td>
           <td>${roleLabel(u.role)}</td>
@@ -276,6 +277,7 @@ function usersPanel(panel, users, ctx) {
       <div class="settings-foot"><span class="tiny muted">Passwords are hashed with scrypt. Sessions expire after 8 hours.</span></div>
     </div>`;
 
+  bindListSearch(panel);
   panel.querySelector("#add-user").onclick = () => openUser(null, ctx);
   panel.querySelectorAll("[data-edit]").forEach(btn => {
     btn.onclick = () => openUser(users.find(u => u.id === Number(btn.dataset.edit)), ctx);

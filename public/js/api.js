@@ -47,7 +47,7 @@ export async function api(path, { method = "GET", body, raw = false, signal } = 
     const msg = (out.json && (out.json.error || out.json.message)) || `Request failed (${res.status})`;
     throw new ApiError(msg, res.status, out.json);
   }
-  if (method === "POST" && /^\/api\/bills\/[^/]+\/(?:post|add-to-sales|reopen)$/.test(path)) {
+  if (method === "POST" && /^\/api\/bills\/[^/]+\/(?:post|add-to-sales|reopen|regeneration\/accept|preparation-destination)$/.test(path)) {
     try { localStorage.setItem(salesChangeKey, String(performance.timeOrigin + performance.now())); }
     catch (_) { /* The register also refreshes on focus and on a timer. */ }
   }

@@ -8,6 +8,7 @@ const path = require("node:path");
 const { getSession } = require("./src/auth");
 const { readJson, sendJson, sendText, HttpError, parseQuery } = require("./src/http");
 const { buildRouter } = require("./src/routes");
+const { assertBillVisible } = require("./src/bills");
 const seed = require("./src/seed");
 const { createAppVersion } = require("./src/app-version");
 const appVersion = createAppVersion(__dirname);
@@ -78,6 +79,7 @@ async function handleApi(req, res, pathname) {
   }
   ctx.params = match.params;
   try {
+    if (ctx.params.id && match.route.pattern.startsWith("/api/bills/:id")) assertBillVisible(ctx.params.id, ctx.user);
     const result = await match.route.handler(req, res, ctx);
     if (result) sendJson(res, result.status || 200, result.body, result.headers || {});
   } catch (e) {

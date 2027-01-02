@@ -64,7 +64,7 @@ export function activityTimeline(events, { compact = false, searchable = false, 
         : /approv|post|receiv|cleared|generat/i.test(event.action) ? "positive" : "neutral";
     const actor = eventActor(event);
     const search = searchable ? ` data-text="${esc([event.bill_id, event.actor, JSON.stringify(event.detail)].join(" ").toLowerCase())}"` : "";
-    return `<li class="activity-timeline-entry ${tone}"${search}>
+    return `<li class="activity-timeline-entry ${tone}" data-list-row${search}>
       <div class="activity-timeline-title">${esc(event.action)}</div>
       <div class="activity-timeline-meta">
         <time datetime="${esc(event.created_at)}">${fmtDateTime(event.created_at, !compact)}</time>

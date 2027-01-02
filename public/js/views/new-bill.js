@@ -33,7 +33,7 @@ export async function render(root, ctx) {
         <div class="billing-main">
           <section class="billing-section" aria-labelledby="billing-customer-title">
             <div class="billing-heading"><span class="billing-step-number">1</span><div><h2 id="billing-customer-title">Who is buying?</h2><p>Pick the customer’s name.</p></div></div>
-            <label class="field"><span>Customer name</span><select class="select" id="customer-select" required aria-describedby="customer-hint">
+            <label class="field"><span>Customer name</span><select class="select" id="customer-select" data-search-options="Search customers" required aria-describedby="customer-hint">
               <option value="">Choose a customer</option>
               ${customers.map(customer => `<option value="${customer.id}" ${customer.id === editing?.customerId ? 'selected' : ''}>${esc(customer.name)}</option>`).join('')}
             </select></label>
@@ -118,7 +118,7 @@ export async function render(root, ctx) {
       const legacy = !chosen && !!item.description;
       return `<article class="billing-product" aria-label="Product ${index + 1}">
         <div class="billing-product-top"><span>Product ${index + 1}</span>${items.length > 1 ? `<button type="button" class="btn btn-ghost" data-remove="${index}" aria-label="Remove product ${index + 1}">Remove</button>` : ''}</div>
-        <label class="field"><span>Product name</span><select class="select product-pick" data-index="${index}" required aria-label="Product ${index + 1} name"><option value="">Choose a product</option>${legacy ? `<option value="existing" selected>${esc(item.description)} (existing item)</option>` : ''}${products.map(product => {
+        <label class="field"><span>Product name</span><select class="select product-pick" data-search-options="Search products" data-index="${index}" required aria-label="Product ${index + 1} name"><option value="">Choose a product</option>${legacy ? `<option value="existing" selected>${esc(item.description)} (existing item)</option>` : ''}${products.map(product => {
           const added = items.some((other, otherIndex) => otherIndex !== index && (other.productId === product.id || other.description === product.name));
           return `<option value="${product.id}" ${chosen?.id === product.id ? 'selected' : ''} ${added ? 'disabled' : ''}>${esc(product.name)}${added ? ' (already added)' : ''}</option>`;
         }).join('')}</select></label>
