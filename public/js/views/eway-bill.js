@@ -1,6 +1,6 @@
 /* Optional ERP transport copy from the saved e-way generation payload. */
 import { get } from "../api.js";
-import { esc, money2, fmtDateTime, icon } from "../ui.js";
+import { esc, money2, fmtDateTime, icon, documentWatermark } from "../ui.js";
 import { printDocument, billingReturnUrl } from "../print-document.js";
 
 export function ewayBillMarkup(b, states = {}) {
@@ -12,6 +12,7 @@ export function ewayBillMarkup(b, states = {}) {
   const status = b.ewbStatus === "CNL" ? "Cancelled — do not use for transport" : b.ewbExpired ? "Expired — do not use for transport" : b.ewbStatus === "ACT" ? "Active" : b.ewbStatus || "Unknown";
   const field = (label, value) => `<div><dt>${label}</dt><dd>${esc(value || "—")}</dd></div>`;
   return `<article class="invoice-sheet eway-sheet">
+      ${documentWatermark}
       <div class="inv-head"><div><h1>E-way bill</h1><p>ERP transport copy</p>${b.ewbSimulated ? '<p class="eway-status-warning">Sandbox — simulated document, not valid for transport</p>' : ""}</div><div class="eway-number"><span>E-way bill number</span><b>${esc(b.ewbNo)}</b></div></div>
       <dl class="eway-document-meta">${field("Generated on (IST)", fmtDateTime(b.ewbDt, true))}${field("Valid until (IST)", fmtDateTime(b.ewbValidTill, true))}${field("Status", status)}${field("Invoice number", p?.docNo || b.invoiceNo || b.id)}${field("Invoice date", p?.docDt || b.invoiceDate)}${field("Invoice total", money2(p?.totInvValue ?? b.total))}</dl>
       ${p ? `<div class="inv-parties"><section class="party"><h4>Supplier / dispatch from</h4><b>${esc(p.fromTrdName)}</b><p>${address(p.fromTrdAddr)}</p><div class="gstin">GSTIN ${esc(p.fromTrdGSTIN)}</div></section><section class="party"><h4>Recipient / delivery to</h4><b>${esc(p.toTrdName)}</b><p>${address(p.toTrdAddr)}</p><div class="gstin">GSTIN ${esc(p.toTrdGSTIN || "URP")}</div></section></div>

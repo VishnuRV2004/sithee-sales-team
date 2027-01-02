@@ -5,7 +5,7 @@ import { savesSaleOnPrint, missingInvoiceDocuments, postPendingSale } from "../i
 import { printDocument, billingReturnUrl } from "../print-document.js";
 import { ewayBillMarkup } from "./eway-bill.js";
 import {
-  esc, money, money2, fmtDate, fmtDateTime, icon, amountInWords, paymentTypeLabel
+  esc, money, money2, fmtDate, fmtDateTime, icon, amountInWords, paymentTypeLabel, documentWatermark
 } from "../ui.js";
 
 export async function render(root, ctx) {
@@ -85,6 +85,7 @@ export function invoiceMarkup(b, c, states = {}, variant = "official", { eInvoic
 
   const taxWords = taxColumns.map(([, label]) => label).join(" + ");
   return `<div class="invoice-sheet tax-invoice-sheet">
+        ${documentWatermark}
         <div class="inv-head">
           <div class="inv-brand">
             <img class="inv-brand-logo" src="/assets/sithee-logo.webp" alt="${esc(brand)} logo" width="660" height="386">
@@ -138,9 +139,7 @@ export function invoiceMarkup(b, c, states = {}, variant = "official", { eInvoic
         </div>
 
         <div class="inv-totals">
-          <div class="inv-words"><b>Amount in words</b>${esc(amountInWords(sheet.total))}
-            <div class="inv-watermark" aria-hidden="true">${esc(brand)}</div>
-          </div>
+          <div class="inv-words"><b>Amount in words</b>${esc(amountInWords(sheet.total))}</div>
           <div class="inv-sum">
             <div class="line"><span>Taxable value</span><span>${money2(sheet.taxable)}</span></div>
             ${sheet.cgst ? `<div class="line"><span>CGST</span><span>${money2(sheet.cgst)}</span></div>` : ""}

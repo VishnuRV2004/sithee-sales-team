@@ -6,6 +6,7 @@ import * as invoice from "./invoice.js";
 import { savesSaleOnPrint, missingInvoiceDocuments, postPendingSale } from "../invoice-completion.js";
 import { printDocument } from "../print-document.js";
 import { createBillHistory } from "./billing-history.js";
+import { revisionPriceTable } from "../regeneration.js";
 import { mountValueSplit } from "./value-split.js";
 
 const printShortcut = '<kbd class="billing-print-shortcut" aria-hidden="true">Ctrl+P</kbd>';
@@ -526,18 +527,24 @@ export async function render(root, ctx) {
       ${field("Amount ₹ (incl. GST)", "br-target", "number", "", `min="1" max="${bill.total - 1}" step="1"`)}
       ${field("Reason *", "br-reason", "text", "", 'maxlength="300"')}
       ${field("Reviewer *", "br-reviewer", "text", ctx.state.user.name, 'maxlength="80"')}
-    </div><div class="billing-revision-footer"><div id="billing-proposal" class="tiny muted"></div><div class="btn-row"><button class="btn" data-preview-revision>Preview</button><button class="btn btn-primary" data-apply-revision disabled>Apply regenerated bill</button></div></div>`;
+    </div><div class="billing-revision-footer"><div id="billing-proposal" class="tiny muted" aria-live="polite"></div><div class="btn-row"><button class="btn" data-preview-revision>Preview</button><button class="btn btn-primary" data-apply-revision disabled>Apply regenerated bill</button></div></div><div id="billing-revised-prices"></div>`;
     panel.hidden = false;
     panel.querySelector("[data-close-revision]").onclick = () => { panel.hidden = true; };
     const acceptButtons = [panel.querySelector("[data-apply-revision]")];
-    $("#br-target").oninput = () => { proposal = null; acceptButtons.forEach(b => { b.disabled = true; }); $("#billing-proposal").textContent = ""; };
+    $("#br-target").oninput = () => {
+      proposal = null;
+      acceptButtons.forEach(b => { b.disabled = true; });
+      $("#billing-proposal").textContent = "";
+      $("#billing-revised-prices").replaceChildren();
+    };
     $("#br-mode").onchange = $("#br-target").oninput;
     panel.querySelector("[data-preview-revision]").onclick = () => work(async () => {
       const target = $("#br-mode").value === "reduction" ? bill.total - Number($("#br-target").value) : Number($("#br-target").value);
       const result = await post(`/api/bills/${bill.id}/regeneration/preview`, { targetTotal: target });
       if (target !== ($("#br-mode").value === "reduction" ? bill.total - Number($("#br-target").value) : Number($("#br-target").value))) return;
       proposal = result.preview;
-      $("#billing-proposal").innerHTML = `<div class="billing-proposal-values"><span>New total <b>${money(proposal.targetTotal)}</b></span><span>Reduction <b>${money(proposal.reduction)}</b></span><span>Discount <b>${money2(proposal.proposed.discount)}</b></span><span>GST <b>${money2(proposal.proposed.taxTotal)}</b></span></div>`;
+      $("#billing-proposal").innerHTML = `<div class="billing-proposal-values"><span>New total <b>${money(proposal.targetTotal)}</b></span><span>Reduction <b>${money(proposal.reduction)}</b></span><span>GST <b>${money2(proposal.proposed.taxTotal)}</b></span>${proposal.currentDiscount ? `<span>Existing discount <b>${money2(proposal.currentDiscount)}</b></span>` : ""}${proposal.additionalDiscount ? `<span>Rounding discount <b>${money2(proposal.additionalDiscount)}</b></span>` : ""}</div>`;
+      $("#billing-revised-prices").innerHTML = revisionPriceTable(proposal);
       acceptButtons.forEach(b => { b.disabled = false; });
     });
     acceptButtons.forEach(button => { button.onclick = () => work(async () => {

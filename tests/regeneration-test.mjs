@@ -104,9 +104,13 @@ test("regeneration: preview, source retention, discard, permissions, persistence
         await request(`/api/bills/${bill.id}/regeneration/preview`, "POST", { targetTotal }, 400);
       }
       const { preview: p } = await preview(bill, 100000);
-      assert.equal(p.proposed.total, 100000); assert.ok(p.proposed.discount > 0);
+      assert.equal(p.proposed.total, 100000);
+      assert.ok(p.additionalDiscount > 0 && p.additionalDiscount < 12);
       assert.equal(p.proposed.items[0].qty, bill.items[0].qty);
-      assert.equal(p.proposed.items[0].rate, bill.items[0].rate);
+      assert.equal(p.proposed.items[0].rate, 89.29);
+      assert.deepEqual(p.unitPrices[0], {
+        description: bill.items[0].description, inclusive: false, original: 150, revised: 89.29
+      });
       assert.equal(p.proposed.items[0].gstRate, 12);
       assert.equal((await request(`/api/bills/${bill.id}`)).bill.total, bill.total);
       await request(`/api/bills/${bill.id}/regeneration/accept`, "POST", { ...acceptBody(p), reason: "" }, 400);
@@ -197,11 +201,16 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       assert.ok(restored.regenerations[0].discarded_at); assert.equal(restored.canRegenerate, true);
     });
     await t.test("mixed rates and prior discounts reach the chosen tax-inclusive amount", async () => {
-      const mixed = await create([line(12, 100), line(18, 100)], 3500);
+      const mixed = await create([line(12, 100), { ...line(18, 100), inclusiveRate: 118 }], 3500);
       for (const target of [150000, 99999, 1]) {
         const { preview: p } = await preview(mixed, target);
         assert.equal(p.proposed.total, target);
         assert.deepEqual(p.proposed.items.map(i => i.gstRate), [12, 18]);
+        assert.deepEqual(p.proposed.items.map(i => [i.qty, i.hsn, i.unit]), mixed.items.map(i => [i.qty, i.hsn, i.unit]));
+        assert.ok(p.proposed.items[0].rate < mixed.items[0].rate);
+        assert.ok(p.proposed.items[1].inclusiveRate < 118);
+        assert.equal(p.unitPrices[1].inclusive, true);
+        assert.equal(p.proposed.items[1].inclusiveRate, Number(p.proposed.items[1].inclusiveRate.toFixed(2)));
         assert.equal(p.proposed.discount, Number(p.proposed.discount.toFixed(2)));
       }
     });

@@ -7,6 +7,7 @@ const { accountReceipt } = await import('data:text/javascript;base64,' + Buffer.
 const input = { event: { amount: 12600050, date: '2027-01-01', settledDate: '2027-01-01', kind: 'payment', state: 'confirmed', method: 'Card', parts: [] }, party: { type: 'customer', name: '<Customer>' }, company: { legalName: 'Sithee Foods', gstin: 'TEST-GST' }, number: 'RCPT-000002', numberLabel: 'Receipt number', allocations: [{ no: 'SN2627-0054', amount: 12600050, closed: '2027-01-01' }] };
 test('collection receipt retains issued bill, receipt identity, exact paise and company details', () => {
  const html = accountReceipt(input);
+ assert.match(html, /class="document-watermark" aria-hidden="true">Sithee Foods/);
  for (const value of ['RCPT-000002', 'SN2627-0054', 'TEST-GST', '₹1,26,000.50', 'One Lakh Twenty Six Thousand Rupees and Fifty Paise Only', '&lt;Customer&gt;', 'Authorised signatory']) assert.ok(html.includes(value), value);
  assert.ok(!html.includes('<Customer>'));
 });

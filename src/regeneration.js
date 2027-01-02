@@ -1,5 +1,5 @@
 "use strict";
-/* User-directed discount proposals. All totals are computed by the existing tax engine. */
+/* User-directed unit price proposals, calculated by the existing tax engine. */
 const { get, run, transaction } = require("./db");
 const { HttpError } = require("./http");
 const { getBill, serialize, appendAudit, REGENERATION_THRESHOLD } = require("./bills");
@@ -28,9 +28,29 @@ function calculate(row, target) {
   }
   const items = JSON.parse(row.items);
   const company = getCompany();
-  const compute = cents => computeInvoice(items, { discount: cents / 100, supplierStateCode: company.stateCode, placeOfSupply: row.place_of_supply });
-  let low = Math.round(row.discount * 100), high = Math.round(row.subtotal * 100) - 1;
-  // Find the smallest additional discount that reaches the chosen rounded total.
+  const options = { supplierStateCode: company.stateCode, placeOfSupply: row.place_of_supply };
+  const scaledItems = factor => items.map(item => {
+    const field = item.inclusiveRate == null ? "rate" : "inclusiveRate";
+    const price = item[field];
+    return { ...item, [field]: Math.min(price, round2(price * factor)) };
+  });
+
+  // Find the lowest proportional prices that still cover the target at paise precision.
+  const scaleSteps = 1_000_000_000;
+  let minScale = 0, maxScale = scaleSteps;
+  while (minScale < maxScale) {
+    const mid = Math.floor((minScale + maxScale) / 2);
+    const candidate = computeInvoice(scaledItems(mid / scaleSteps), { ...options, discount: row.discount });
+    if (candidate.total >= targetTotal) maxScale = mid;
+    else minScale = mid + 1;
+  }
+  const proposedItems = minScale === scaleSteps ? items : scaledItems(minScale / scaleSteps);
+  const compute = cents => computeInvoice(proposedItems, { ...options, discount: cents / 100 });
+  const atExistingDiscount = compute(Math.round(row.discount * 100));
+  if (atExistingDiscount.total === targetTotal) return atExistingDiscount;
+
+  // A one-paise change on a bulk line can jump over the target. Reconcile that gap separately.
+  let low = Math.round(row.discount * 100), high = Math.round(atExistingDiscount.subtotal * 100) - 1;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
     if (compute(mid).total > targetTotal) low = mid + 1;
@@ -45,10 +65,17 @@ function preview(id, input, user) {
   const row = getBill(id);
   eligible(row, user);
   const proposed = calculate(row, input.targetTotal);
+  const unitPrices = JSON.parse(row.items).map((item, index) => {
+    const revised = proposed.items[index];
+    return {
+      description: item.description, inclusive: item.inclusiveRate != null,
+      original: item.inclusiveRate ?? item.rate, revised: revised.inclusiveRate ?? revised.rate
+    };
+  });
   return {
     billId: id, expectedUpdatedAt: row.updated_at, currentTotal: row.total,
     currentTaxable: row.taxable, currentDiscount: row.discount, targetTotal: proposed.total,
-    reduction: round2(row.total - proposed.total), additionalDiscount: round2(proposed.discount - row.discount), proposed
+    reduction: round2(row.total - proposed.total), additionalDiscount: round2(proposed.discount - row.discount), unitPrices, proposed
   };
 }
 // The collection stays intact: cap what was already taken at the reduced total and

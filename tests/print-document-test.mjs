@@ -137,6 +137,7 @@ test("one print job includes the invoice then e-way bill, waits for both QRs, an
     });
     await invoice.render(root, invoiceContext(role));
     assert.match(root.innerHTML, /Print invoice &amp; e-way bill/);
+    assert.equal(root.innerHTML.match(/class="document-watermark" aria-hidden="true">Sithee Foods/g)?.length, 2);
     assert.ok(root.innerHTML.indexOf("Tax Invoice") < root.innerHTML.indexOf('<h1>E-way bill</h1>'));
     assert.ok(!root.innerHTML.includes('href="#/eway-bill/') && !root.innerHTML.includes("eway-print-btn"));
     let calls = 0;

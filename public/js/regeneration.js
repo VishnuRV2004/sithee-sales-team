@@ -1,11 +1,19 @@
 import { post } from "./api.js";
 import { esc, money, money2, openModal, toast, setBusy } from "./ui.js";
 
+export function revisionPriceTable(preview) {
+  return `<div class="table-wrap mt-2"><table class="table" aria-label="Revised unit prices">
+    <thead><tr><th scope="col">Product</th><th scope="col" class="num">Current unit price</th><th scope="col" class="num">Revised unit price</th></tr></thead>
+    <tbody>${preview.unitPrices.map(item => `<tr><td>${esc(item.description)}<small> ${item.inclusive ? "Incl. GST" : "Before GST"}</small></td>
+      <td class="num">${money2(item.original)}</td><td class="num"><b>${money2(item.revised)}</b></td></tr>`).join("")}</tbody>
+    </table></div>`;
+}
+
 export function openRegeneration(bill, ctx, onChanged) {
   let preview = null;
   const { root, close } = openModal({
     title: "AI bill regeneration",
-    subtitle: "Choose the reduced final invoice amount, including GST. Review the calculated discount before accepting.",
+    subtitle: "Choose the reduced invoice total, including GST, and review the revised unit prices.",
     size: "modal-lg",
     body: `<div class="diff-grid">
       <div class="diff-cell"><small>Original saved invoice</small><b>${money(bill.originalBill?.total ?? bill.total)}</b></div>
@@ -17,7 +25,7 @@ export function openRegeneration(bill, ctx, onChanged) {
     <label class="field mt-2"><span>Reviewed by *</span><input class="input" name="reviewer" minlength="3" maxlength="80" value="${esc(ctx.state.user.name)}"></label>
     <div class="btn-row mt-2"><button class="btn" data-preview>Preview regenerated bill</button></div>
     <div data-result class="mt-2" aria-live="polite"></div>
-    <div class="alert-strip mt-2"><div>The original snapshot and every revision remain in the record. This applies a recorded invoice discount; quantities, selling rates and GST rates stay as entered. Main records must approve the revised bill before documents and posting.</div></div>`,
+    <div class="alert-strip mt-2"><div>Bill History keeps the original and every revision. Unit prices change on this bill. A rounding discount may apply for bulk quantities.</div></div>`,
     footer: `<button class="btn" data-cancel>Cancel</button><button class="btn" data-accept disabled>Accept &amp; keep draft</button><button class="btn btn-primary" data-submit disabled>Accept &amp; submit for review</button>`
   });
   const target = root.querySelector("[name=targetTotal]");
@@ -45,12 +53,12 @@ export function openRegeneration(bill, ctx, onChanged) {
         <div class="detail-line"><span>Requested / regenerated total</span><b>${money(p.total)}</b></div>
         <div class="detail-line"><span>Total reduction including GST</span><b>${money(preview.reduction)}</b></div>
         <div class="detail-line"><span>Total invoice discount before GST</span><b>${money2(p.discount)}</b></div>
-        <div class="detail-line"><span>Additional discount before GST</span><b>${money2(preview.additionalDiscount)}</b></div>
+        ${preview.additionalDiscount ? `<div class="detail-line"><span>Rounding discount before GST</span><b>${money2(preview.additionalDiscount)}</b></div>` : ""}
         <div class="detail-line"><span>Revised taxable value</span><b>${money2(p.taxable)}</b></div>
         <div class="detail-line"><span>Revised GST</span><b>${money2(p.taxTotal)}</b></div>
         <div class="detail-line"><span>Round-off</span><b>${money2(p.roundOff)}</b></div>
         <div class="tiny muted mt-1">IRN and e-way bill requirements are assessed independently from this regeneration threshold.</div>
-      </div>`;
+      </div>${revisionPriceTable(preview)}`;
       accepts.forEach(b => { b.disabled = false; });
     } catch (error) { root.querySelector("[data-result]").textContent = error.message; toast(error.message, "err"); }
     finally { setBusy(button, false); }
