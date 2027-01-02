@@ -39,12 +39,12 @@
         <div><b>Sithee Noodles</b><span>GST sales system</span></div>
       </div>
       <h2>Sign in</h2>
-      <p class="muted">Use your workspace credentials.</p>
+      <p class="muted" id="login-help">Use your workspace credentials.</p>
       <div id="login-error" class="form-error" hidden></div>
       <form id="login-form" autocomplete="on">
         <label class="field">
           <span>Username</span>
-          <input id="login-user" class="input" placeholder="main / prep / owner" autocomplete="username" required>
+          <input id="login-user" class="input" autocomplete="username" required>
         </label>
         <label class="field">
           <span>Password</span>
@@ -55,6 +55,7 @@
         </label>
         <button class="btn btn-primary btn-block btn-lg" id="login-btn" type="submit">Sign in to workspace</button>
       </form>
+      <!-- demo-sign-in -->
       <div class="login-demo">
         <div class="login-demo-title">Demo accounts <span>· sandbox data</span></div>
         <div class="demo-row" data-u="main" data-p="main123"><b>main</b> <span>Main records</span></div>
@@ -62,6 +63,7 @@
         <div class="demo-row" data-u="owner" data-p="owner123"><b>owner</b> <span>Owner view</span></div>
       </div>
       <p class="login-foot">Sithee Foods Pvt Ltd · GSTIN 33AABCS1429P1Z8 · Tamil Nadu</p>
+      <!-- /demo-sign-in -->
     </div>
   </section>
 </div>

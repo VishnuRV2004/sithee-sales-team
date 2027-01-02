@@ -37,19 +37,17 @@ PORT=8080 SITHEE_DB=./data/custom.db node server.js
 | `prep` | `prep123` | Login 2 · Billing — drafts, payment, regeneration, approval, e-way, sales |
 | `owner` | `owner123` | Login 3 · Owner — reconciliation and GST reports |
 
-Change these before going live (Settings → Users). Passwords are hashed with scrypt.
+These accounts are for the local demo. Use [Production setup](#production-setup) to create named users in a separate database.
 
 ### Working in different accounts
 
-Each browser tab remembers its account ID and sends it with API requests. Authentication remains in HttpOnly cookies, with a separate cookie for each signed-in account. Main records receives registered and unregistered customers; Bill preparation receives only unregistered customers. Signing into a different account in another tab cannot silently change the first tab's customer scope. Invalid or expired account sessions require sign-in again. API clients that use the original cookie without an account selector remain supported.
+Each browser tab remembers its account ID and sends it with API requests. Authentication remains in HttpOnly cookies, with a separate cookie for each signed-in account. In Billing, both workspaces can select saved GST-registered and unregistered customers. Main records manages registered customer records, and Bill Preparation’s Accounts view shows unregistered customer accounts. Signing into another account in a second tab preserves the first tab’s workspace. Invalid or expired sessions require sign-in again.
 
 The interface uses workspace names instead of numbered login labels. Existing audit records retain their stored wording; historical labels are formatted only when displayed. Run `npm run test:sessions` to check shared-browser account isolation, cookie validation and logout behavior.
 
 ### Reset the demo data
 
-Stop the server, delete `data/sithee.db*`, and start again. The database is seeded automatically with realistic
-customers, products, invoices, an IRN/e-way bill and a credit note. To start empty, delete the seed files from the
-database after startup or drop the tables.
+Start the sandbox with `SITHEE_DB` pointing to a new local database file. It seeds sample customers, products, invoices, GST documents and a credit note.
 
 ---
 
@@ -118,7 +116,7 @@ Issued documents and settled account records retain their existing correction sa
 ### Login 2 single-page billing desk
 
 Open **New bill** in Login 2 to use the billing desk. It runs at the same address and port as the rest of this application.
-Login 2 uses the full-page sage billing desk. Only unregistered customers appear in its customer selector.
+Login 2 uses the full-page sage billing desk. Select a saved customer with or without a GSTIN.
 
 1. Choose a saved customer or add one. Search for products below the item list by name or HSN.
    `/` focuses product search. Choose a result with the arrow keys and Enter, enter the quantity, then press Enter to search for the next product.
@@ -133,7 +131,7 @@ Login 2 uses the full-page sage billing desk. Only unregistered customers appear
 4. For eligible Login 2 bills of ₹1,00,000 or more including GST, **AI regenerate** accepts a chosen target total or reduction amount,
    a reason and reviewer. Preview the original and revised unit prices before applying the revision. The calculation reduces prices
    proportionally and uses a rounding discount only if required to reach the target. The original bill is retained in Bill History.
-   Any changed total requires payment confirmation again.
+   For GST-registered customers, the revised draft total is used in both workspaces. Review the revised payment allocation before issuance.
 5. **Print & save sale** automatically includes the confirmed bill in the shared sales register, dashboard total and reports, without another review or an approval/add-to-sales button.
    Confirmed payment, available stock and required GST documents are checked before posting; retrying does not create a second sale.
    **Generate e-way** opens the transport dialog and generates the document through Settings' integration.
@@ -370,19 +368,35 @@ settings masking.
 
 ---
 
-## Production checklist
+## Production setup
 
-1. Replace the demo users and passwords; deactivate any account not needed.
-2. Confirm the supplier GSTIN, legal name, address and bank details in Settings → Company.
-3. Configure the live IRP/e-way integration (GSP or NIC direct) and run **Test connection**. Verify with the NIC
-   sandbox before live documents.
-4. Keep `data/.master-key` backed up and restricted; do not commit it.
-5. Put the app behind HTTPS. Cookies are HttpOnly and SameSite=Strict; enable `Secure` when HTTPS is terminated.
-6. Confirm e-invoice eligibility, product tax treatment and state-specific e-way rules with your accountant.
-7. Review the audit trail and API log after the first live document.
+Use a persistent private directory and a separate database from the demo. Start a single Sithee service behind an HTTPS reverse proxy. Production defaults to binding to loopback and uses `Secure` session cookies, so use the HTTPS address for browser sign-in. [OWASP session cookie guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#secure-attribute)
 
-This system is a Phase I sales and GST document workflow tool. It is not a GSTR filing application; always confirm
-liability and filing with a qualified accountant.
+```bash
+export NODE_ENV=production
+export SITHEE_DB=/var/lib/sithee/sithee.db
+export SITHEE_MASTER_KEY_FILE=/var/lib/sithee/.master-key
+npm run init:production -- billing-admin "Billing Administrator" < /run/secrets/sithee-initial-password
+npm start
+```
+
+Run initialization once for a fresh database. Supply the first password from a protected one-line secret file. Sign in to Main records and create named users for the other workspaces. Keep the SQLite file, the sibling `uploads` directory and the master key on persistent storage. When moving an existing database, copy its original bill attachments into the sibling `uploads` directory and point `SITHEE_MASTER_KEY_FILE` at its original key.
+
+Save the verified company profile and configure the production GST provider in Settings. Test the exact provider configuration in a separate staging environment before issuing live documents. **Test connection** checks reachability. Confirm document eligibility and tax treatment with the company’s accountant before going live.
+
+Back up the database, attachments and master key together. Use a SQLite-consistent backup or stop the service before copying the files. Restore a backup to a separate location and verify it before relying on it.
+
+### Recover an unconfirmed GST request
+
+If the app reports an unconfirmed result, Main records should look up the invoice or credit note reference with the provider. A delayed or interrupted request can still have generated a document. If a document exists, preserve the audit and provider records and reconcile it with the integration provider before continuing. Only release the retry after the provider confirms it issued no document for that reference.
+
+Run this from the production host with the same `NODE_ENV` and `SITHEE_DB` as the service:
+
+```bash
+npm run reconcile:gst -- TXN-1047 billing-admin "Provider case 123 confirmed that no document was issued"
+```
+
+The command records the operator and verification reference in the audit trail.
 
 ### Value split (full value and invoice value)
 

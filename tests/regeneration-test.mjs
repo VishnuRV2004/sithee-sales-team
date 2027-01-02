@@ -53,13 +53,69 @@ test("regeneration: preview, source retention, discard, permissions, persistence
     assert.ok((await request("/api/customers")).customers.every(c => !c.gstin && !c.is_registered));
     customerId = customers.find(c => !c.gstin).id;
     let bill;
-    await t.test("GST-registered customers cannot preview or accept regeneration", async () => {
+    await t.test("Prep can regenerate a GST draft at one invoice value and issue the required documents", async () => {
+      const gstBuyer = customers.find(c => c.gstin?.startsWith("33"));
+      const draft = (await request("/api/bills", "POST", { customerId: gstBuyer.id, items: [line()] })).bill;
+      const path = `/api/bills/${draft.id}`;
+      assert.equal(draft.canRegenerate, true);
+      assert.equal(draft.assessment.einvRequired, true);
+      assert.equal(draft.assessment.ewbRequired, true);
+      await request(path + "/ai-analyze", "POST", {}, 403);
+      const { preview: quoted } = await preview(draft, 110000);
+      assert.ok(quoted.unitPrices[0].revised < quoted.unitPrices[0].original);
+      const { bill: revised } = await request(path + "/regeneration/accept", "POST", { ...acceptBody(quoted), destination: "prep" });
+      assert.equal(revised.customerGstin, gstBuyer.gstin);
+      assert.equal(revised.items[0].gstRate, 12);
+      assert.equal(revised.total, 110000);
+      assert.equal(revised.dual, null);
+      assert.equal(revised.canSplitValue, false);
+      assert.equal(revised.assessment.einvRequired, true);
+      assert.equal(revised.assessment.ewbRequired, true);
+      assert.equal(revised.originalBill.total, draft.total);
+      await login("main");
+      await request(path, "GET", undefined, 404);
+      await login("prep");
+      await request(path + "/preparation-destination", "POST", { destination: "main", expectedUpdatedAt: revised.updatedAt });
+      await login("main");
+      assert.equal((await request(path)).bill.total, revised.total);
+      await login("prep");
+      await request(path + "/payment", "PUT", { method: "credit" });
+      await request(path + "/approve", "POST", {});
+      await request(path + "/regeneration/preview", "POST", { targetTotal: 100000 }, 400);
+      await request(path + "/post", "POST", {}, 400);
+      const { bill: issued } = await request(path + "/irn", "POST", {});
+      assert.equal(issued.irnActive, true);
+      assert.equal(issued.irnPayload.BuyerDtls.Gstin, gstBuyer.gstin);
+      assert.equal(issued.irnPayload.ValDtls.TotInvVal, revised.total);
+      await request(path + "/post", "POST", {}, 400);
+    });
+    await t.test("GST draft revisions preserve paid amounts and reject a target below the recorded payment", async () => {
       const gstBuyer = customers.find(c => c.gstin);
-      const prepBill = (await request("/api/bills", "POST", { customerId: gstBuyer.id, items: [line()] })).bill;
-      assert.equal(prepBill.canRegenerate, false);
-      const prepDenied = await request(`/api/bills/${prepBill.id}/regeneration/preview`, "POST", { targetTotal: 100000 }, 400);
-      assert.match(prepDenied.error, /GST-registered/);
-      await request(`/api/bills/${prepBill.id}/ai-analyze`, "POST", {}, 403);
+      const draft = (await request("/api/bills", "POST", { customerId: gstBuyer.id, items: [line()] })).bill;
+      const path = `/api/bills/${draft.id}`;
+      await request(path + "/payment", "PUT", { method: "upi" });
+      const { error } = await request(path + "/regeneration/preview", "POST", { targetTotal: 110000 }, 400);
+      assert.match(error, /recorded payment exceeds/);
+      await request(path + "/payment", "PUT", {
+        method: "split", parts: [{ method: "upi", amount: 30000 }, { method: "credit", amount: draft.total - 30000 }]
+      });
+      const { preview: quoted } = await preview(draft, 110000);
+      const { bill: revised } = await request(path + "/regeneration/accept", "POST", acceptBody(quoted));
+      assert.equal(revised.paymentPlan.parts[0].amount, 30000);
+      assert.equal(revised.paymentPlan.creditAmount, 80000);
+      assert.equal(revised.paymentPlan.needsReview, true);
+      await request(path + "/approve", "POST", {}, 400);
+      await request(path + "/payment", "PUT", {
+        method: "split", parts: [{ method: "upi", amount: 50000 }, { method: "credit", amount: revised.total - 50000 }]
+      });
+      const { bill: restored } = await request(path + "/regeneration/discard", "POST", {});
+      assert.equal(restored.total, draft.total);
+      assert.equal(restored.paymentPlan.parts[0].amount, 50000);
+      assert.equal(restored.paymentPlan.total, draft.total);
+      assert.equal(restored.paymentPlan.needsReview, true);
+    });
+    await t.test("Prep cannot regenerate Main drafts or apply a stale preview after a GST customer change", async () => {
+      const gstBuyer = customers.find(c => c.gstin);
       await login("main");
       const registered = (await request("/api/bills", "POST", { customerId: gstBuyer.id, items: [line()] })).bill;
       await login("prep");
@@ -67,14 +123,14 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       await request(`/api/bills/${registered.id}/approve`, "POST", {}, 403);
       await request(`/api/bills/${registered.id}/post`, "POST", {}, 403);
       const denied = await request(`/api/bills/${registered.id}/regeneration/preview`, "POST", { targetTotal: 100000 }, 400);
-      assert.match(denied.error, /created in Bill preparation|GST-registered/);
+      assert.match(denied.error, /created in Bill preparation/);
       await request(`/api/bills/${registered.id}/regeneration/accept`, "POST", { targetTotal: 100000, expectedUpdatedAt: registered.updatedAt, reason: "Test reason", reviewer: "Test reviewer" }, 400);
       const converted = await create([line()]);
       const { preview: p } = await preview(converted, 100000);
       await login("main");
       await request(`/api/bills/${converted.id}`, "PUT", { customerId: customers.find(c => c.gstin).id });
       await login("prep");
-      await request(`/api/bills/${converted.id}/regeneration/accept`, "POST", acceptBody(p), 400);
+      await request(`/api/bills/${converted.id}/regeneration/accept`, "POST", acceptBody(p), 409);
     });
     await t.test("Login 2 originals qualify at 100000 including GST, with the exact boundary included", async () => {
       const below = await create([{ ...line(0, 99999), qty: 1 }]);

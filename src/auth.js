@@ -3,9 +3,11 @@
 
 const crypto = require("node:crypto");
 const { get, run, isoNow } = require("./db");
+const { HttpError } = require("./http");
 
 const COOKIE = "sithee_session";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+const passwordMinLength = process.env.NODE_ENV === "production" ? 12 : 8;
 
 function hashPassword(password, salt = crypto.randomBytes(16).toString("hex")) {
   const hash = crypto.scryptSync(String(password), salt, 64).toString("hex");
@@ -20,12 +22,21 @@ function verifyPassword(password, hash, salt) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+function validateNewPassword(password) {
+  if (typeof password !== "string" || password.length < passwordMinLength || password.length > 256) {
+    throw new HttpError(400, `Password must be ${passwordMinLength}–256 characters`);
+  }
+}
+
 function parseCookies(req) {
   const header = req.headers.cookie || "";
-  const out = {};
+  const out = Object.create(null);
   for (const part of header.split(";")) {
     const idx = part.indexOf("=");
-    if (idx > 0) out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    if (idx > 0) {
+      try { out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim()); }
+      catch { /* Ignore a malformed cookie. */ }
+    }
   }
   return out;
 }
@@ -42,7 +53,8 @@ function createSession(userId) {
   };
 }
 
-const sessionCookie = (name, token, maxAge = SESSION_TTL_MS / 1000) => `${name}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
+const sessionCookie = (name, token, maxAge = SESSION_TTL_MS / 1000) =>
+  `${name}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${process.env.NODE_ENV === "production" ? "; Secure" : ""}`;
 
 function selectedUser(req) {
   const id = req.headers['x-sithee-user'];
@@ -79,6 +91,10 @@ function destroySession(req) {
   if (token) run("DELETE FROM sessions WHERE token = ?", token);
 }
 
+function revokeUserSessions(userId, keepRequest) {
+  run("DELETE FROM sessions WHERE user_id=? AND token<>?", userId, (keepRequest && sessionToken(keepRequest)) || "");
+}
+
 function clearCookie(req) {
   const user = getSession(req);
   const id = selectedUser(req) || user?.id;
@@ -111,6 +127,6 @@ function requireRole(...roles) {
 }
 
 module.exports = {
-  COOKIE, hashPassword, verifyPassword, parseCookies, createSession, getSession,
-  destroySession, clearCookie, workspaceCookie, requireAuth, requireRole
+  COOKIE, passwordMinLength, hashPassword, verifyPassword, validateNewPassword, parseCookies, createSession, getSession,
+  destroySession, revokeUserSessions, clearCookie, workspaceCookie, requireAuth, requireRole
 };

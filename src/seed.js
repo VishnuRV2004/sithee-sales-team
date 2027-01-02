@@ -16,6 +16,7 @@ function seedIfEmpty() {
 }
 
 function seed() {
+  if (process.env.NODE_ENV === "production") throw new Error("Demo data is only available in sandbox");
   const company = getCompany();
   const fy = "26-27";
 
@@ -168,6 +169,7 @@ function seed() {
   ];
 
   transaction(() => {
+    run("INSERT INTO settings(key,value) VALUES('sandbox_seeded','true') ON CONFLICT(key) DO NOTHING");
     for (const u of users) {
       const { hash, salt } = hashPassword(u.pass);
       run(`INSERT INTO users(username,name,role,password_hash,salt,active,created_at) VALUES(?,?,?,?,?,?,?)`,
