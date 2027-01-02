@@ -5,9 +5,10 @@ const crypto = require("node:crypto");
 const { buildEwbPayload, validateEwbPayload } = require("./payload");
 const { ewbValidityDays } = require("./tax");
 const { nicDateTime } = require("../util");
-const { logApi } = require("./irp");
 const { assertProductionGst } = require("../settings");
-const { requestJson } = require("./provider-http");
+const { requestJson, logApi } = require("./provider-http");
+const clearTax = require("./cleartax");
+const { HttpError } = require("../http");
 
 function encryptAes(data, keyBase64) {
   const key = Buffer.from(keyBase64, "base64");
@@ -34,6 +35,7 @@ async function generateEwb({ bill, company, gst, transporter, now = new Date() }
   if (!validation.ok) return { ok: false, error: "E-way bill payload failed validation: " + validation.errors.join("; "), payload };
 
   const mode = gst.mode || "sandbox";
+  if (mode === "cleartax") return clearTax.generateEwb({ bill, company, gst, payload });
   if (mode === "sandbox") {
     await new Promise(r => setTimeout(r, 450 + Math.random() * 300));
     const days = ewbValidityDays(transporter.distance, now);
@@ -105,6 +107,7 @@ async function generateEwb({ bill, company, gst, transporter, now = new Date() }
 async function cancelEwb({ bill, company, gst, reason }) {
   assertProductionGst(gst);
   const mode = gst.mode || "sandbox";
+  if (mode === "cleartax") return clearTax.cancelEwb({ bill, company, gst, reason });
   const payload = { ewbNo: bill.ewb_no, cancelReason: "Others", remark: String(reason).slice(0, 100) };
   if (mode === "sandbox") {
     await new Promise(r => setTimeout(r, 300));
@@ -133,6 +136,7 @@ async function cancelEwb({ bill, company, gst, reason }) {
 async function extendEwb({ bill, company, gst, hours, reason }) {
   assertProductionGst(gst);
   const mode = gst.mode || "sandbox";
+  if (mode === "cleartax") throw new HttpError(400, "Extend this e-way bill in ClearTax. ClearTax requires current transport details.");
   const payload = { ewbNo: bill.ewb_no, extnRsnCode: "1", extnRemark: String(reason).slice(0, 100), remainingHours: hours };
   if (mode === "sandbox") {
     await new Promise(r => setTimeout(r, 300));
@@ -160,6 +164,7 @@ async function extendEwb({ bill, company, gst, hours, reason }) {
 async function updateTransporter({ bill, company, gst, transporter }) {
   assertProductionGst(gst);
   const mode = gst.mode || "sandbox";
+  if (mode === "cleartax") throw new HttpError(400, "Update transport details for this e-way bill in ClearTax.");
   const payload = {
     ewbNo: bill.ewb_no,
     transporterId: transporter.gstin || "",

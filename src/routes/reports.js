@@ -3,7 +3,7 @@
 
 const { HttpError } = require("../http");
 const { get, all } = require("../db");
-const { getCompany, getGst } = require("../settings");
+const { getCompany, getGst, isGstSandbox } = require("../settings");
 const { assess } = require("../gst/tax");
 const { round2 } = require("../util");
 const { register } = require("./core");
@@ -130,7 +130,7 @@ function registerRoutes(router) {
       ["taxable", "cgst", "sgst", "igst", "cess", "total", "creditNotes", "net", "invoices", "b2b", "b2c"].forEach(k => { a[k] = round2((a[k] || 0) + m[k]); });
       return a;
     }, {});
-    return { status: 200, body: { ok: true, months: list, totals, gstMode: gst.mode } };
+    return { status: 200, body: { ok: true, months: list, totals, gstMode: gst.mode, gstSandbox: isGstSandbox(gst) } };
   });
 
   register(router, "GET", "/api/reports/export", ["l1", "l3"], (req, res, ctx) => {

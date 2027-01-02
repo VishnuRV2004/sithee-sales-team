@@ -7,7 +7,7 @@ import {
 } from "../ui.js";
 
 let TAB = "company";
-const gstModes = { sandbox: "Sandbox simulator", gsp: "GSP gateway", nic: "NIC direct" };
+const gstModes = { sandbox: "Sandbox simulator", cleartax: "ClearTax", gsp: "GSP gateway", nic: "NIC direct" };
 
 export async function render(root, ctx) {
   const data = await get("/api/settings");
@@ -99,6 +99,7 @@ function gstPanel(panel, s, ctx) {
       <div class="settings-body">
         <div class="mode-options" role="group" aria-label="GST connection mode">
           <button type="button" class="mode-option" data-mode="sandbox"><b>${gstModes.sandbox}</b><small>Generate test documents locally.</small></button>
+          <button type="button" class="mode-option" data-mode="cleartax"><b>${gstModes.cleartax}</b><small>Connect e-invoice and e-way bill.</small></button>
           <button type="button" class="mode-option" data-mode="gsp"><b>${gstModes.gsp}</b><small>Send documents through your GST Suvidha Provider.</small></button>
           <button type="button" class="mode-option" data-mode="nic"><b>${gstModes.nic}</b><small>Connect directly to the IRP and e-way bill endpoints.</small></button>
         </div>
@@ -108,6 +109,12 @@ function gstPanel(panel, s, ctx) {
         <div id="sandbox-note" class="mt-2" hidden>
           <div class="alert-strip">${icon("info")}<div>IRNs, acknowledgements, QR codes and e-way bill numbers are simulated for testing.</div></div>
         </div>
+
+        <fieldset class="form-grid mt-2" data-gst-modes="cleartax" aria-label="ClearTax settings" hidden disabled>
+          <label class="field"><span>Environment</span><select class="select" name="clearTaxEnvironment"><option value="sandbox" ${g.clearTaxEnvironment === "sandbox" ? "selected" : ""}>Sandbox</option><option value="production" ${g.clearTaxEnvironment === "production" ? "selected" : ""}>Production</option></select></label>
+          <label class="field"><span>ClearTax workspace token</span><input class="input" type="password" name="clearTaxToken" placeholder="${g.hasClearTaxToken ? "Configured — leave blank to keep" : "Paste token"}" autocomplete="new-password"></label>
+          <p class="span-2 tiny muted">Use the token and seller GSTIN from the same ClearTax workspace. The connection check tests reachability.</p>
+        </fieldset>
 
         <fieldset class="form-grid mt-2" data-gst-modes="gsp" aria-label="GSP gateway settings" hidden disabled>
           <label class="field"><span>GSP gateway URL</span><input class="input" type="url" name="gspGatewayUrl" value="${esc(g.gspGatewayUrl)}" placeholder="https://your-gsp.example/api"></label>
@@ -173,11 +180,13 @@ function gstPanel(panel, s, ctx) {
   const testResult = form.querySelector("#test-result");
   let testing = false;
   const hasConnectionChanges = () => modeValue.value !== mode ||
-    Array.from(connectionFields).some(field => !field.matches(":disabled") && field.value !== field.defaultValue);
+    Array.from(connectionFields).some(field => !field.matches(":disabled") && field.value !==
+      (field.tagName === "SELECT" ? Array.from(field.options).find(option => option.defaultSelected)?.value : field.defaultValue));
 
   function syncConnectionStatus() {
     const changed = hasConnectionChanges();
-    modeStatus.textContent = `Active mode: ${gstModes[mode]}.` + (changed
+    const active = mode === "cleartax" ? `ClearTax ${g.clearTaxEnvironment}` : gstModes[mode];
+    modeStatus.textContent = `Active mode: ${active}.` + (changed
       ? ` Save GST settings to use the selected ${gstModes[modeValue.value]} settings.`
       : "");
     testButton.disabled = changed || testing;
@@ -241,12 +250,12 @@ function gstPanel(panel, s, ctx) {
         mode: t.mode || "1"
       }
     };
-    const plainFields = ["gspGatewayUrl", "irpBaseUrl", "irnPath", "cancelIrnPath", "ewbBaseUrl", "generateEwbPath", "cancelEwbPath", "clientId", "gstinUsername"];
+    const plainFields = ["clearTaxEnvironment", "gspGatewayUrl", "irpBaseUrl", "irnPath", "cancelIrnPath", "ewbBaseUrl", "generateEwbPath", "cancelEwbPath", "clientId", "gstinUsername"];
     plainFields.forEach(k => {
       const field = form.elements.namedItem(k);
       if (!field.matches(":disabled")) payload[k] = field.value;
     });
-    ["gspToken", "clientSecret", "password", "appKey", "ewbAuthToken", "privateKeyPem"].forEach(k => {
+    ["clearTaxToken", "gspToken", "clientSecret", "password", "appKey", "ewbAuthToken", "privateKeyPem"].forEach(k => {
       const field = form.elements.namedItem(k);
       if (!field.matches(":disabled") && field.value.trim()) payload[k] = field.value;
     });

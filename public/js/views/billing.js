@@ -16,6 +16,8 @@ export async function render(root, ctx) {
   const isLogin1 = ctx.state.user.role === "l1";
   const isLogin2 = ctx.state.user.role === "l2";
   const meta = await get(isLogin2 ? "/api/meta?scope=billing" : "/api/meta");
+  const sandbox = meta.gstSandbox ?? meta.gstMode === "sandbox";
+  const modeLabel = sandbox && meta.gstMode === "cleartax" ? "ClearTax sandbox" : sandbox ? "Sandbox" : "Live";
   let customers = meta.customers;
   const products = meta.products;
   const company = meta.company;
@@ -30,7 +32,7 @@ export async function render(root, ctx) {
   const undoPaymentButton = '<button class="btn btn-outline-danger" type="button" data-undo-payment data-work hidden>Undo payment</button>';
   root.innerHTML = `<section class="billing-desk${isLogin1 ? " billing-desk-main" : ""}">
     <header class="billing-heading"><div class="billing-title"><h1>Billing</h1><div id="billing-identity" class="tiny muted"></div></div>
-      <div class="billing-header-actions"><span class="billing-mode">${esc(meta.gstMode === "sandbox" ? "Sandbox" : "Live")}</span><span class="billing-header-date">${esc(new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Calcutta", weekday: "short", day: "2-digit", month: "short", year: "numeric" }).format(new Date()))}</span><div class="btn-row"><button class="btn btn-sm" id="billing-recent">History</button><button class="btn btn-sm" id="billing-new">${icon("plus")} New bill</button><a class="btn btn-sm btn-outline-danger billing-action-icon" href="#/bills" aria-label="Exit billing" title="Exit billing">${icon("power")}</a></div></div></header>
+      <div class="billing-header-actions"><span class="billing-mode">${modeLabel}</span><span class="billing-header-date">${esc(new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Calcutta", weekday: "short", day: "2-digit", month: "short", year: "numeric" }).format(new Date()))}</span><div class="btn-row"><button class="btn btn-sm" id="billing-recent">History</button><button class="btn btn-sm" id="billing-new">${icon("plus")} New bill</button><a class="btn btn-sm btn-outline-danger billing-action-icon" href="#/bills" aria-label="Exit billing" title="Exit billing">${icon("power")}</a></div></div></header>
     <dialog id="billing-list" class="billing-history-dialog" aria-label="Bill history"></dialog>
     <div id="billing-message" class="billing-message" role="status" aria-live="polite"></div>
     <div class="billing-layout"><div class="billing-main">
@@ -129,7 +131,9 @@ export async function render(root, ctx) {
     $("#billing-preview-print").title = autoSale ? missing.length ? `Generate ${missing.join(" and ")} first` : "Saves the sale before opening the browser print dialog" : "Print or save this document";
     $("#billing-eway").hidden = !!bill?.preparationOnly || (!bill?.ewbNo && !ewayAssessment().required);
     $("#billing-eway").innerHTML = `${icon("truck")} ${bill?.ewbActive || bill?.status === "posted" && bill?.ewbNo ? "View e-way" : "Generate e-way"}`;
-    $("#billing-eway").disabled = busy || (!bill?.ewbNo && (!ownBill() || !items.length || !selectedCustomer() || !ewayAssessment().required || bill?.status === "posted"));
+    const needsLinkedIrn = meta.gstMode === "cleartax" && irnRequired() && !bill?.irnActive;
+    $("#billing-eway").disabled = busy || (!bill?.ewbNo && (!ownBill() || !items.length || !selectedCustomer() || !ewayAssessment().required || bill?.status === "posted" || needsLinkedIrn));
+    $("#billing-eway").title = needsLinkedIrn ? "Generate the e-invoice first" : "";
     if (isLogin2) {
       $("#billing-share-prep").hidden = !canChooseDestination();
       $("#billing-share-prep").textContent = bill?.preparationOnly ? "Share with Main records" : "Keep in Bill Preparation";

@@ -48,7 +48,7 @@ function decrypt(value) {
   return Buffer.concat([decipher.update(Buffer.from(dataB64, "base64")), decipher.final()]).toString("utf8");
 }
 
-const SECRET_KEYS = ["clientSecret", "password", "appKey", "privateKeyPem", "gspToken", "ewbAuthToken"];
+const SECRET_KEYS = ["clientSecret", "password", "appKey", "privateKeyPem", "gspToken", "ewbAuthToken", "clearTaxToken"];
 
 const DEFAULTS = {
   company: {
@@ -70,7 +70,7 @@ const DEFAULTS = {
     turnoverOver5Cr: true
   },
   gst: {
-    mode: "sandbox", // sandbox | gsp | nic
+    mode: "sandbox", // sandbox | gsp | nic | cleartax
     irpBaseUrl: "https://einv1.gst.gov.in/einvoice",
     irnPath: "/v1.03/Invoice",
     cancelIrnPath: "/v1.03/CancelIRN",
@@ -87,6 +87,8 @@ const DEFAULTS = {
     privateKeyPem: "",
     gspGatewayUrl: "",
     gspToken: "",
+    clearTaxEnvironment: "sandbox",
+    clearTaxToken: "",
     ewbAuthToken: "",
     reviewThreshold: 100000,
     ewbThreshold: 50000,
@@ -124,6 +126,10 @@ function getGst() {
 
 function getTransporter() { return readJson("transporter", DEFAULTS.transporter); }
 
+function isGstSandbox(gst) {
+  return gst.mode === "sandbox" || (gst.mode === "cleartax" && gst.clearTaxEnvironment === "sandbox");
+}
+
 function assertProductionCompany() {
   if (process.env.NODE_ENV === "production" && !get("SELECT 1 FROM settings WHERE key='company'")) {
     throw new HttpError(409, "Save the verified company profile in Main records before issuing sales");
@@ -133,9 +139,13 @@ function assertProductionCompany() {
 function assertProductionGst(gst) {
   if (process.env.NODE_ENV !== "production") return;
   assertProductionCompany();
-  if (!["gsp", "nic"].includes(gst.mode)) {
+  if (!["gsp", "nic", "cleartax"].includes(gst.mode)) {
     throw new HttpError(409, "Configure the production GST provider in Main records before generating documents");
   }
+  if (!isGstSandbox(gst) && get("SELECT 1 FROM api_log WHERE mode='cleartax-sandbox' AND status='success' LIMIT 1")) {
+    throw new HttpError(409, "This database contains ClearTax sandbox documents. Use a separate database for live GST.");
+  }
+  if (gst.mode === "cleartax") return; // The adapter uses fixed HTTPS provider hosts.
   const endpoints = gst.mode === "gsp" ? [gst.gspGatewayUrl] : [gst.irpBaseUrl, gst.ewbBaseUrl];
   for (const endpoint of endpoints) {
     let url;
@@ -171,7 +181,16 @@ function saveGst(input) {
     if (input[k] === undefined) continue;
     next[k] = typeof DEFAULTS.gst[k] === "number" ? Number(input[k]) : String(input[k]).trim();
   }
-  if (!["sandbox", "gsp", "nic"].includes(next.mode)) next.mode = "sandbox";
+  if (!["sandbox", "gsp", "nic", "cleartax"].includes(next.mode)) next.mode = "sandbox";
+  if (next.mode === "cleartax") {
+    if (!["sandbox", "production"].includes(next.clearTaxEnvironment)) throw new HttpError(400, "Choose a ClearTax environment");
+    if (next.clearTaxEnvironment === "production" && process.env.NODE_ENV !== "production") {
+      throw new HttpError(400, "ClearTax production is available on the production Sithee server");
+    }
+    if (next.clearTaxEnvironment !== current.clearTaxEnvironment && current.clearTaxToken && !String(input.clearTaxToken || "").trim()) {
+      throw new HttpError(400, "Enter the token for the selected ClearTax environment");
+    }
+  }
   next.reviewThreshold = Number(next.reviewThreshold) || 100000;
   next.ewbThreshold = Number(next.ewbThreshold) || 50000;
   next.tnIntraEwbThreshold = Number(next.tnIntraEwbThreshold) || 100000;
@@ -208,6 +227,8 @@ function publicSettings() {
       clientId: gst.clientId,
       gstinUsername: gst.gstinUsername,
       gspGatewayUrl: gst.gspGatewayUrl,
+      clearTaxEnvironment: gst.clearTaxEnvironment,
+      hasClearTaxToken: !!gst.clearTaxToken,
       reviewThreshold: gst.reviewThreshold,
       ewbThreshold: gst.ewbThreshold,
       tnIntraEwbThreshold: gst.tnIntraEwbThreshold,
@@ -224,6 +245,6 @@ function publicSettings() {
 }
 
 module.exports = {
-  DEFAULTS, getCompany, getGst, getTransporter, saveCompany, saveGst, publicSettings, assertProductionCompany, assertProductionGst,
+  DEFAULTS, getCompany, getGst, getTransporter, saveCompany, saveGst, publicSettings, isGstSandbox, assertProductionCompany, assertProductionGst,
   encrypt, decrypt
 };

@@ -15,6 +15,15 @@ async function requestJson(url, options) {
   return { status: response.status, body };
 }
 
+function logApi(provider, mode, endpoint, request, response, status) {
+  try {
+    const { run } = require("../db");
+    const logText = value => (typeof value === "string" ? value : JSON.stringify(value ?? null)).slice(0, 12000);
+    run(`INSERT INTO api_log(provider,mode,endpoint,request,response,status,created_at) VALUES(?,?,?,?,?,?,?)`,
+      provider, mode, endpoint, logText(request), logText(response), status, new Date().toISOString());
+  } catch { /* Logging must never break a document call. */ }
+}
+
 function portalTimestamp(value) {
   let text = String(value ?? "").trim();
   const date = text.match(/^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}:\d{2}(?::\d{2})?)$/);
@@ -25,4 +34,4 @@ function portalTimestamp(value) {
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
 }
 
-module.exports = { requestJson, portalTimestamp };
+module.exports = { requestJson, logApi, portalTimestamp };

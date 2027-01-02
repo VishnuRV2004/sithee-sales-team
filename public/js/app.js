@@ -31,6 +31,7 @@ export const state = {
   company: null,
   meta: null,
   gstMode: "sandbox",
+  gstSandbox: true,
   passwordMinLength: 8,
   theme: "light"
 };
@@ -134,6 +135,7 @@ async function bootApp(user) {
   state.user = me.user;
   state.company = me.company;
   state.gstMode = me.gstMode;
+  state.gstSandbox = me.gstSandbox ?? me.gstMode === "sandbox";
   state.passwordMinLength = me.passwordMinLength || 8;
   await refreshMeta();
   renderShell();
@@ -149,6 +151,7 @@ export async function refreshMeta() {
     state.meta = await api("/api/meta");
     state.company = state.meta.company;
     state.gstMode = state.meta.gstMode;
+    state.gstSandbox = state.meta.gstSandbox ?? state.gstMode === "sandbox";
     renderNav();
     renderTopbar();
   } catch (e) { /* ignore */ }
@@ -316,9 +319,9 @@ function markNav() {
 }
 
 function renderTopbar() {
-  $("gst-mode").innerHTML = `${icon("shield")} ${state.gstMode === "sandbox" ? "Sandbox mode" : "Live integration"}`;
-  $("mode-chip").className = "mode-chip" + (state.gstMode === "sandbox" ? "" : " live");
-  $("mode-chip").textContent = state.gstMode === "sandbox" ? "Sandbox" : "Live";
+  $("gst-mode").innerHTML = `${icon("shield")} ${state.gstSandbox ? "Sandbox mode" : "Live integration"}`;
+  $("mode-chip").className = "mode-chip" + (state.gstSandbox ? "" : " live");
+  $("mode-chip").textContent = state.gstSandbox ? "Sandbox" : "Live";
   $("topbar-date").textContent = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Calcutta", weekday: "short", day: "2-digit", month: "short", year: "numeric" }).format(new Date());
 }
 

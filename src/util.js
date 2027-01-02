@@ -115,6 +115,9 @@ function displayDateTime(d) {
 
 /** dd/mm/yyyy as expected by the e-way bill API. */
 function ddmmyyyy(d) {
+  if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+    return `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+  }
   const x = d instanceof Date ? d : new Date(d);
   return `${pad(x.getDate())}/${pad(x.getMonth() + 1)}/${x.getFullYear()}`;
 }
