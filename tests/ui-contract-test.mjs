@@ -20,11 +20,21 @@ const load = async file => import(await moduleUrl(file));
 const { accountsMarkup } = await load('../public/js/views/accounts-markup.js');
 const { accountsOverview } = await load('../public/js/views/accounts-overview.js');
 const { billingShortcut } = await load('../public/js/billing-shortcuts.js');
+const { prefixSearch } = await load('../public/js/list-search.js');
 const { startVersionMonitor } = await load('../public/js/app-version.js');
 const billsView = await load('../public/js/views/bills.js');
 const billingView = await load('../public/js/views/billing.js');
 const accountsView = await load('../public/js/views/accounts.js');
 const { accountsMarkupFor } = accountsView;
+
+test('list searches match starts of words, multiple prefixes and punctuated bill numbers', () => {
+  assert.equal(prefixSearch('MUR hot')('Demo Murugan Hotel'), true);
+  assert.equal(prefixSearch('rugan')('Demo Murugan Hotel'), false);
+  assert.equal(prefixSearch('sn2627-00')('SN2627-0022', 'Retail buyer'), true);
+  assert.equal(prefixSearch('sithee 90')('Sithee Cup Noodles 90g'), true);
+  assert.equal(prefixSearch('கா')('கார நூடுல்ஸ்'), true);
+  assert.equal(prefixSearch('  ')('Any record'), true);
+});
 
 for (const role of ['l1', 'l2']) test(`${role} saves a draft, clears the desk, and resumes it only through History`, async t => {
   // Exercise the real view and delegated History handlers without writing live bills.

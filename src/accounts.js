@@ -91,7 +91,7 @@ function supplierHeadroom(billId) {
 }
 function customerDocuments(ledger = "official", user) {
   return all(`SELECT b.* FROM bills b ${customerOnly(user) ? 'JOIN customers c ON c.id=b.customer_id' : ''}
-    WHERE b.deleted_at IS NULL ${customerOnly(user)
+    WHERE b.deleted_at IS NULL AND b.preparation_only=0 ${customerOnly(user)
       ? `AND (b.status='posted' OR (b.status='preparing' AND b.created_role='l2' AND b.payment_plan IS NOT NULL))`
       : "AND b.status='posted'"}
     ${customerOnly(user) ? `AND COALESCE(TRIM(b.customer_gstin),'')='' AND ${unregisteredCustomer}` : ''}

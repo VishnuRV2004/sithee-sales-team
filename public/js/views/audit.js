@@ -4,6 +4,8 @@ import { get } from "../api.js";
 import { activityTimeline } from "../activity-timeline.js";
 import { historyForRole, workspaceText } from "../presentation.js";
 import { esc, fmtDateTime, icon, emptyState } from "../ui.js";
+import { prefixSearch } from "../list-search.js";
+import { bindListSearch, listSearchField } from "../operations-ui.js";
 
 export async function auditTrail(ctx) {
   const role = ctx.state.user.role;
@@ -36,10 +38,10 @@ export async function auditTrail(ctx) {
       </div>
 
       ${showApiLogs ? `
-      <div class="card">
-        <div class="card-head"><div><div class="card-title">GST API call log</div><div class="card-sub">Requests sent to the IRP / e-way bill portal</div></div><span class="pill ${ctx.state.gstMode === "sandbox" ? "info" : "ok"}">${ctx.state.gstMode}</span></div>
+      <div class="card" data-search-section>
+        <div class="card-head"><div><div class="card-title">GST API call log</div><div class="card-sub">Requests sent to the IRP / e-way bill portal</div></div>${logs.length ? listSearchField("Search GST API calls", "Provider, endpoint or result") : ""}</div>
         ${logs.length ? `<div class="card-pad" style="padding-top:4px">
-          ${logs.map(l => `<details class="activity-row" style="align-items:flex-start">
+          ${logs.map(l => `<details class="activity-row" data-list-row data-search-text="${esc([l.provider, l.mode, l.endpoint, l.status, l.created_at].join(" "))}" style="align-items:flex-start">
             <summary style="cursor:pointer;flex:1"><b>${esc(l.provider)} · ${esc(l.mode)}</b> <span class="tiny muted">${esc(l.endpoint)}</span>
               <div class="tiny muted">${fmtDateTime(l.created_at)} · ${esc(l.status)}</div></summary>
             <pre class="audit-json">${esc(truncate(l.request))}\n\n${esc(truncate(l.response))}</pre>
@@ -50,14 +52,15 @@ export async function auditTrail(ctx) {
 }
 
 export function bindAuditSearch(root) {
+  bindListSearch(root);
   const search = root.querySelector("#audit-search");
   if (search) search.oninput = () => {
-    const term = search.value.trim().toLowerCase();
+    const matchesText = prefixSearch(search.value);
     const rows = root.querySelectorAll("#audit-list [data-text]");
     let matches = 0;
     rows.forEach(row => {
       const contents = `${row.dataset.text} ${row.textContent.replace(/\s+/g, " ").toLowerCase()}`;
-      row.hidden = !contents.includes(term);
+      row.hidden = !matchesText(contents);
       if (!row.hidden) matches++;
     });
     const empty = root.querySelector("#audit-no-matches");

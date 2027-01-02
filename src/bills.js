@@ -17,7 +17,7 @@ const BILL_FIELDS = `id, invoice_no, draft_invoice_no, invoice_date, customer_id
   return_reason, irn, ack_no, ack_dt, irn_status, signed_invoice, signed_qr, irn_payload, irn_response,
   ewb_no, ewb_dt, ewb_valid_till, ewb_payload, ewb_response, ewb_status, transporter, dispatch_from, ship_to,
   payment_terms, notes, original_file, fy, created_by, created_at, updated_at, posted_at,
-  created_role, original_snapshot, active_regeneration_id, payment_plan, edit_session, deleted_at, deleted_by, deletion_reason, deleted_stock_ref, dual_state`;
+  created_role, original_snapshot, active_regeneration_id, payment_plan, edit_session, deleted_at, deleted_by, deletion_reason, deleted_stock_ref, dual_state, preparation_only`;
 
 const REGENERATION_THRESHOLD = 100000;
 
@@ -59,6 +59,7 @@ function listBills({ status, q, role, deleted } = {}) {
   const where = [], params = [];
   where.push(deleted === "1" ? "deleted_at IS NOT NULL" : deleted === "all" ? "1=1" : "deleted_at IS NULL");
   if (role === "l2") where.push("COALESCE(created_role,(SELECT role FROM users WHERE username=bills.created_by))='l2' AND COALESCE(customer_gstin,'')=''");
+  else if (role) where.push("preparation_only = 0");
   if (status === "pending") where.push("status IN ('preparing','awaiting','approved')");
   else if (status) where.push("status = ?", params.push(status));
   if (q) {
@@ -69,6 +70,35 @@ function listBills({ status, q, role, deleted } = {}) {
   if (where.length) sql += " WHERE " + where.join(" AND ");
   sql += " ORDER BY COALESCE(posted_at, created_at) DESC, invoice_date DESC, id DESC";
   return all(sql, ...params);
+}
+
+function assertBillVisible(id, user) {
+  if (user && user.role !== "l2" && get("SELECT id FROM bills WHERE id=? AND preparation_only=1", id)) {
+    throw new HttpError(404, "Bill not found");
+  }
+}
+
+function requireSharedBill(row) {
+  if (row.preparation_only) throw new HttpError(400, "Share this draft with Main records before issuing or posting it");
+}
+
+function setPreparationDestination(id, input, user) {
+  if (user.role !== "l2") throw new HttpError(403, "Only Bill preparation can change this draft's destination");
+  if (!["prep", "main"].includes(input.destination)) throw new HttpError(400, "Choose where to save the revised draft");
+  return transaction(() => {
+    const row = getBill(id);
+    assertLogin2Bill(row);
+    if (row.status !== "preparing" || row.invoice_no || row.posted_at || row.irn || row.ewb_no ||
+      (!row.active_regeneration_id && !row.preparation_only)) {
+      throw new HttpError(400, "Change the destination on an unissued revised draft");
+    }
+    const preparationOnly = Number(input.destination === "prep");
+    if (row.preparation_only === preparationOnly) return serialize(row);
+    if (input.expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This draft changed. Reload it before changing the destination");
+    run("UPDATE bills SET preparation_only=?, updated_at=? WHERE id=?", preparationOnly, isoNow(), id);
+    appendAudit(id, user.username, user.role, preparationOnly ? "Revised draft kept in Bill Preparation" : "Preparation draft shared with Main records", null);
+    return serialize(getBill(id));
+  });
 }
 
 function appendAudit(billId, actor, role, action, detail) {
@@ -140,6 +170,7 @@ function serialize(row, ctx = {}) {
     deletedBy: row.deleted_by,
     deletionReason: row.deletion_reason,
     ...require("./bill-history").capabilities(row),
+    preparationOnly: Boolean(row.preparation_only),
     invoiceNo: row.invoice_no,
     draftInvoiceNo: row.draft_invoice_no ?? null,
     invoiceDate: row.invoice_date,
@@ -244,7 +275,7 @@ function serializeList(rows, ctx) {
       items: s.items, discount: s.discount, taxable: s.taxable, cgst: s.cgst, sgst: s.sgst, igst: s.igst,
       taxTotal: s.taxTotal, roundOff: s.roundOff, total: s.total, sourceValue: s.sourceValue,
       sourceTotal: s.originalBill?.total ?? s.total, createdRole: s.createdRole,
-      canRegenerate: s.canRegenerate, activeRegenerationId: s.activeRegenerationId,
+      canRegenerate: s.canRegenerate, activeRegenerationId: s.activeRegenerationId, preparationOnly: s.preparationOnly,
       aiRevised: s.aiRevised,
       dualState: s.dual?.state || null, pushedAt: s.dual?.pushedAt || null,
       status: s.status, approved: s.approved, returnReason: s.returnReason,
@@ -464,6 +495,7 @@ function saveUpload(dataUrl, billId) {
 
 function submitBill(id, user) {
   const row = getBill(id);
+  requireSharedBill(row);
   if (user.role === "l2") throw new HttpError(400, "Approve this bill in Bill preparation; submission to Main records is not required");
   if (!["l1", "l2"].includes(user.role)) throw new HttpError(403, "Only main records or bill preparation can submit a draft");
   if (row.status !== "preparing") throw new HttpError(400, "Only a bill in preparation can be submitted");
@@ -479,6 +511,7 @@ function submitBill(id, user) {
 function approveBill(id, note, user, expectedUpdatedAt) {
   return transaction(() => {
     const row = getBill(id);
+    requireSharedBill(row);
     if (expectedUpdatedAt && expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "This bill changed. Reload it before continuing");
     if (user.role === "l2") {
       assertLogin2Bill(row);
@@ -560,6 +593,7 @@ async function generateIrnFor(id, user) {
 
 async function generateEwbFor(id, input, user) {
   const row = getBill(id);
+  requireSharedBill(row);
   if (user.role === "l2") assertLogin2Bill(row);
   if (user.role !== "l1" && !(user.role === "l2" && (row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role) === "l2")) throw new HttpError(403, "You cannot generate documents for this bill");
   if (!row.approved) throw new HttpError(400, "Approve the draft before generating an e-way bill");
@@ -676,6 +710,7 @@ async function updateTransporterFor(id, input, user) {
 
 function postBill(id, user) {
   const row = getBill(id);
+  requireSharedBill(row);
   if (user.role === "l2") { assertLogin2Bill(row); requireReviewedPayment(row); }
   else if (user.role !== "l1") throw new HttpError(403, "Your role cannot post this sale");
   if (row.status !== "approved" || !row.approved) throw new HttpError(400, "Only an approved bill can be posted");
@@ -702,6 +737,7 @@ function addToSales(id, input, user) {
   return transaction(() => {
     const row = getBill(id);
     assertBillingOwner(row, user);
+    requireSharedBill(row);
     // A retried request returns the same sale without posting stock or payment twice.
     if (row.status === "posted") return serialize(row);
     requireReviewedPayment(row);
@@ -771,7 +807,7 @@ async function generateCreditNoteIrn(billId, cnId, user) {
 module.exports = {
   REGENERATION_THRESHOLD,
   getBill, listBills, serialize, serializeList, appendAudit, nextInvoiceNo, assertInvoiceNumberAvailable,
-  createBill, updateBill, submitBill, approveBill, returnBill, assertLogin2Bill, assertBillingOwner,
+  createBill, updateBill, submitBill, approveBill, returnBill, assertLogin2Bill, assertBillingOwner, assertBillVisible, setPreparationDestination,
   generateIrnFor, generateEwbFor, cancelIrnFor, cancelEwbFor, extendEwbFor, updateTransporterFor,
   postBill, addToSales, addCreditNote, generateCreditNoteIrn, creditNotes, history,
   validateTransporter, requireReviewedPayment

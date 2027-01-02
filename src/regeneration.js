@@ -1,5 +1,5 @@
 "use strict";
-/* User-directed discount proposals. All totals are computed by the existing tax engine. */
+/* User-directed unit price proposals, calculated by the existing tax engine. */
 const { get, run, transaction } = require("./db");
 const { HttpError } = require("./http");
 const { getBill, serialize, appendAudit, REGENERATION_THRESHOLD } = require("./bills");
@@ -28,9 +28,29 @@ function calculate(row, target) {
   }
   const items = JSON.parse(row.items);
   const company = getCompany();
-  const compute = cents => computeInvoice(items, { discount: cents / 100, supplierStateCode: company.stateCode, placeOfSupply: row.place_of_supply });
-  let low = Math.round(row.discount * 100), high = Math.round(row.subtotal * 100) - 1;
-  // Find the smallest additional discount that reaches the chosen rounded total.
+  const options = { supplierStateCode: company.stateCode, placeOfSupply: row.place_of_supply };
+  const scaledItems = factor => items.map(item => {
+    const field = item.inclusiveRate == null ? "rate" : "inclusiveRate";
+    const price = item[field];
+    return { ...item, [field]: Math.min(price, round2(price * factor)) };
+  });
+
+  // Find the lowest proportional prices that still cover the target at paise precision.
+  const scaleSteps = 1_000_000_000;
+  let minScale = 0, maxScale = scaleSteps;
+  while (minScale < maxScale) {
+    const mid = Math.floor((minScale + maxScale) / 2);
+    const candidate = computeInvoice(scaledItems(mid / scaleSteps), { ...options, discount: row.discount });
+    if (candidate.total >= targetTotal) maxScale = mid;
+    else minScale = mid + 1;
+  }
+  const proposedItems = minScale === scaleSteps ? items : scaledItems(minScale / scaleSteps);
+  const compute = cents => computeInvoice(proposedItems, { ...options, discount: cents / 100 });
+  const atExistingDiscount = compute(Math.round(row.discount * 100));
+  if (atExistingDiscount.total === targetTotal) return atExistingDiscount;
+
+  // A one-paise change on a bulk line can jump over the target. Reconcile that gap separately.
+  let low = Math.round(row.discount * 100), high = Math.round(atExistingDiscount.subtotal * 100) - 1;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
     if (compute(mid).total > targetTotal) low = mid + 1;
@@ -45,10 +65,17 @@ function preview(id, input, user) {
   const row = getBill(id);
   eligible(row, user);
   const proposed = calculate(row, input.targetTotal);
+  const unitPrices = JSON.parse(row.items).map((item, index) => {
+    const revised = proposed.items[index];
+    return {
+      description: item.description, inclusive: item.inclusiveRate != null,
+      original: item.inclusiveRate ?? item.rate, revised: revised.inclusiveRate ?? revised.rate
+    };
+  });
   return {
     billId: id, expectedUpdatedAt: row.updated_at, currentTotal: row.total,
     currentTaxable: row.taxable, currentDiscount: row.discount, targetTotal: proposed.total,
-    reduction: round2(row.total - proposed.total), additionalDiscount: round2(proposed.discount - row.discount), proposed
+    reduction: round2(row.total - proposed.total), additionalDiscount: round2(proposed.discount - row.discount), unitPrices, proposed
   };
 }
 // The collection stays intact: cap what was already taken at the reduced total and
@@ -72,11 +99,15 @@ function accept(id, input, user) {
   const reviewer = String(input.reviewer || "").trim();
   if (reason.length < 5 || reason.length > 300) throw new HttpError(400, "Enter a reduction reason of 5–300 characters");
   if (reviewer.length < 3 || reviewer.length > 80) throw new HttpError(400, "Enter a reviewer name of 3–80 characters");
+  if (input.destination !== undefined && !["prep", "main"].includes(input.destination)) {
+    throw new HttpError(400, "Choose where to save the revised draft");
+  }
   return transaction(() => {
     const row = getBill(id);
     eligible(row, user);
     if (!input.expectedUpdatedAt || input.expectedUpdatedAt !== row.updated_at) throw new HttpError(409, "The bill changed. Preview the reduction again before accepting");
     const proposed = calculate(row, input.targetTotal);
+    const preparationOnly = input.destination === undefined ? row.preparation_only : Number(input.destination === "prep");
     const now = isoNow();
     // The money was already collected at the original total. Keep that collection
     // intact and point only the booked value at the reduced total, so Bill
@@ -87,7 +118,7 @@ function accept(id, input, user) {
     const prepaid = Math.max(0, round2(collected - proposed.total));
     const plan = cappedPlan(row.payment_plan, proposed.total, row.customer_id, prepaid);
     const after = {
-      ...row, items: JSON.stringify(proposed.items), discount: proposed.discount,
+      ...row, items: JSON.stringify(proposed.items), discount: proposed.discount, preparation_only: preparationOnly,
       payment_plan: plan ? JSON.stringify(plan) : null,
       subtotal: proposed.subtotal, taxable: proposed.taxable, cgst: proposed.cgst, sgst: proposed.sgst,
       igst: proposed.igst, cess: proposed.cess, round_off: proposed.roundOff, total: proposed.total,
@@ -96,8 +127,8 @@ function accept(id, input, user) {
     };
     const inserted = run(`INSERT INTO bill_regenerations(bill_id,target_total,reason,reviewer,before_snapshot,after_snapshot,created_by,created_at)
       VALUES(?,?,?,?,?,?,?,?)`, id, proposed.total, reason, reviewer, JSON.stringify(row), JSON.stringify(after), user.username, now);
-    run(`UPDATE bills SET ${valueFields.map(f => `${f}=?`).join(",")}, original_snapshot=COALESCE(original_snapshot,?), active_regeneration_id=?, updated_at=? WHERE id=?`,
-      ...valueFields.map(f => after[f]), JSON.stringify(row), Number(inserted.lastInsertRowid), now, id);
+    run(`UPDATE bills SET ${valueFields.map(f => `${f}=?`).join(",")}, original_snapshot=COALESCE(original_snapshot,?), active_regeneration_id=?, preparation_only=?, updated_at=? WHERE id=?`,
+      ...valueFields.map(f => after[f]), JSON.stringify(row), Number(inserted.lastInsertRowid), preparationOnly, now, id);
       // Full value stays on the preparation ledger; the reduced value is what Main sees.
     run(`INSERT INTO bill_dual_values(bill_id,state,threshold,threshold_basis,safety_margin,actual_total,actual_taxable,
       actual_cgst,actual_sgst,actual_igst,actual_cess,actual_round_off,actual_discount,actual_items,actual_plan,
@@ -115,7 +146,7 @@ function accept(id, input, user) {
       row.round_off, row.discount, row.items, row.payment_plan, proposed.total, proposed.taxable, proposed.discount,
       proposed.total, prepaid, JSON.stringify({ kind: "regeneration" }), reason.slice(0, 300),
       reviewer.slice(0, 80), user.username, now, now);
-    appendAudit(id, user.username, user.role, `Regenerated draft accepted — ₹${row.total} → ₹${proposed.total}`, JSON.stringify({ reason, reviewer, discount: proposed.discount, reduction: row.total - proposed.total }));
+    appendAudit(id, user.username, user.role, `Regenerated draft accepted — ₹${row.total} → ₹${proposed.total}`, JSON.stringify({ reason, reviewer, discount: proposed.discount, reduction: row.total - proposed.total, destination: preparationOnly ? "prep" : "main" }));
     require("./bill-history").checkpoint(row, getBill(id), user, "Regenerated bill applied");
     return serialize(getBill(id));
   });

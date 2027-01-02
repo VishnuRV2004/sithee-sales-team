@@ -21,8 +21,10 @@ import * as purchases from "./views/purchases.js";
 import * as accounts from "./views/accounts.js";
 import { billingShortcut } from "./billing-shortcuts.js";
 import { startVersionMonitor } from "./app-version.js";
+import { bindSelectSearch } from "./select-search.js";
 
 startVersionMonitor();
+bindSelectSearch(document);
 
 export const state = {
   user: null,

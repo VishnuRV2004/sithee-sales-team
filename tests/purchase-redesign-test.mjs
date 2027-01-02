@@ -4,7 +4,13 @@ import { readFile } from 'node:fs/promises';
 
 const dashboardSource = await readFile(new URL('../public/js/views/purchase-dashboard.js', import.meta.url), 'utf8');
 const source = dashboardSource.replace(/^import .*;\r?\n/gm, '');
-const { purchaseDashboard } = await import('data:text/javascript;base64,' + Buffer.from(`const esc = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'); const money2 = n => Number(n).toFixed(2); const elapsedDays = (a,b) => (Date.parse(b)-Date.parse(a))/86400000;\n${source}`).toString('base64'));
+const { purchaseDashboard } = await import('data:text/javascript;base64,' + Buffer.from(`
+  const esc = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
+  const money2 = n => Number(n).toFixed(2);
+  const elapsedDays = (a,b) => (Date.parse(b)-Date.parse(a))/86400000;
+  const listSearchField = label => '<input type="search" data-list-search aria-label="' + esc(label) + '">';
+  ${source}
+`).toString('base64'));
 
 test('purchase dashboard keeps action queues global while activity values use their selected period', () => {
   const draft = { id: 'PUR-1', supplier_name: '<Supplier>', purchase_date: '2026-12-20', invoice_no: '' , total: 100 };
@@ -17,6 +23,7 @@ test('purchase dashboard keeps action queues global while activity values use th
   for (const filter of ['missing-bill', 'ready', 'waiting-week', 'overdue', 'due-soon', 'draft', 'unpaid']) assert.ok(html.includes('period=all&status=' + filter), filter);
   assert.ok(html.includes('Overdue since 28 Dec 2026'));
   assert.ok(html.includes('data-account="7"'));
+  assert.ok(html.includes('aria-label="Search unpaid bills"'));
 });
 
 test('purchase dashboard presents useful empty states and complete aging rows', () => {

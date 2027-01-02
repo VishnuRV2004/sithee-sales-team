@@ -104,9 +104,13 @@ test("regeneration: preview, source retention, discard, permissions, persistence
         await request(`/api/bills/${bill.id}/regeneration/preview`, "POST", { targetTotal }, 400);
       }
       const { preview: p } = await preview(bill, 100000);
-      assert.equal(p.proposed.total, 100000); assert.ok(p.proposed.discount > 0);
+      assert.equal(p.proposed.total, 100000);
+      assert.ok(p.additionalDiscount > 0 && p.additionalDiscount < 12);
       assert.equal(p.proposed.items[0].qty, bill.items[0].qty);
-      assert.equal(p.proposed.items[0].rate, bill.items[0].rate);
+      assert.equal(p.proposed.items[0].rate, 89.29);
+      assert.deepEqual(p.unitPrices[0], {
+        description: bill.items[0].description, inclusive: false, original: 150, revised: 89.29
+      });
       assert.equal(p.proposed.items[0].gstRate, 12);
       assert.equal((await request(`/api/bills/${bill.id}`)).bill.total, bill.total);
       await request(`/api/bills/${bill.id}/regeneration/accept`, "POST", { ...acceptBody(p), reason: "" }, 400);
@@ -187,6 +191,46 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       assert.equal(db.prepare("SELECT COUNT(*) c FROM bill_regenerations WHERE bill_id=?").get(bill.id).c, 1);
       db.close();
     });
+    await t.test("a revised draft stays in preparation until shared and only becomes a sale when posted", async () => {
+      const draft = await create([{ ...line(), description: "Private revised draft" }]);
+      const path = `/api/bills/${draft.id}`;
+      const { preview: p } = await preview(draft, 40000);
+      await request(`${path}/regeneration/accept`, "POST", { ...acceptBody(p), destination: "unknown" }, 400);
+      const { bill: kept } = await request(`${path}/regeneration/accept`, "POST", { ...acceptBody(p), destination: "prep" });
+      assert.equal(kept.preparationOnly, true);
+      assert.equal(kept.status, "preparing");
+      assert.equal(kept.invoiceNo, null);
+      assert.ok((await request("/api/bills?status=preparing")).bills.some(entry => entry.id === draft.id));
+      const { bill: paid } = await request(`${path}/payment`, "PUT", { method: "upi" });
+      for (const action of ["approve", "add-to-sales", "dual/push"]) {
+        const result = await request(`${path}/${action}`, "POST", {}, 400);
+        assert.match(result.error, /Share this draft with Main records/);
+      }
+      for (const username of ["main", "owner"]) {
+        await login(username);
+        assert.ok(!(await request("/api/bills")).bills.some(entry => entry.id === draft.id));
+        await request(path, "GET", undefined, 404);
+        await request(`/api/audit?bill=${draft.id}`, "GET", undefined, 404);
+      }
+      await login("prep");
+      const destinationPath = `${path}/preparation-destination`;
+      await request(destinationPath, "POST", { destination: "main", expectedUpdatedAt: "stale" }, 409);
+      const { bill: shared } = await request(destinationPath, "POST", { destination: "main", expectedUpdatedAt: paid.updatedAt });
+      assert.equal(shared.status, "preparing");
+      assert.equal(shared.preparationOnly, false);
+      await login("main");
+      assert.equal((await request(path)).bill.total, 40000);
+      assert.ok(!(await request("/api/bills?status=posted")).bills.some(entry => entry.id === draft.id));
+      await login("prep");
+      const { bill: returned } = await request(destinationPath, "POST", { destination: "prep", expectedUpdatedAt: shared.updatedAt });
+      assert.equal(returned.preparationOnly, true);
+      const { bill: sharedAgain } = await request(destinationPath, "POST", { destination: "main", expectedUpdatedAt: returned.updatedAt });
+      const { bill: posted } = await request(`${path}/add-to-sales`, "POST", { expectedUpdatedAt: sharedAgain.updatedAt });
+      assert.equal(posted.status, "posted");
+      await login("main");
+      assert.ok((await request("/api/bills?status=posted")).bills.some(entry => entry.id === draft.id && entry.total === 40000));
+      await login("prep");
+    });
     await t.test("discard restores original values and retains the revision history", async () => {
       await login("main");
       await request(`/api/bills/${bill.id}/regeneration/discard`, "POST", {}, 403);
@@ -197,11 +241,16 @@ test("regeneration: preview, source retention, discard, permissions, persistence
       assert.ok(restored.regenerations[0].discarded_at); assert.equal(restored.canRegenerate, true);
     });
     await t.test("mixed rates and prior discounts reach the chosen tax-inclusive amount", async () => {
-      const mixed = await create([line(12, 100), line(18, 100)], 3500);
+      const mixed = await create([line(12, 100), { ...line(18, 100), inclusiveRate: 118 }], 3500);
       for (const target of [150000, 99999, 1]) {
         const { preview: p } = await preview(mixed, target);
         assert.equal(p.proposed.total, target);
         assert.deepEqual(p.proposed.items.map(i => i.gstRate), [12, 18]);
+        assert.deepEqual(p.proposed.items.map(i => [i.qty, i.hsn, i.unit]), mixed.items.map(i => [i.qty, i.hsn, i.unit]));
+        assert.ok(p.proposed.items[0].rate < mixed.items[0].rate);
+        assert.ok(p.proposed.items[1].inclusiveRate < 118);
+        assert.equal(p.unitPrices[1].inclusive, true);
+        assert.equal(p.proposed.items[1].inclusiveRate, Number(p.proposed.items[1].inclusiveRate.toFixed(2)));
         assert.equal(p.proposed.discount, Number(p.proposed.discount.toFixed(2)));
       }
     });

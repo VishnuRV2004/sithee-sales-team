@@ -1,81 +1,144 @@
 import { post } from "./api.js";
-import { esc, money, money2, openModal, toast, setBusy } from "./ui.js";
+import { esc, icon, money, money2, toast, setBusy } from "./ui.js";
 
-export function openRegeneration(bill, ctx, onChanged) {
-  let preview = null;
-  const { root, close } = openModal({
-    title: "AI bill regeneration",
-    subtitle: "Choose the reduced final invoice amount, including GST. Review the calculated discount before accepting.",
-    size: "modal-lg",
-    body: `<div class="diff-grid">
-      <div class="diff-cell"><small>Original saved invoice</small><b>${money(bill.originalBill?.total ?? bill.total)}</b></div>
-      <div class="diff-cell"><small>Current invoice total</small><b>${money(bill.total)}</b></div>
-      <div class="diff-cell"><small>Eligibility</small><b>₹1,00,000 or more including GST</b></div>
-    </div>
-    <label class="field mt-2"><span>Desired final invoice total (₹, including GST) *</span><input class="input" type="number" name="targetTotal" min="1" max="${bill.total - 1}" step="1" placeholder="Enter the amount agreed with the buyer"><div class="hint">Use whole rupees, below ${money(bill.total)}. No target is chosen automatically.</div></label>
-    <label class="field mt-2"><span>Reason / supporting reference *</span><textarea class="textarea" name="reason" minlength="5" maxlength="300" placeholder="Explain the agreed discount or supported correction and reference the evidence"></textarea></label>
-    <label class="field mt-2"><span>Reviewed by *</span><input class="input" name="reviewer" minlength="3" maxlength="80" value="${esc(ctx.state.user.name)}"></label>
-    <div class="btn-row mt-2"><button class="btn" data-preview>Preview regenerated bill</button></div>
-    <div data-result class="mt-2" aria-live="polite"></div>
-    <div class="alert-strip mt-2"><div>The original snapshot and every revision remain in the record. This applies a recorded invoice discount; quantities, selling rates and GST rates stay as entered. Main records must approve the revised bill before documents and posting.</div></div>`,
-    footer: `<button class="btn" data-cancel>Cancel</button><button class="btn" data-accept disabled>Accept &amp; keep draft</button><button class="btn btn-primary" data-submit disabled>Accept &amp; submit for review</button>`
+export async function setPreparationDestination(bill, destination) {
+  const result = await post(`/api/bills/${encodeURIComponent(bill.id)}/preparation-destination`, {
+    destination, expectedUpdatedAt: bill.updatedAt
   });
-  const target = root.querySelector("[name=targetTotal]");
-  const accepts = [root.querySelector("[data-accept]"), root.querySelector("[data-submit]")];
-  root.querySelector("[data-cancel]").onclick = close;
-  target.oninput = () => {
-    preview = null;
-    accepts.forEach(button => { button.disabled = true; });
-    root.querySelector("[data-result]").textContent = "Preview this amount before accepting.";
-  };
-  root.querySelector("[data-preview]").onclick = async event => {
-    const button = event.currentTarget;
-    const targetTotal = Number(target.value);
-    if (!Number.isInteger(targetTotal) || targetTotal <= 0 || targetTotal >= bill.total) return toast("Enter a whole-rupee amount below the current invoice total", "err");
-    preview = null;
-    accepts.forEach(b => { b.disabled = true; });
-    setBusy(button, true, "Calculating…");
-    try {
-      const res = await post(`/api/bills/${bill.id}/regeneration/preview`, { targetTotal });
-      if (Number(target.value) !== targetTotal) return;
-      preview = res.preview;
-      const p = preview.proposed;
-      root.querySelector("[data-result]").innerHTML = `<div class="card card-pad">
-        <div class="detail-line"><span>Original working total</span><b>${money(preview.currentTotal)}</b></div>
-        <div class="detail-line"><span>Requested / regenerated total</span><b>${money(p.total)}</b></div>
-        <div class="detail-line"><span>Total reduction including GST</span><b>${money(preview.reduction)}</b></div>
-        <div class="detail-line"><span>Total invoice discount before GST</span><b>${money2(p.discount)}</b></div>
-        <div class="detail-line"><span>Additional discount before GST</span><b>${money2(preview.additionalDiscount)}</b></div>
-        <div class="detail-line"><span>Revised taxable value</span><b>${money2(p.taxable)}</b></div>
-        <div class="detail-line"><span>Revised GST</span><b>${money2(p.taxTotal)}</b></div>
-        <div class="detail-line"><span>Round-off</span><b>${money2(p.roundOff)}</b></div>
-        <div class="tiny muted mt-1">IRN and e-way bill requirements are assessed independently from this regeneration threshold.</div>
-      </div>`;
-      accepts.forEach(b => { b.disabled = false; });
-    } catch (error) { root.querySelector("[data-result]").textContent = error.message; toast(error.message, "err"); }
-    finally { setBusy(button, false); }
-  };
-  const accept = async (button, submit) => {
-    if (!preview || Number(target.value) !== preview.targetTotal) return;
-    const reason = root.querySelector("[name=reason]").value.trim();
-    const reviewer = root.querySelector("[name=reviewer]").value.trim();
-    if (reason.length < 5 || reviewer.length < 3) return toast("Enter the reduction reason and reviewer name", "err");
-    accepts.forEach(b => { b.disabled = true; });
-    setBusy(button, true, "Saving…");
-    try {
-      const res = await post(`/api/bills/${bill.id}/regeneration/accept`, {
-        targetTotal: preview.targetTotal, expectedUpdatedAt: preview.expectedUpdatedAt, reason, reviewer, submit
-      });
-      close();
-      toast(submit ? "Regenerated bill submitted to Main records" : "Regenerated draft accepted");
-      await ctx.refreshMeta();
-      await onChanged(res.bill);
-    } catch (error) {
-      toast(error.message, "err");
+  return result.bill;
+}
+
+function revisionPriceTable(preview) {
+  return `<div class="table-wrap revision-prices"><table class="table" aria-label="Revised unit prices">
+    <thead><tr><th scope="col">Product</th><th scope="col" class="num">Current unit price</th><th scope="col" class="num">Revised unit price</th></tr></thead>
+    <tbody>${preview.unitPrices.map(item => `<tr><td>${esc(item.description)}<small> ${item.inclusive ? "Incl. GST" : "Before GST"}</small></td>
+      <td class="num">${money2(item.original)}</td><td class="num"><b>${money2(item.revised)}</b></td></tr>`).join("")}</tbody>
+    </table></div>`;
+}
+
+export function openRegeneration(bill, ctx, onChanged, container = document.getElementById("view")) {
+  if (container.querySelector(".revision-dialog")) return;
+  const dialog = document.createElement("dialog");
+  dialog.className = "billing-payment-dialog revision-dialog";
+  dialog.setAttribute("aria-labelledby", "bill-revision-title");
+  dialog.innerHTML = `
+    <header class="revision-header">
+      <div><h2 id="bill-revision-title" tabindex="-1">Revise bill</h2><p class="muted" data-current-total>Current total <b>${money(bill.total)}</b></p></div>
+      <button class="btn btn-ghost icon-btn" type="button" data-close aria-label="Close revision">${icon("x")}</button>
+    </header>
+    <div class="revision-body">
+      <form id="bill-revision-form">
+        <fieldset class="revision-fields">
+          <label class="field"><span>Amount type</span><select class="select" name="mode"><option value="target">Final total</option><option value="reduction">Reduce by</option></select></label>
+          <label class="field"><span data-amount-label>Final total including GST (₹)</span><input class="input num" name="amount" type="number" min="1" max="${bill.total - 1}" step="1" required autofocus></label>
+          <label class="field revision-reason"><span>Reason</span><textarea class="textarea" name="reason" rows="2" minlength="5" maxlength="300" placeholder="E.g. Bulk pricing agreed with customer" required></textarea></label>
+          <label class="field"><span>Reviewed by</span><input class="input" name="reviewer" value="${esc(ctx.state.user.name)}" minlength="3" maxlength="80" required></label>
+        </fieldset>
+      </form>
+      <div data-review hidden></div>
+      <p class="form-error" role="alert" data-error hidden></p>
+    </div>
+    <footer class="revision-footer">
+      <div class="revision-actions" data-edit-actions><button class="btn btn-primary" type="submit" form="bill-revision-form">Preview changes</button></div>
+      <div data-review-actions hidden>
+        <p class="tiny muted">Sharing makes the draft visible in Main records for posting.</p>
+        <div class="revision-actions">
+          <button class="btn btn-ghost" type="button" data-back>Edit revision</button>
+          <button class="btn" type="button" data-destination="prep">Keep in Bill Preparation</button>
+          <button class="btn btn-primary" type="button" data-destination="main">Share with Main records</button>
+        </div>
+      </div>
+    </footer>`;
+  container.append(dialog);
+  const $ = selector => dialog.querySelector(selector);
+  const form = $("form");
+  const { mode, amount, reason, reviewer } = form.elements;
+  const review = $("[data-review]");
+  const error = $("[data-error]");
+  const path = `/api/bills/${encodeURIComponent(bill.id)}/regeneration`;
+  let preview, busy = false;
+
+  function showReview(show) {
+    form.hidden = $("[data-edit-actions]").hidden = $("[data-current-total]").hidden = show;
+    review.hidden = $("[data-review-actions]").hidden = !show;
+    error.hidden = true;
+    const heading = $("#bill-revision-title");
+    heading.textContent = show ? "Review revised bill" : "Revise bill";
+    $(".revision-body").scrollTop = 0;
+    (show ? heading : amount).focus();
+  }
+
+  async function run(button, label, action) {
+    if (busy) return;
+    busy = true;
+    error.hidden = true;
+    $("fieldset").disabled = true;
+    dialog.querySelectorAll("button").forEach(control => { control.disabled = true; });
+    setBusy(button, true, label);
+    try { await action(); }
+    catch (err) {
+      if (dialog.open) {
+        error.textContent = err.message;
+        error.hidden = false;
+        error.scrollIntoView({ block: "nearest" });
+      } else if (container.isConnected) toast(err.message, "err");
+    } finally {
+      busy = false;
+      $("fieldset").disabled = false;
+      dialog.querySelectorAll("button").forEach(control => { control.disabled = false; });
       setBusy(button, false);
-      accepts.forEach(b => { b.disabled = false; });
     }
+  }
+
+  dialog.onclose = () => dialog.remove();
+  dialog.oncancel = event => { if (busy) event.preventDefault(); };
+  $("[data-close]").onclick = () => dialog.close();
+  $("[data-back]").onclick = () => showReview(false);
+  mode.onchange = () => { $("[data-amount-label]").textContent = mode.value === "reduction" ? "Reduction including GST (₹)" : "Final total including GST (₹)"; };
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (reason.value.trim().length < 5 || reviewer.value.trim().length < 3) {
+      error.textContent = "Enter a reason and reviewer name before previewing.";
+      error.hidden = false;
+      return;
+    }
+    const targetTotal = mode.value === "reduction" ? bill.total - amount.valueAsNumber : amount.valueAsNumber;
+    run($("[type=submit]"), "Calculating…", async () => {
+      ({ preview } = await post(`${path}/preview`, { targetTotal }));
+      if (!dialog.isConnected) return;
+      const p = preview.proposed;
+      review.innerHTML = `
+        <dl class="revision-totals">
+          <div><dt>Current total</dt><dd>${money(preview.currentTotal)}</dd></div>
+          <div><dt>Revised total</dt><dd>${money(p.total)}</dd></div>
+          <div><dt>Reduction</dt><dd>${money(preview.reduction)}</dd></div>
+        </dl>
+        ${revisionPriceTable(preview)}
+        <details class="revision-tax">
+          <summary>Tax and discounts</summary>
+          <dl>
+            <div class="detail-line"><dt>Taxable value</dt><dd>${money2(p.taxable)}</dd></div>
+            <div class="detail-line"><dt>GST</dt><dd>${money2(p.taxTotal)}</dd></div>
+            <div class="detail-line"><dt>Discount before GST</dt><dd>${money2(p.discount)}</dd></div>
+            ${preview.additionalDiscount ? `<div class="detail-line"><dt>Rounding discount</dt><dd>${money2(preview.additionalDiscount)}</dd></div>` : ""}
+            <div class="detail-line"><dt>Round-off</dt><dd>${money2(p.roundOff)}</dd></div>
+          </dl>
+        </details>`;
+      showReview(true);
+    });
   };
-  accepts[0].onclick = event => accept(event.currentTarget, false);
-  accepts[1].onclick = event => accept(event.currentTarget, true);
+  dialog.querySelectorAll("[data-destination]").forEach(button => {
+    button.onclick = () => run(button, "Saving…", async () => {
+      const destination = button.dataset.destination;
+      const result = await post(`${path}/accept`, {
+        targetTotal: preview.targetTotal, expectedUpdatedAt: preview.expectedUpdatedAt,
+        reason: reason.value.trim(), reviewer: reviewer.value.trim(), destination
+      });
+      if (!dialog.isConnected) return;
+      dialog.close();
+      toast(destination === "main" ? "Revised draft shared with Main records" : "Revised draft kept in Bill Preparation");
+      await onChanged(result.bill);
+    });
+  });
+  dialog.showModal();
 }

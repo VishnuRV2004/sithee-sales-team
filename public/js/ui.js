@@ -2,6 +2,8 @@
 
 const IST_TZ = "Asia/Calcutta";
 
+export const documentWatermark = '<span class="document-watermark" aria-hidden="true">Sithee Foods</span>';
+
 export const esc = s => String(s == null ? "" : s)
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   .replace(/"/g, "&quot;").replace(/'/g, "&#39;");

@@ -131,8 +131,8 @@ Login 2 uses the full-page sage billing desk. Only unregistered customers appear
 3. **Save draft** stores the bill in SQLite. Reopen it from **History / drafts → Drafts → Edit**.
    Drafts persist after browser refresh and server restart. The preparation list also contains drafts.
 4. For eligible Login 2 bills of ₹1,00,000 or more including GST, **AI regenerate** accepts a chosen target total or reduction amount,
-   a reason and reviewer. Preview and apply the computed discount in Login 2. Original quantities, unit prices, HSN and GST rates
-   remain in the saved original; the regeneration itself uses the existing deterministic discount engine, without an external AI call.
+   a reason and reviewer. Preview the original and revised unit prices before applying the revision. The calculation reduces prices
+   proportionally and uses a rounding discount only if required to reach the target. The original bill is retained in Bill History.
    Any changed total requires payment confirmation again.
 5. **Print & save sale** automatically includes the confirmed bill in the shared sales register, dashboard total and reports, without another review or an approval/add-to-sales button.
    Confirmed payment, available stock and required GST documents are checked before posting; retrying does not create a second sale.

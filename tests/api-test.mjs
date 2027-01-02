@@ -230,10 +230,19 @@ async function login(user, pass) {
       method: "POST",
       body: { name: "Test Buyer Co", gstin: "33AAECS9999F1ZR", billing_address: "1, Test Street, Chennai, Tamil Nadu 600001", state_code: "33", pin: 600001, phone: "9000000000", email: "buy@testbuyer.in" }
     });
-    ok(newCust.status === 201, "customer created with valid GSTIN", newCust.text);
+    ok(newCust.status === 201 && newCust.json.customer.pan === "AAECS9999F", "customer created with valid GSTIN and derived PAN when omitted", newCust.text);
     const custId = newCust.json?.customer?.id;
     const editCust = await req(`/api/customers/${custId}`, { method: "PUT", body: { ...newCust.json.customer, phone: "9000000001" } });
     ok(editCust.status === 200 && editCust.json.customer.phone === "9000000001", "customer edited", editCust.text);
+    const billingCust = await req("/api/customers", {
+      method: "POST", body: { name: "Billing customer with optional PAN", gstin: "33AAECS9999F1ZR", pan: null }
+    });
+    ok(billingCust.status === 201 && billingCust.json.customer.pan === null, "billing customer saves a blank PAN with a GSTIN", billingCust.text);
+    const billingCustPath = `/api/customers/${billingCust.json?.customer?.id}`;
+    const billingUpdate = await req(billingCustPath, { method: "PUT", body: { phone: "9000000002" } });
+    ok(billingUpdate.status === 200 && billingUpdate.json.customer.pan === null, "partial edits preserve a blank PAN", billingUpdate.text);
+    const manualPan = await req(billingCustPath, { method: "PUT", body: { pan: "aaecs9999f" } });
+    ok(manualPan.status === 200 && manualPan.json.customer.pan === "AAECS9999F", "billing customer can save a manually entered PAN", manualPan.text);
 
     /* original file upload */
     const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";

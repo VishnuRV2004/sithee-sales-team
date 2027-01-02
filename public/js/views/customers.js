@@ -1,7 +1,7 @@
 /* Customer master with GSTIN validation. */
 
 import { get, post, put } from "../api.js";
-import { kpi } from "../operations-ui.js";
+import { bindListSearch, kpi, listSearchField } from "../operations-ui.js";
 import {
   esc, money, money2, icon, openModal, toast, setBusy, emptyState, stateOptions, validateGstin
 } from "../ui.js";
@@ -40,10 +40,10 @@ export async function render(root, ctx) {
       ${kpi("Posted sales", money2(postedSales), "All dates · Before credit notes")}
     </section>
 
-    <div class="card">
-      ${customers.length ? `<div class="table-wrap"><table class="table">
+    <div class="card" data-search-section>
+      ${customers.length ? `<div class="card-head"><div class="card-title">Customer list</div>${listSearchField("Search customers", "Name, GSTIN or phone")}</div><div class="table-wrap"><table class="table">
         <thead><tr><th>Customer</th><th>GSTIN</th><th>State</th><th>PIN</th><th>Phone</th><th class="num">Bills</th><th class="num">Posted value</th><th></th></tr></thead>
-        <tbody>${customers.map(c => `<tr class="table-click" data-id="${c.id}">
+        <tbody>${customers.map(c => `<tr class="table-click" data-id="${c.id}" data-list-row data-search-text="${esc([c.name, c.legal_name, c.gstin, c.phone, c.city, c.pin, states[c.state_code]].join(" "))}">
           <td class="customer"><b>${esc(c.name)}</b><small>${c.legal_name && c.legal_name !== c.name ? esc(c.legal_name) : (c.is_registered ? "Registered buyer" : "Unregistered buyer")}</small></td>
           <td>${c.gstin ? `<span class="mono">${esc(c.gstin)}</span>` : '<span class="muted">—</span>'}</td>
           <td>${esc(states[c.state_code] || c.state_code)}</td>
@@ -58,6 +58,7 @@ export async function render(root, ctx) {
 
     <p class="help-note mt-2">${role === "l2" ? "Bill preparation bills unregistered customers. The customer state determines the place of supply." : "GSTIN is validated against the official checksum. Place of supply is taken from the buyer state and drives CGST/SGST versus IGST on the invoice."}</p>`;
 
+  bindListSearch(root);
   root.querySelectorAll("[data-edit]").forEach(btn => {
     btn.onclick = e => { e.stopPropagation(); openForm(customers.find(c => c.id === Number(btn.dataset.edit))); };
   });
@@ -85,7 +86,7 @@ export async function render(root, ctx) {
         <label class="field span-2"><span>Billing address</span><textarea class="textarea" name="billing_address" ${readOnly ? "disabled" : ""}>${esc(c.billing_address)}</textarea></label>
         <label class="field span-2"><span>Shipping address (if different)</span><textarea class="textarea" name="shipping_address" ${readOnly ? "disabled" : ""}>${esc(c.shipping_address)}</textarea></label>
         <label class="field span-2"><span>City / locality</span><input class="input" name="city" maxlength="50" value="${esc(c.city || "")}" placeholder="e.g. Erode" ${readOnly ? "disabled" : ""}><div class="hint">Used in e-invoice and e-way bill requests.</div></label>
-        <label class="field"><span>State</span><select class="select" name="state_code" ${readOnly ? "disabled" : ""}>${stateOptions(states).map(([code, name]) => `<option value="${code}" ${c.state_code === code ? "selected" : ""}>${esc(name)} (${code})</option>`).join("")}</select></label>
+        <label class="field"><span>State</span><select class="select" name="state_code" data-search-options="Search states" ${readOnly ? "disabled" : ""}>${stateOptions(states).map(([code, name]) => `<option value="${code}" ${c.state_code === code ? "selected" : ""}>${esc(name)} (${code})</option>`).join("")}</select></label>
         <label class="field"><span>PIN code</span><input class="input num" name="pin" maxlength="6" value="${esc(c.pin || "")}" ${readOnly ? "disabled" : ""}></label>
         <label class="field"><span>Phone</span><input class="input" name="phone" value="${esc(c.phone)}" ${readOnly ? "disabled" : ""}></label>
         <label class="field"><span>Email</span><input class="input" name="email" type="email" value="${esc(c.email)}" ${readOnly ? "disabled" : ""}></label>

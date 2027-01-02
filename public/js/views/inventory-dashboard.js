@@ -1,4 +1,4 @@
-import { esc, icon, kpi, money2, qty } from '../operations-ui.js';
+import { esc, icon, kpi, listSearchField, money2, qty } from '../operations-ui.js';
 import { fmtDate, fmtShortDate } from '../ui.js';
 
 export const movementLabels = {
@@ -55,9 +55,10 @@ function movementChart(counts, period) {
   </div>`;
 }
 
-function panel(title, href, link, body) {
-  return `<section class="ops-panel">
+function panel(title, href, link, body, search) {
+  return `<section class="ops-panel"${search ? ' data-search-section' : ''}>
     <header class="ops-panel-head"><h2>${title}</h2><a class="ops-panel-link" href="${esc(href)}">${link} ${icon('chevron')}</a></header>
+    ${search ? `<div class="record-search-bar">${listSearchField(search)}</div>` : ''}
     ${body}
   </section>`;
 }
@@ -100,13 +101,13 @@ export function inventoryDashboard(products, { counts, recent }, period, drafts)
     const showDrafts = draftUnits
       ? `<a href="#/purchases?tab=bills&amp;status=draft&amp;product=${id}">${unitCount(draftUnits / 1000, product.unit)} on drafts</a>`
       : '';
-    return `<li class="stock-dashboard-row">
+    return `<li class="stock-dashboard-row" data-list-row>
       <div><h3>${esc(product.name)}</h3><p>Warning at ${unitCount(product.reorder_level, product.unit)}${showDrafts ? ' · ' + showDrafts : ''}${drafts && shortage > 0 ? ' · ' + unitCount(shortage, product.unit) + ' still short' : ''}</p></div>
       <div class="stock-dashboard-end"><strong>${unitCount(product.quantity, product.unit)}</strong><span class="pill ${tone}">${status}</span>
         <a class="ops-panel-link" href="${esc(inventoryUrl('stock', { period, productId: product.id }))}">Open stock record ${icon('chevron')}</a></div>
     </li>`;
   }).join('');
-  const recentRows = recent.map(movement => `<li class="stock-dashboard-row">
+  const recentRows = recent.map(movement => `<li class="stock-dashboard-row" data-list-row>
     <div><h3><a href="${esc(inventoryUrl('movements', { period, productId: movement.product_id }))}">${esc(movement.product_name)}</a></h3>
       <p>${fmtDate(movement.movement_date)} · ${esc(movementLabels[movement.kind] || movement.kind)} · ${esc(movement.reference)}</p></div>
     <div class="stock-dashboard-end"><strong>${movementQuantity(movement)}</strong><small>${unitCount(movement.balance, movement.unit)} after</small></div>
@@ -125,8 +126,8 @@ export function inventoryDashboard(products, { counts, recent }, period, drafts)
     ).join('')}</div>
   </section>
   <div class="ops-panels stock-dashboard-panels">
-    ${panel('Low-stock alerts', inventoryUrl('stock', { period, status: 'low' }), 'View low stock', list(lowRows, 'No products are at or below their warning level.'))}
+    ${panel('Low-stock alerts', inventoryUrl('stock', { period, status: 'low' }), 'View low stock', list(lowRows, 'No products are at or below their warning level.'), lowRows && 'Search low-stock products')}
     ${panel('Stock movement', historyUrl, 'Stock history', movementChart(counts, period))}
-    ${panel('Recent stock changes', historyUrl, 'View all changes', list(recentRows, 'No stock changes in this period.'))}
+    ${panel('Recent stock changes', historyUrl, 'View all changes', list(recentRows, 'No stock changes in this period.'), recentRows && 'Search recent stock changes')}
   </div>`;
 }

@@ -1,6 +1,7 @@
 import { esc, openModal, toast, icon, todayISO, money2 } from './ui.js';
 import { post } from './api.js';
 import { activityPeriods } from './operations-overview.js';
+import { prefixSearch } from './list-search.js';
 
 export const qty = n => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
 export const canWrite = ctx => ['l1', 'admin'].includes(ctx.state.user.role);
@@ -88,17 +89,27 @@ export function creditDialog(doc, refresh) {
   });
 }
 export function bindSearch(root, input, rows, count) {
-  const el = root.querySelector(input);
+  const el = typeof input === "string" ? root.querySelector(input) : input;
   if (!el) return;
-  const section = el.closest('.simple-section');
+  const section = el.closest('[data-search-section], .simple-section');
   const status = section ? document.createElement('p') : null;
   if (status) { status.className = 'simple-help'; status.setAttribute('role', 'status'); status.hidden = true; section.append(status); }
   el.oninput = () => {
     let visible = 0;
-    root.querySelectorAll(rows).forEach(row => { row.hidden = !row.textContent.toLowerCase().includes(el.value.trim().toLowerCase()); if (!row.hidden) visible++; });
+    const matches = prefixSearch(el.value);
+    root.querySelectorAll(rows).forEach(row => { row.hidden = !matches(row.dataset?.searchText ?? row.textContent); if (!row.hidden) visible++; });
     if (count) root.querySelector(count).textContent = `${visible} records`;
-    if (status) { status.hidden = visible > 0 || !el.value.trim(); status.textContent = 'No matches. Try another name.'; }
+    if (status) { status.hidden = visible > 0 || !el.value.trim(); status.textContent = 'No matching records.'; }
   };
+}
+
+export const listSearchField = (label, placeholder = label) => `<label class="field record-search no-print"><span class="sr-only">${esc(label)}</span><input class="input" type="search" data-list-search placeholder="${esc(placeholder)}"></label>`;
+
+export function bindListSearch(root) {
+  root.querySelectorAll('[data-list-search]').forEach(input => {
+    const section = input.closest('[data-search-section]');
+    bindSearch(section, input, '[data-list-row]');
+  });
 }
 export async function exported(action) { try { await action(); toast('CSV exported'); } catch (e) { toast(e.message, 'err'); } }
 export { esc, toast, icon, todayISO, money2 };

@@ -6,6 +6,8 @@ import { openEwayGeneration } from "../eway-generation.js";
 import { postPendingSale, savesSaleOnPrint } from "../invoice-completion.js";
 import { showRevisionDetails } from "../presentation.js";
 import { canEditFinishedBill, editFinishedBill } from "../reopen-bill.js";
+import { setPreparationDestination } from "../regeneration.js";
+import { prefixSearch } from "../list-search.js";
 import {
   esc, money, money2, fmtDate, statusPill, icon, emptyState, confirmDialog, filterDisclosure, setBusy, toast
 } from "../ui.js";
@@ -40,6 +42,8 @@ export async function render(root, ctx) {
   const actionMarkup = b => {
     const href = billHref(b);
     if (role !== "l2") return `<a class="btn btn-sm" data-bill-action href="${href}">Open bill</a>`;
+    if (b.preparationOnly) return `<a class="btn btn-sm" data-bill-action href="${href}">Resume</a>
+      <button type="button" class="btn btn-sm" data-prep-action="share">Share with Main records</button>`;
     if (b.status === "posted") return `<a class="btn btn-sm" data-bill-action href="${href}">View invoice</a>` +
       (canEditFinishedBill(b, role) ? `<button type="button" class="btn btn-sm" data-prep-action="reopen">Edit finished bill</button>` : "");
     if (!paymentSaved(b)) return `<a class="btn btn-sm btn-primary" data-bill-action href="${href}">Resume</a>`;
@@ -62,7 +66,7 @@ export async function render(root, ctx) {
         ${showRevisions ? `<td class="num">${money(b.sourceTotal)}</td>` : ""}
         <td class="num strong">${money(b.total)}</td>
         ${showRevisions ? `<td>${b.aiRevised ? '<span class="pill gold">Revised</span>' : '<span class="muted">—</span>'}</td>` : ""}
-        <td>${statusPill(b.status)}</td>
+        <td>${b.preparationOnly ? '<span class="pill muted">Bill Preparation only</span>' : statusPill(b.status)}</td>
         <td class="actions"><div class="btn-row prep-row-actions">
           ${role === "l2" && b.status === "preparing" && b.canRegenerate ? `<a class="btn btn-sm" href="${billHref(b)}&amp;regenerate=1">AI regenerate</a>` : ""}
           ${actionMarkup(b)}
@@ -111,11 +115,11 @@ export async function render(root, ctx) {
   const search = root.querySelector("#prep-search"), status = root.querySelector("#prep-status");
   const tbody = root.querySelector("tbody");
   function filterBills() {
-    const term = search.value.trim().toLowerCase();
+    const matches = prefixSearch(search.value);
     let visible = 0;
     const rows = tbody?.rows || [];
     for (const row of rows) {
-      row.hidden = (status.value && row.dataset.status !== status.value) || !row.dataset.search.includes(term);
+      row.hidden = (status.value && row.dataset.status !== status.value) || !matches(row.dataset.search);
       if (!row.hidden) visible++;
     }
     root.querySelector("#prep-count").textContent = `${visible} ${visible === 1 ? "record" : "records"}`;
@@ -149,13 +153,17 @@ export async function render(root, ctx) {
     }
     const bill = bills.get(row.dataset.id);
     const action = button.dataset.prepAction;
-    const allowed = action === "reopen" ? canEditFinishedBill(bill, role) : savesSaleOnPrint(bill, role);
+    const allowed = action === "share" ? bill.preparationOnly
+      : action === "reopen" ? canEditFinishedBill(bill, role) : savesSaleOnPrint(bill, role);
     if (role !== "l2" || button.disabled || pendingActions.has(bill.id) || !allowed) return;
     pendingActions.add(bill.id);
-    const busyLabel = { approve: "Approving…", eway: "Loading…", post: "Posting…", reopen: "Opening…" };
+    const busyLabel = { approve: "Approving…", eway: "Loading…", post: "Posting…", reopen: "Opening…", share: "Sharing…" };
     setBusy(button, true, busyLabel[action]);
     try {
-      if (action === "reopen") {
+      if (action === "share") {
+        updateBill(row, await setPreparationDestination(bill, "main"));
+        toast("Draft shared with Main records");
+      } else if (action === "reopen") {
         if (await editFinishedBill(bill)) ctx.refreshMeta?.();
       } else if (action === "approve") {
         const next = await continueIssuing(bill, "Approved in Bill preparation");
