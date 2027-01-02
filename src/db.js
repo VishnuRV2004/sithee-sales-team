@@ -6,8 +6,15 @@ const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
 const DATA_DIR = path.join(__dirname, "..", "data");
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o750 });
-const DB_PATH = process.env.SITHEE_DB || path.join(DATA_DIR, "sithee.db");
+if (process.env.NODE_ENV === "production" && !process.env.SITHEE_DB) {
+  throw new Error("Set SITHEE_DB to the production SQLite file before starting Sithee");
+}
+if (process.env.NODE_ENV === "production" && process.platform !== "win32") process.umask(0o077);
+const DB_PATH = path.resolve(process.env.SITHEE_DB || path.join(DATA_DIR, "sithee.db"));
+const UPLOAD_DIR = process.env.NODE_ENV === "production"
+  ? path.join(path.dirname(DB_PATH), "uploads")
+  : path.join(__dirname, "..", "uploads");
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true, mode: 0o750 });
 
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 4000;");
@@ -158,6 +165,14 @@ CREATE TABLE IF NOT EXISTS sessions (
   user_id    INTEGER NOT NULL,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gst_document_issues (
+  bill_id TEXT PRIMARY KEY REFERENCES bills(id),
+  document_type TEXT NOT NULL,
+  reference TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  needs_review INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS counters (
@@ -444,7 +459,7 @@ function parse(row, fields) {
 }
 
 module.exports = {
-  db, DB_PATH, get, all, run, prepare, transaction, nextCounter, parse
+  db, DB_PATH, UPLOAD_DIR, get, all, run, prepare, transaction, nextCounter, parse
 };
 
 /* ---------------- value split ----------------

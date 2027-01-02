@@ -6,6 +6,8 @@ const qrcode = require("../../public/vendor/qrcode.js");
 const { buildIrnPayload, validateIrnPayload } = require("./payload");
 const { nicDateTime } = require("../util");
 const { run } = require("../db");
+const { assertProductionGst } = require("../settings");
+const { requestJson } = require("./provider-http");
 
 function logApi(provider, mode, endpoint, request, response, status) {
   try {
@@ -51,20 +53,12 @@ function makeNicJwt(gstConfig) {
   return `${header}.${payload}.${signature}`;
 }
 
-function requestJson(url, options) {
-  return fetch(url, options).then(async res => {
-    const text = await res.text();
-    let body;
-    try { body = JSON.parse(text); } catch (_) { body = text; }
-    return { status: res.status, body };
-  });
-}
-
 /**
  * Generate an IRN.
  * Returns { ok, irn, ackNo, ackDt, signedInvoice, signedQr, status, error, payload, response, mode }
  */
 async function generateIrn({ bill, company, gst, docType = "INV" }) {
+  assertProductionGst(gst);
   const payload = buildIrnPayload(bill, company, docType);
   const validation = validateIrnPayload(payload);
   if (!validation.ok) {
@@ -144,7 +138,7 @@ async function generateIrn({ bill, company, gst, docType = "INV" }) {
     });
   } catch (e) {
     logApi("IRP", "nic", url, payload, { error: e.message }, "failed");
-    return { ok: false, error: "Could not reach the IRP: " + e.message, payload };
+    return { ok: false, uncertain: true, error: "Could not confirm the IRP response", payload };
   }
   logApi("IRP", "nic", url, payload, res.body, res.status === 200 ? "success" : "failed");
   const b = res.body || {};
@@ -160,6 +154,7 @@ async function generateIrn({ bill, company, gst, docType = "INV" }) {
 }
 
 async function cancelIrn({ bill, company, gst, reason }) {
+  assertProductionGst(gst);
   const mode = gst.mode || "sandbox";
   const payload = { Irn: bill.irn, CnlRsn: "2", CnlRem: String(reason).slice(0, 100) };
   if (mode === "sandbox") {

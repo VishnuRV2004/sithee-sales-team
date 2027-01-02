@@ -40,7 +40,7 @@ function createAppVersion(root) {
     commit, modified, previewMode, sourceHash: capturedHash, checkoutId: checkoutId(root),
     instanceId: randomUUID(), startedAt: new Date().toISOString()
   });
-  return { build, current: () => ({ ...build, restartRequired: sourceHash(root) !== capturedHash }) };
+  return { build, current: () => ({ ...build, restartRequired: process.env.NODE_ENV !== "production" && sourceHash(root) !== capturedHash }) };
 }
 
 module.exports = { createAppVersion, sourceHash, checkoutId };

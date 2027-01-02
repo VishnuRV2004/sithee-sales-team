@@ -2,23 +2,22 @@
 /* User-directed unit price proposals, calculated by the existing tax engine. */
 const { get, run, transaction } = require("./db");
 const { HttpError } = require("./http");
-const { getBill, serialize, appendAudit, REGENERATION_THRESHOLD } = require("./bills");
+const { getBill, serialize, appendAudit, regenerationBlock } = require("./bills");
 const { computeInvoice } = require("./gst/tax");
 const { getCompany } = require("./settings");
 const { isoNow, round2 } = require("./util");
-const { repricePaymentPlan, normalizePaymentPlan } = require("./payment-plan");
+const { normalizePaymentPlan } = require("./payment-plan");
 
 const valueFields = ["items", "discount", "subtotal", "taxable", "cgst", "sgst", "igst", "cess", "round_off", "total", "ai_revised", "ai_reason", "ai_reviewer", "ai_analysis", "payment_plan"];
 
 function eligible(row, user) {
   if (user.role !== "l2") throw new HttpError(403, "Only Bill preparation can regenerate bills");
   const origin = row.created_role || get("SELECT role FROM users WHERE username = ?", row.created_by)?.role;
-  if (origin !== "l2") throw new HttpError(400, "Regeneration is available only for bills created in Bill preparation");
-  if (row.customer_gstin || get("SELECT gstin FROM customers WHERE id=?", row.customer_id)?.gstin) throw new HttpError(400, "AI regeneration is not available for GST-registered customers");
-  if (row.status !== "preparing") throw new HttpError(400, "Only a bill in preparation can be regenerated");
-  if (row.invoice_no || row.irn || row.ewb_no) throw new HttpError(400, "An already numbered or documented invoice cannot be regenerated");
-  if (row.active_regeneration_id) throw new HttpError(400, "Discard the current regenerated draft before making another proposal");
-  if (!(row.total >= REGENERATION_THRESHOLD)) throw new HttpError(400, "Regeneration requires an invoice total of ₹1,00,000 or more (including GST)");
+  const block = regenerationBlock(row, origin);
+  if (block) throw new HttpError(400, block);
+  if (!row.customer_gstin && get("SELECT 1 FROM customers WHERE id=? AND (is_registered=1 OR COALESCE(gstin,'')<>'')", row.customer_id)) {
+    throw new HttpError(409, "This customer is GST-registered. Reselect the customer and save the draft before revising it.");
+  }
 }
 
 function calculate(row, target) {
@@ -65,6 +64,8 @@ function preview(id, input, user) {
   const row = getBill(id);
   eligible(row, user);
   const proposed = calculate(row, input.targetTotal);
+  const collected = paidAmount(row.payment_plan);
+  assertRevisionPayment(row, proposed.total, collected);
   const unitPrices = JSON.parse(row.items).map((item, index) => {
     const revised = proposed.items[index];
     return {
@@ -78,9 +79,18 @@ function preview(id, input, user) {
     reduction: round2(row.total - proposed.total), additionalDiscount: round2(proposed.discount - row.discount), unitPrices, proposed
   };
 }
-// The collection stays intact: cap what was already taken at the reduced total and
-// carry the excess on the prepaid ledger instead of scaling every part by ratio.
-function cappedPlan(stored, total, customerId, prepaid) {
+function paidAmount(stored) {
+  if (!stored) return 0;
+  return round2(JSON.parse(stored).parts.reduce((sum, part) => part.method === "credit" ? sum : sum + part.amount, 0));
+}
+
+function assertRevisionPayment(row, total, collected) {
+  if (row.customer_gstin && collected > total) {
+    throw new HttpError(400, "The recorded payment exceeds the revised total. Reconcile the payment before revising this GST bill.");
+  }
+}
+
+function cappedPlan(stored, total, customerId, needsReview = false) {
   if (!stored) return null;
   const input = JSON.parse(stored);
   const cash = round2(input.parts.filter(p => p.method !== "credit").reduce((s, p) => s + p.amount, 0));
@@ -92,7 +102,7 @@ function cappedPlan(stored, total, customerId, prepaid) {
   }
   const credit = round2(total - round2(parts.reduce((s, p) => s + p.amount, 0)));
   if (credit > 0) parts.push({ method: "credit", amount: credit, reference: "" });
-  return { ...normalizePaymentPlan({ method: parts.length > 1 ? "split" : parts[0].method, parts }, total, customerId), needsReview: false };
+  return { ...normalizePaymentPlan({ method: parts.length > 1 ? "split" : parts[0].method, parts }, total, customerId), needsReview };
 }
 function accept(id, input, user) {
   const reason = String(input.reason || "").trim();
@@ -109,14 +119,11 @@ function accept(id, input, user) {
     const proposed = calculate(row, input.targetTotal);
     const preparationOnly = input.destination === undefined ? row.preparation_only : Number(input.destination === "prep");
     const now = isoNow();
-    // The money was already collected at the original total. Keep that collection
-    // intact and point only the booked value at the reduced total, so Bill
-    // preparation still carries the full amount while Main records the reduction.
-    const collected = row.payment_plan
-      ? round2(JSON.parse(row.payment_plan).parts.filter(p => p.method !== "credit").reduce((sum, p) => sum + p.amount, 0))
-      : 0;
+    const registered = Boolean(row.customer_gstin);
+    const collected = paidAmount(row.payment_plan);
+    assertRevisionPayment(row, proposed.total, collected);
     const prepaid = Math.max(0, round2(collected - proposed.total));
-    const plan = cappedPlan(row.payment_plan, proposed.total, row.customer_id, prepaid);
+    const plan = cappedPlan(row.payment_plan, proposed.total, row.customer_id, registered);
     const after = {
       ...row, items: JSON.stringify(proposed.items), discount: proposed.discount, preparation_only: preparationOnly,
       payment_plan: plan ? JSON.stringify(plan) : null,
@@ -129,8 +136,8 @@ function accept(id, input, user) {
       VALUES(?,?,?,?,?,?,?,?)`, id, proposed.total, reason, reviewer, JSON.stringify(row), JSON.stringify(after), user.username, now);
     run(`UPDATE bills SET ${valueFields.map(f => `${f}=?`).join(",")}, original_snapshot=COALESCE(original_snapshot,?), active_regeneration_id=?, preparation_only=?, updated_at=? WHERE id=?`,
       ...valueFields.map(f => after[f]), JSON.stringify(row), Number(inserted.lastInsertRowid), preparationOnly, now, id);
-      // Full value stays on the preparation ledger; the reduced value is what Main sees.
-    run(`INSERT INTO bill_dual_values(bill_id,state,threshold,threshold_basis,safety_margin,actual_total,actual_taxable,
+    // Registered sales use the revised invoice total in both workspaces.
+    if (!registered) run(`INSERT INTO bill_dual_values(bill_id,state,threshold,threshold_basis,safety_margin,actual_total,actual_taxable,
       actual_cgst,actual_sgst,actual_igst,actual_cess,actual_round_off,actual_discount,actual_items,actual_plan,
       official_total,official_taxable,official_discount,target_total,prepaid,analysis,reason,reviewer,created_by,created_at,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -160,6 +167,10 @@ function discard(id, user) {
     const revision = get("SELECT * FROM bill_regenerations WHERE id=? AND bill_id=? AND discarded_at IS NULL", row.active_regeneration_id || 0, id);
     if (!revision) throw new HttpError(400, "No active regenerated draft to discard");
     const before = JSON.parse(revision.before_snapshot);
+    if (row.customer_gstin && row.payment_plan !== JSON.parse(revision.after_snapshot).payment_plan) {
+      const plan = cappedPlan(row.payment_plan, before.total, row.customer_id, true);
+      before.payment_plan = plan ? JSON.stringify(plan) : null;
+    }
     const now = isoNow();
     run(`UPDATE bills SET ${valueFields.map(f => `${f}=?`).join(",")}, active_regeneration_id=NULL, updated_at=? WHERE id=?`, ...valueFields.map(f => before[f]), now, id);
     run("UPDATE bill_regenerations SET discarded_at=? WHERE id=?", now, revision.id);

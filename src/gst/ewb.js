@@ -6,6 +6,8 @@ const { buildEwbPayload, validateEwbPayload } = require("./payload");
 const { ewbValidityDays } = require("./tax");
 const { nicDateTime } = require("../util");
 const { logApi } = require("./irp");
+const { assertProductionGst } = require("../settings");
+const { requestJson } = require("./provider-http");
 
 function encryptAes(data, keyBase64) {
   const key = Buffer.from(keyBase64, "base64");
@@ -19,14 +21,6 @@ function decryptAes(dataBase64, keyBase64) {
   return Buffer.concat([decipher.update(Buffer.from(dataBase64, "base64")), decipher.final()]).toString("utf8");
 }
 
-async function requestJson(url, options) {
-  const res = await fetch(url, options);
-  const text = await res.text();
-  let body;
-  try { body = JSON.parse(text); } catch (_) { body = text; }
-  return { status: res.status, body };
-}
-
 function newEwbNo(stateCode) {
   const state = String(stateCode || "33").padStart(2, "0");
   return state + String(Math.floor(10000000000 + Math.random() * 89999999999)).slice(0, 10);
@@ -34,6 +28,7 @@ function newEwbNo(stateCode) {
 
 /** Generate an e-way bill. */
 async function generateEwb({ bill, company, gst, transporter, now = new Date() }) {
+  assertProductionGst(gst);
   const payload = buildEwbPayload(bill, company, transporter);
   const validation = validateEwbPayload(payload);
   if (!validation.ok) return { ok: false, error: "E-way bill payload failed validation: " + validation.errors.join("; "), payload };
@@ -97,7 +92,7 @@ async function generateEwb({ bill, company, gst, transporter, now = new Date() }
     });
   } catch (e) {
     logApi("EWB", "nic", url, payload, { error: e.message }, "failed");
-    return { ok: false, error: "Could not reach the e-way bill portal: " + e.message, payload };
+    return { ok: false, uncertain: true, error: "Could not confirm the e-way bill response", payload };
   }
   logApi("EWB", "nic", url, payload, res.body, res.status === 200 ? "success" : "failed");
   const b = res.body || {};
@@ -108,6 +103,7 @@ async function generateEwb({ bill, company, gst, transporter, now = new Date() }
 }
 
 async function cancelEwb({ bill, company, gst, reason }) {
+  assertProductionGst(gst);
   const mode = gst.mode || "sandbox";
   const payload = { ewbNo: bill.ewb_no, cancelReason: "Others", remark: String(reason).slice(0, 100) };
   if (mode === "sandbox") {
@@ -135,6 +131,7 @@ async function cancelEwb({ bill, company, gst, reason }) {
 }
 
 async function extendEwb({ bill, company, gst, hours, reason }) {
+  assertProductionGst(gst);
   const mode = gst.mode || "sandbox";
   const payload = { ewbNo: bill.ewb_no, extnRsnCode: "1", extnRemark: String(reason).slice(0, 100), remainingHours: hours };
   if (mode === "sandbox") {
@@ -161,6 +158,7 @@ async function extendEwb({ bill, company, gst, hours, reason }) {
 }
 
 async function updateTransporter({ bill, company, gst, transporter }) {
+  assertProductionGst(gst);
   const mode = gst.mode || "sandbox";
   const payload = {
     ewbNo: bill.ewb_no,

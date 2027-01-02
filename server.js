@@ -9,19 +9,28 @@ const { getSession } = require("./src/auth");
 const { readJson, sendJson, sendText, HttpError, parseQuery } = require("./src/http");
 const { buildRouter } = require("./src/routes");
 const { assertBillVisible } = require("./src/bills");
-const seed = require("./src/seed");
+const { get } = require("./src/db");
 const { createAppVersion } = require("./src/app-version");
 const appVersion = createAppVersion(__dirname);
 
 const PORT = Number(process.env.PORT) || 3000;
-const HOST = process.env.HOST || "0.0.0.0";
+const production = process.env.NODE_ENV === "production";
+const HOST = process.env.HOST || (production ? "127.0.0.1" : "0.0.0.0");
 const PUBLIC_DIR = path.join(__dirname, "public");
 const router = buildRouter();
 
-try {
-  if (seed.seedIfEmpty()) console.log("Seeded demo data (main/main123, prep/prep123, owner/owner123)");
-} catch (e) {
-  console.error("Seed failed:", e.message);
+if (production) {
+  try { require("./src/production").checkProductionStartup(); }
+  catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+} else {
+  if (get("SELECT 1 FROM settings WHERE key='production_initialized'")) {
+    console.error("Use NODE_ENV=production to start a production database");
+    process.exit(1);
+  }
+  if (require("./src/seed").seedIfEmpty()) console.log("Seeded demo data (main/main123, prep/prep123, owner/owner123)");
 }
 
 const MIME = {
@@ -35,23 +44,26 @@ const MIME = {
 };
 
 function serveStatic(req, res, pathname) {
-  let rel = pathname === "/" ? "/index.html" : pathname;
-  const filePath = path.join(PUBLIC_DIR, path.normalize(rel));
-  if (!filePath.startsWith(PUBLIC_DIR)) { sendText(res, 403, "Forbidden"); return; }
+  const rel = pathname === "/" ? "/index.html" : pathname;
+  const filePath = path.resolve(PUBLIC_DIR, "." + rel);
+  if (!filePath.startsWith(PUBLIC_DIR + path.sep)) { sendText(res, 403, "Forbidden"); return; }
   fs.readFile(filePath, (err, data) => {
     if (err) { sendText(res, 404, "Not found"); return; }
     const ext = path.extname(filePath);
     const cache = (ext === ".html" || rel.startsWith("/js/") || rel.startsWith("/css/")) ? "no-cache, no-store, must-revalidate" : "public, max-age=300";
+    const body = production && filePath === path.join(PUBLIC_DIR, "index.html")
+      ? Buffer.from(data.toString("utf8").replace(/<!-- demo-sign-in -->[\s\S]*?<!-- \/demo-sign-in -->/, ""))
+      : data;
     res.writeHead(200, {
       "Content-Type": MIME[ext] || "application/octet-stream",
-      "Content-Length": data.length,
+      "Content-Length": body.length,
       "Cache-Control": cache,
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
       "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
     });
-    res.end(data);
+    res.end(body);
   });
 }
 
@@ -87,12 +99,12 @@ async function handleApi(req, res, pathname) {
       sendJson(res, e.status, { error: e.message });
     } else {
       console.error(`API error ${req.method} ${pathname}:`, e);
-      sendJson(res, 500, { error: "Internal server error", detail: process.env.NODE_ENV === "production" ? undefined : e.message });
+      sendJson(res, 500, { error: "Internal server error", detail: production ? undefined : e.message });
     }
   }
 }
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer({ headersTimeout: 15000, requestTimeout: 60000 }, async (req, res) => {
   res.setHeader("X-Sithee-Instance", appVersion.build.instanceId);
   let pathname = "/";
   try {
@@ -126,7 +138,7 @@ server.listen(PORT, HOST, () => {
 
 function shutdown() {
   server.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 3000).unref();
+  setTimeout(() => process.exit(0), 20000).unref();
 }
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);

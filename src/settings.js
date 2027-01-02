@@ -4,25 +4,33 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { get, run, transaction } = require("./db");
+const { DB_PATH, get, run, transaction } = require("./db");
+const { HttpError } = require("./http");
 const { validateGstin, STATES } = require("./util");
 
 const DATA_DIR = path.join(__dirname, "..", "data");
-const KEY_PATH = path.join(DATA_DIR, ".master-key");
+const KEY_PATH = path.resolve(process.env.SITHEE_MASTER_KEY_FILE ||
+  path.join(process.env.NODE_ENV === "production" ? path.dirname(DB_PATH) : DATA_DIR, ".master-key"));
 
-function masterKey() {
-  if (!fs.existsSync(KEY_PATH)) {
+function masterKey(create = false) {
+  if (create && !fs.existsSync(KEY_PATH)) {
     fs.mkdirSync(path.dirname(KEY_PATH), { recursive: true, mode: 0o700 });
-    const key = crypto.randomBytes(32);
-    fs.writeFileSync(KEY_PATH, key.toString("hex"), { mode: 0o600 });
-    return key;
+    try { fs.writeFileSync(KEY_PATH, crypto.randomBytes(32).toString("hex"), { mode: 0o600, flag: "wx" }); }
+    catch (error) { if (error.code !== "EEXIST") throw error; }
   }
-  return Buffer.from(fs.readFileSync(KEY_PATH, "utf8").trim(), "hex");
+  let value;
+  try { value = fs.readFileSync(KEY_PATH, "utf8").trim(); }
+  catch (error) {
+    if (error.code === "ENOENT") throw new Error("GST credentials need their original master key. Restore SITHEE_MASTER_KEY_FILE.");
+    throw error;
+  }
+  if (!/^[0-9a-f]{64}$/i.test(value)) throw new Error("GST master key must contain 64 hexadecimal characters");
+  return Buffer.from(value, "hex");
 }
 
 function encrypt(plain) {
   if (plain == null || plain === "") return "";
-  const key = masterKey();
+  const key = masterKey(true);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const enc = Buffer.concat([cipher.update(String(plain), "utf8"), cipher.final()]);
@@ -116,6 +124,28 @@ function getGst() {
 
 function getTransporter() { return readJson("transporter", DEFAULTS.transporter); }
 
+function assertProductionCompany() {
+  if (process.env.NODE_ENV === "production" && !get("SELECT 1 FROM settings WHERE key='company'")) {
+    throw new HttpError(409, "Save the verified company profile in Main records before issuing sales");
+  }
+}
+
+function assertProductionGst(gst) {
+  if (process.env.NODE_ENV !== "production") return;
+  assertProductionCompany();
+  if (!["gsp", "nic"].includes(gst.mode)) {
+    throw new HttpError(409, "Configure the production GST provider in Main records before generating documents");
+  }
+  const endpoints = gst.mode === "gsp" ? [gst.gspGatewayUrl] : [gst.irpBaseUrl, gst.ewbBaseUrl];
+  for (const endpoint of endpoints) {
+    let url;
+    try { url = new URL(endpoint); } catch { /* Validation below. */ }
+    if (url?.protocol !== "https:" || url.username || url.password) {
+      throw new HttpError(400, "Production GST provider endpoints must use HTTPS without credentials in the URL");
+    }
+  }
+}
+
 function saveCompany(input) {
   const current = getCompany();
   const company = { ...current };
@@ -123,7 +153,10 @@ function saveCompany(input) {
     if (input[k] !== undefined) company[k] = typeof DEFAULTS.company[k] === "boolean" ? !!input[k] : String(input[k]).trim();
   }
   const gstin = validateGstin(company.gstin);
-  if (!gstin.ok) throw Object.assign(new Error(gstin.error), { status: 400 });
+  if (!gstin.ok) throw new HttpError(400, gstin.error);
+  if (process.env.NODE_ENV === "production" && (!company.legalName || !company.address1 || !company.city || !/^\d{6}$/.test(company.pin))) {
+    throw new HttpError(400, "Enter the legal name, address, city and six-digit PIN before saving the production company");
+  }
   company.gstin = gstin.gstin;
   company.stateCode = gstin.stateCode;
   company.state = STATES[gstin.stateCode] || company.state;
@@ -143,6 +176,7 @@ function saveGst(input) {
   next.ewbThreshold = Number(next.ewbThreshold) || 50000;
   next.tnIntraEwbThreshold = Number(next.tnIntraEwbThreshold) || 100000;
   next.irnCancelHours = Number(next.irnCancelHours) || 24;
+  if (next.mode !== "sandbox" && process.env.NODE_ENV === "production") assertProductionGst(next);
 
   const stored = { ...next };
   for (const k of SECRET_KEYS) {
@@ -190,6 +224,6 @@ function publicSettings() {
 }
 
 module.exports = {
-  DEFAULTS, getCompany, getGst, getTransporter, saveCompany, saveGst, publicSettings,
+  DEFAULTS, getCompany, getGst, getTransporter, saveCompany, saveGst, publicSettings, assertProductionCompany, assertProductionGst,
   encrypt, decrypt
 };

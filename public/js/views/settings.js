@@ -289,6 +289,7 @@ function roleLabel(r) {
 }
 
 function openUser(existing, ctx) {
+  const minimum = ctx.state.passwordMinLength;
   const { root: m, close } = openModal({
     title: existing ? "Edit user" : "Add user",
     subtitle: existing ? existing.username : "Create a workspace account",
@@ -300,7 +301,7 @@ function openUser(existing, ctx) {
         <option value="l2" ${existing?.role === "l2" ? "selected" : ""}>Bill preparation</option>
         <option value="l3" ${existing?.role === "l3" ? "selected" : ""}>Owner</option>
       </select></label>
-      <label class="field"><span>${existing ? "New password (optional)" : "Password"}</span><input class="input" type="password" name="password" autocomplete="new-password" placeholder="At least 8 characters"></label>
+      <label class="field"><span>${existing ? "New password (optional)" : "Password"}</span><input class="input" type="password" name="password" autocomplete="new-password" placeholder="At least ${minimum} characters"></label>
       ${existing ? `<label class="field span-2 check"><input type="checkbox" name="active" ${existing.active ? "checked" : ""}> Account active</label>` : ""}
     </div>
     <div class="alert-strip mt-2">${icon("info")}<div>Main records approves bills and generates GST documents. Bill preparation prepares original bills. Owner has the read-only owner view.</div></div>`,

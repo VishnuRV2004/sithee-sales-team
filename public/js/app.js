@@ -31,6 +31,7 @@ export const state = {
   company: null,
   meta: null,
   gstMode: "sandbox",
+  passwordMinLength: 8,
   theme: "light"
 };
 
@@ -133,6 +134,7 @@ async function bootApp(user) {
   state.user = me.user;
   state.company = me.company;
   state.gstMode = me.gstMode;
+  state.passwordMinLength = me.passwordMinLength || 8;
   await refreshMeta();
   renderShell();
   if (!location.hash || location.hash === "#/") {
@@ -328,9 +330,10 @@ async function logout() {
 
 function changePassword() {
   $("user-dropdown").hidden = true;
+  const minimum = state.passwordMinLength;
   const { root, close } = openModal({
     title: "Change password",
-    subtitle: "Use at least 8 characters. All active sessions stay signed in until they expire.",
+    subtitle: `Use at least ${minimum} characters. Changing your password signs you out of your other sessions.`,
     body: `
       <div class="form-grid">
         <label class="field span-2"><span>Current password</span><input class="input" type="password" name="current" autocomplete="current-password"></label>
@@ -344,7 +347,7 @@ function changePassword() {
     const v = {};
     root.querySelectorAll("[name]").forEach(el => { v[el.name] = el.value; });
     if (v.next !== v.confirm) return toast("Passwords do not match", "err");
-    if (v.next.length < 8) return toast("New password must be at least 8 characters", "err");
+    if (v.next.length < minimum || v.next.length > 256) return toast(`Use ${minimum}–256 characters for the new password`, "err");
     try {
       await post("/api/auth/password", { current: v.current, next: v.next });
       toast("Password changed");

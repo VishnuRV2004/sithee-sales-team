@@ -2,8 +2,8 @@
 /* Auth, metadata, bill lifecycle, customers, products and AI-assist routes. */
 
 const { sendJson, HttpError } = require("../http");
-const { hashPassword, verifyPassword, createSession, destroySession, clearCookie, workspaceCookie } = require("../auth");
-const { get, all, run, transaction } = require("../db");
+const { hashPassword, verifyPassword, validateNewPassword, passwordMinLength, createSession, destroySession, revokeUserSessions, clearCookie, workspaceCookie } = require("../auth");
+const { get, all, run, transaction, UPLOAD_DIR } = require("../db");
 const { getCompany, getGst, publicSettings } = require("../settings");
 const { validateGstin, validatePan, isoNow } = require("../util");
 const STATES = require("../util").STATES;
@@ -50,10 +50,14 @@ function register(router, method, path, roles, handler) {
 function registerRoutes(router) {
   /* ---------- authentication ---------- */
   router.post("/api/auth/login", async (req, res, ctx) => {
-    const { username, password } = ctx.body;
+    const { username: input, password } = ctx.body || {};
+    const username = String(input || "").trim().toLowerCase();
+    if (!/^[a-z0-9._-]{3,30}$/.test(username) || typeof password !== "string" || password.length > 256) {
+      throw new HttpError(401, "Invalid username or password");
+    }
     const ip = req.socket.remoteAddress || "local";
     rateLimit(ip, username);
-    const row = get("SELECT * FROM users WHERE username = ?", String(username || "").trim());
+    const row = get("SELECT * FROM users WHERE username = ?", username);
     if (!row || !row.active || !verifyPassword(password, row.password_hash, row.salt)) {
       noteFailure(ip, username);
       throw new HttpError(401, "Invalid username or password");
@@ -85,6 +89,7 @@ function registerRoutes(router) {
         user: publicUser(row),
         company: getCompany(),
         gstMode: getGst().mode,
+        passwordMinLength,
         serverTime: new Date().toISOString()
       }
     };
@@ -94,9 +99,12 @@ function registerRoutes(router) {
     const { current, next } = ctx.body;
     const row = get("SELECT * FROM users WHERE id = ?", ctx.user.id);
     if (!verifyPassword(current, row.password_hash, row.salt)) throw new HttpError(400, "Current password is incorrect");
-    if (String(next || "").length < 8) throw new HttpError(400, "New password must be at least 8 characters");
+    validateNewPassword(next);
     const { hash, salt } = hashPassword(next);
-    run("UPDATE users SET password_hash=?, salt=? WHERE id=?", hash, salt, row.id);
+    transaction(() => {
+      run("UPDATE users SET password_hash=?, salt=? WHERE id=?", hash, salt, row.id);
+      revokeUserSessions(row.id, req);
+    });
     run("INSERT INTO audit(bill_id,actor,role,action,detail,created_at) VALUES(NULL,?,?,?,?,?)",
       row.username, row.role, "Password changed", null, isoNow());
     return { status: 200, body: { ok: true, message: "Password changed" } };
@@ -245,9 +253,8 @@ function registerRoutes(router) {
     if (!row.original_file) throw new HttpError(404, "No original file attached to this bill");
     const fs = require("node:fs");
     const path = require("node:path");
-    const uploadDir = path.join(__dirname, "..", "..", "uploads");
-    const filePath = path.join(uploadDir, row.original_file);
-    if (!filePath.startsWith(uploadDir)) throw new HttpError(403, "Forbidden");
+    if (row.original_file !== path.basename(row.original_file)) throw new HttpError(403, "Forbidden");
+    const filePath = path.join(UPLOAD_DIR, row.original_file);
     if (!fs.existsSync(filePath)) throw new HttpError(404, "File not found");
     const data = fs.readFileSync(filePath);
     const ext = path.extname(filePath);

@@ -133,9 +133,9 @@ export async function render(root, ctx) {
     if (isLogin2) {
       $("#billing-share-prep").hidden = !canChooseDestination();
       $("#billing-share-prep").textContent = bill?.preparationOnly ? "Share with Main records" : "Keep in Bill Preparation";
-      const registered = registeredBuyer();
-      $("#billing-regenerate").disabled = busy || readOnly() || registered || totals().total < 100000 || (bill && bill.createdRole !== "l2");
-      $("#billing-regenerate").title = registered ? "Unavailable for GST-registered customers" : "Unregistered customer bills of ₹1,00,000 or more, including GST";
+      const regenerationLocked = bill?.activeRegenerationId || bill?.invoiceNo || bill?.postedAt || bill?.irn || bill?.ewbNo;
+      $("#billing-regenerate").disabled = busy || readOnly() || !!regenerationLocked || totals().total < (bill?.regenerationThreshold ?? 100000);
+      $("#billing-regenerate").title = "Bill Preparation drafts of ₹1,00,000 or more, including GST";
       $("#billing-discard").hidden = !bill?.activeRegenerationId || bill.status !== "preparing";
       const original = $("#billing-print-original");
       original.hidden = !(bill?.aiRevised && bill?.dual && bill.status === "preparing");
@@ -529,9 +529,8 @@ export async function render(root, ctx) {
   }
   async function regenerationPanel() {
     if (!isLogin2) throw new Error("Bill regeneration is available only in Bill preparation");
-    if (selectedCustomer()?.gstin || bill?.customerGstin) throw new Error("AI regeneration is not available for GST-registered customers");
     await save();
-    if (!bill.canRegenerate) throw new Error("Regeneration requires an unregistered customer and a Bill preparation draft of ₹1,00,000 or more including GST, without existing invoice documents");
+    if (!bill.canRegenerate) throw new Error("Regeneration requires a Bill Preparation draft of ₹1,00,000 or more including GST, before an invoice number is assigned.");
     if (paymentDirty) throw new Error("Save the payment option before previewing regeneration");
     closeProductSearch();
     openRegeneration(bill, ctx, next => reloadRecord(next), $(".billing-desk"));

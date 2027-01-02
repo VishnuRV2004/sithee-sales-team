@@ -2,9 +2,9 @@
 /* Settings, GST integration and user management routes. */
 
 const { HttpError } = require("../http");
-const { get, all, run } = require("../db");
+const { get, all, run, transaction } = require("../db");
 const { saveCompany, saveGst, publicSettings, getGst } = require("../settings");
-const { hashPassword, verifyPassword } = require("../auth");
+const { hashPassword, validateNewPassword, revokeUserSessions } = require("../auth");
 const { isoNow } = require("../util");
 const { register } = require("./core");
 
@@ -31,6 +31,9 @@ function registerRoutes(router) {
   register(router, "POST", "/api/settings/test", ["l1"], async (req, res, ctx) => {
     const gst = getGst();
     if (gst.mode === "sandbox") {
+      if (process.env.NODE_ENV === "production") {
+        return { status: 200, body: { ok: false, mode: gst.mode, message: "Production document generation requires a configured GST provider.", checks: [] } };
+      }
       return {
         status: 200,
         body: {
@@ -81,7 +84,7 @@ function registerRoutes(router) {
     if (!/^[a-z0-9._-]{3,30}$/.test(u)) throw new HttpError(400, "Username must be 3-30 characters (letters, numbers, . _ -)");
     if (!["l1", "l2", "l3"].includes(role)) throw new HttpError(400, "Role must be l1, l2 or l3");
     if (String(name || "").trim().length < 3) throw new HttpError(400, "Display name is required");
-    if (String(password || "").length < 8) throw new HttpError(400, "Password must be at least 8 characters");
+    validateNewPassword(password);
     if (get("SELECT id FROM users WHERE username = ?", u)) throw new HttpError(400, "Username already exists");
     const { hash, salt } = hashPassword(password);
     const inserted = run("INSERT INTO users(username,name,role,password_hash,salt,active,created_at) VALUES(?,?,?,?,?,?,?)",
@@ -103,12 +106,13 @@ function registerRoutes(router) {
     if (nextName.length < 3) throw new HttpError(400, "Display name is required");
     const nextRole = role || existing.role;
     const nextActive = active === undefined ? existing.active : (active ? 1 : 0);
-    run("UPDATE users SET name=?, role=?, active=? WHERE id=?", nextName, nextRole, nextActive, id);
-    if (password) {
-      if (String(password).length < 8) throw new HttpError(400, "Password must be at least 8 characters");
-      const { hash, salt } = hashPassword(password);
-      run("UPDATE users SET password_hash=?, salt=? WHERE id=?", hash, salt, id);
-    }
+    if (password) validateNewPassword(password);
+    const credentials = password ? hashPassword(password) : null;
+    transaction(() => {
+      run("UPDATE users SET name=?, role=?, active=? WHERE id=?", nextName, nextRole, nextActive, id);
+      if (credentials) run("UPDATE users SET password_hash=?, salt=? WHERE id=?", credentials.hash, credentials.salt, id);
+      if (credentials || nextRole !== existing.role || !nextActive) revokeUserSessions(id, id === ctx.user.id ? req : null);
+    });
     return { status: 200, body: { ok: true, user: get("SELECT id, username, name, role, active, created_at FROM users WHERE id = ?", id) } };
   });
 
@@ -116,9 +120,12 @@ function registerRoutes(router) {
     const id = Number(ctx.params.id);
     const existing = get("SELECT * FROM users WHERE id = ?", id);
     if (!existing) throw new HttpError(404, "User not found");
-    if (String(ctx.body.password || "").length < 8) throw new HttpError(400, "Password must be at least 8 characters");
+    validateNewPassword(ctx.body.password);
     const { hash, salt } = hashPassword(ctx.body.password);
-    run("UPDATE users SET password_hash=?, salt=? WHERE id=?", hash, salt, id);
+    transaction(() => {
+      run("UPDATE users SET password_hash=?, salt=? WHERE id=?", hash, salt, id);
+      revokeUserSessions(id, id === ctx.user.id ? req : null);
+    });
     run("INSERT INTO audit(bill_id,actor,role,action,detail,created_at) VALUES(NULL,?,?,?,?,?)",
       ctx.user.username, ctx.user.role, "Password reset", existing.username, isoNow());
     return { status: 200, body: { ok: true, message: "Password reset" } };

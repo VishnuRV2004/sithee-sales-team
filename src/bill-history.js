@@ -3,6 +3,7 @@
 const { all, get, run, transaction } = require("./db");
 const { HttpError } = require("./http");
 const { isoNow } = require("./util");
+const { pendingDocumentMessage } = require("./gst/issue-lock");
 
 const editableFields = `invoice_date fy customer_id customer_name customer_gstin customer_state customer_address customer_pan customer_pin customer_city customer_phone customer_email place_of_supply items discount subtotal taxable cgst sgst igst cess round_off total ship_to dispatch_from payment_terms notes original_file payment_plan ai_revised ai_reason ai_reviewer ai_analysis active_regeneration_id draft_invoice_no`.split(" ");
 const bills = () => require("./bills");
@@ -22,6 +23,8 @@ function checkVersion(row, input) {
 }
 
 function documentLock(row) {
+  const pending = pendingDocumentMessage(row.id);
+  if (pending) return pending;
   if (row.irn) return "An issued IRN needs an official correction; this invoice cannot be overwritten";
   if (row.ewb_no && row.ewb_status !== "CNL") return "Cancel the existing e-way bill before editing or deleting this bill";
   if (get("SELECT id FROM credit_notes WHERE bill_id=? LIMIT 1", row.id)) return "This bill has linked credit notes; use the recorded adjustment workflow";
