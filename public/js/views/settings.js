@@ -10,6 +10,7 @@ let TAB = "company";
 const gstModes = { sandbox: "Sandbox simulator", cleartax: "ClearTax", gsp: "GSP gateway", nic: "NIC direct" };
 
 export async function render(root, ctx) {
+  if (ctx.query?.tab === "gst") TAB = "gst";
   const data = await get("/api/settings");
   const s = data.settings;
   const states = ctx.state.meta?.states || {};
@@ -39,7 +40,12 @@ export async function render(root, ctx) {
     else usersPanel(panel, data.users, ctx);
   };
   root.querySelectorAll("#settings-nav button").forEach(btn => {
-    btn.onclick = () => { TAB = btn.dataset.tab; render(root, ctx); };
+    btn.onclick = () => {
+      TAB = btn.dataset.tab;
+      const hash = TAB === "gst" ? "#/settings?tab=gst" : "#/settings";
+      if (location.hash !== hash) location.hash = hash;
+      else render(root, ctx);
+    };
   });
   paint();
 }
@@ -93,6 +99,16 @@ function gstPanel(panel, s, ctx) {
   const g = s.gst;
   const t = s.transporter;
   const mode = g.mode;
+  const nicField = (name, label, type = "text", hint = "") => {
+    const masked = type === "password";
+    const stored = g["has" + name[0].toUpperCase() + name.slice(1)];
+    const placeholder = masked && stored ? "Saved · leave blank to keep" : hint;
+    const input = type === "pem"
+      ? `<textarea class="textarea mono" rows="3" name="${name}" spellcheck="false">${esc(g[name] || "")}</textarea>`
+      : `<input class="input" type="${type}" name="${name}" value="${masked ? "" : esc(g[name] || "")}"
+          placeholder="${esc(placeholder)}" autocomplete="${masked ? "new-password" : "off"}">`;
+    return `<label class="field"><span>${label}</span>${input}</label>`;
+  };
   panel.innerHTML = `
     <form class="settings-card" id="gst-form">
       <div class="settings-head"><div><h3>GST integration</h3><p>IRN and e-way bill connectivity. Secrets are encrypted at rest and never returned in plain text.</p></div></div>
@@ -121,26 +137,37 @@ function gstPanel(panel, s, ctx) {
           <label class="field"><span>GSP bearer token</span><input class="input" type="password" name="gspToken" placeholder="${g.hasGspToken ? "Configured — leave blank to keep" : "Paste token"}" autocomplete="new-password"><div class="hint">${g.hasGspToken ? "A token is stored." : "No token stored."}</div></label>
         </fieldset>
 
-        <fieldset class="form-grid mt-2" data-gst-modes="gsp nic" aria-label="Live connection settings" hidden disabled>
+        <fieldset class="form-grid mt-2" data-gst-modes="gsp" aria-label="GSP client" hidden disabled>
           <label class="field"><span>Client ID</span><input class="input mono" name="clientId" value="${esc(g.clientId)}" autocomplete="off"></label>
         </fieldset>
 
-        <fieldset class="form-grid mt-2" data-gst-modes="nic" aria-label="NIC direct endpoints" hidden disabled>
-          <label class="field span-2"><span>IRP base URL</span><input class="input mono" type="url" name="irpBaseUrl" value="${esc(g.irpBaseUrl)}"></label>
-          <label class="field"><span>IRN endpoint path</span><input class="input mono" name="irnPath" value="${esc(g.irnPath)}"></label>
-          <label class="field"><span>Cancel IRN path</span><input class="input mono" name="cancelIrnPath" value="${esc(g.cancelIrnPath)}"></label>
-          <label class="field span-2"><span>e-Way bill base URL</span><input class="input mono" type="url" name="ewbBaseUrl" value="${esc(g.ewbBaseUrl)}"></label>
-          <label class="field"><span>Generate e-way path</span><input class="input mono" name="generateEwbPath" value="${esc(g.generateEwbPath)}"></label>
-          <label class="field"><span>Cancel e-way path</span><input class="input mono" name="cancelEwbPath" value="${esc(g.cancelEwbPath)}"></label>
-        </fieldset>
-
-        <fieldset class="form-grid mt-2" data-gst-modes="nic" aria-label="NIC direct credentials" hidden disabled>
-          <label class="field"><span>Client secret</span><input class="input" type="password" name="clientSecret" placeholder="${g.hasClientSecret ? "Configured — leave blank to keep" : "Enter"}" autocomplete="new-password"></label>
-          <label class="field"><span>Portal username</span><input class="input" name="gstinUsername" value="${esc(g.gstinUsername)}" autocomplete="off"></label>
-          <label class="field"><span>Portal password</span><input class="input" type="password" name="password" placeholder="${g.hasPassword ? "Configured — leave blank to keep" : "Enter"}" autocomplete="new-password"></label>
-          <label class="field"><span>App key (base64, 32 bytes)</span><input class="input" type="password" name="appKey" placeholder="${g.hasAppKey ? "Configured — leave blank to keep" : "Enter"}" autocomplete="new-password"></label>
-          <label class="field"><span>E-way auth token</span><input class="input" type="password" name="ewbAuthToken" placeholder="${g.hasEwbAuthToken ? "Configured — leave blank to keep" : "Enter"}" autocomplete="new-password"></label>
-          <label class="field span-2"><span>NIC private key (PEM)</span><textarea class="textarea mono" name="privateKeyPem" placeholder="${g.hasPrivateKey ? "Configured — leave blank to keep" : "-----BEGIN PRIVATE KEY-----"}" style="min-height:90px" autocomplete="off"></textarea></label>
+        <fieldset class="form-grid mt-2" data-gst-modes="nic" aria-label="NIC direct settings" hidden disabled>
+          ${g.nicLocalFixture ? '<p class="span-2 tiny" role="note">Local NIC demo. All responses and document numbers are simulated.</p>' : ""}
+          <label class="field"><span>Environment</span><select class="select" name="nicEnvironment"><option value="sandbox" ${g.nicEnvironment === "sandbox" ? "selected" : ""}>Sandbox</option><option value="production" ${g.nicEnvironment === "production" ? "selected" : ""}>Production</option></select></label>
+          <p class="tiny muted">Use the GSTIN in Company profile and the API credentials issued by NIC. <a href="https://docs.ewaybillgst.gov.in/apidocs/on-boarding-process.html" target="_blank" rel="noopener noreferrer">NIC API onboarding</a></p>
+          ${nicField("nicClientId", "Client ID")}
+          ${nicField("nicClientSecret", "Client secret", "password")}
+          ${nicField("nicUsername", "API username")}
+          ${nicField("nicPassword", "API password", "password")}
+          <details class="span-2">
+            <summary>API endpoints and public keys</summary>
+            <div class="form-grid mt-2">
+              ${nicField("nicIrpBaseUrl", "e-Invoice API base URL", "url", "Use NIC default")}
+              ${nicField("nicEwbBaseUrl", "e-Way bill API base URL", "url", "Base URL provided by NIC")}
+              ${nicField("nicIrpPublicKey", "e-Invoice public key or certificate", "pem")}
+              ${nicField("nicEwbPublicKey", "e-Way bill public key or certificate", "pem")}
+            </div>
+          </details>
+          <details class="span-2">
+            <summary>Separate e-way bill credentials</summary>
+            <div class="form-grid mt-2">
+              <label class="field span-2"><span>e-Way bill sign-in</span><select class="select" name="nicEwbCredentials"><option value="shared" ${g.nicEwbCredentials === "shared" ? "selected" : ""}>Use the same credentials</option><option value="separate" ${g.nicEwbCredentials === "separate" ? "selected" : ""}>Use separate credentials</option></select></label>
+              ${nicField("nicEwbClientId", "e-Way bill client ID")}
+              ${nicField("nicEwbClientSecret", "e-Way bill client secret", "password")}
+              ${nicField("nicEwbUsername", "e-Way bill API username")}
+              ${nicField("nicEwbPassword", "e-Way bill API password", "password")}
+            </div>
+          </details>
         </fieldset>
 
         <hr class="divider">
@@ -185,7 +212,8 @@ function gstPanel(panel, s, ctx) {
 
   function syncConnectionStatus() {
     const changed = hasConnectionChanges();
-    const active = mode === "cleartax" ? `ClearTax ${g.clearTaxEnvironment}` : gstModes[mode];
+    const active = mode === "cleartax" ? `ClearTax ${g.clearTaxEnvironment}`
+      : mode === "nic" ? `NIC direct · ${g.nicEnvironment}` : gstModes[mode];
     modeStatus.textContent = `Active mode: ${active}.` + (changed
       ? ` Save GST settings to use the selected ${gstModes[modeValue.value]} settings.`
       : "");
@@ -250,12 +278,13 @@ function gstPanel(panel, s, ctx) {
         mode: t.mode || "1"
       }
     };
-    const plainFields = ["clearTaxEnvironment", "gspGatewayUrl", "irpBaseUrl", "irnPath", "cancelIrnPath", "ewbBaseUrl", "generateEwbPath", "cancelEwbPath", "clientId", "gstinUsername"];
+    const plainFields = ["clearTaxEnvironment", "gspGatewayUrl", "clientId", "nicEnvironment", "nicIrpBaseUrl", "nicEwbBaseUrl", "nicIrpPublicKey",
+      "nicEwbPublicKey", "nicClientId", "nicUsername", "nicEwbCredentials", "nicEwbClientId", "nicEwbUsername"];
     plainFields.forEach(k => {
       const field = form.elements.namedItem(k);
       if (!field.matches(":disabled")) payload[k] = field.value;
     });
-    ["clearTaxToken", "gspToken", "clientSecret", "password", "appKey", "ewbAuthToken", "privateKeyPem"].forEach(k => {
+    ["clearTaxToken", "gspToken", "nicClientSecret", "nicPassword", "nicEwbClientSecret", "nicEwbPassword"].forEach(k => {
       const field = form.elements.namedItem(k);
       if (!field.matches(":disabled") && field.value.trim()) payload[k] = field.value;
     });

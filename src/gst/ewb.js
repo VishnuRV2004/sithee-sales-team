@@ -1,26 +1,14 @@
 "use strict";
 /* e-Way bill integration: sandbox simulator, GSP bridge, or NIC direct. */
 
-const crypto = require("node:crypto");
 const { buildEwbPayload, validateEwbPayload } = require("./payload");
 const { ewbValidityDays } = require("./tax");
 const { nicDateTime } = require("../util");
 const { assertProductionGst } = require("../settings");
 const { requestJson, logApi } = require("./provider-http");
 const clearTax = require("./cleartax");
+const nic = require("./nic");
 const { HttpError } = require("../http");
-
-function encryptAes(data, keyBase64) {
-  const key = Buffer.from(keyBase64, "base64");
-  const cipher = crypto.createCipheriv("aes-256-ecb", key, null);
-  return Buffer.concat([cipher.update(JSON.stringify(data), "utf8"), cipher.final()]).toString("base64");
-}
-
-function decryptAes(dataBase64, keyBase64) {
-  const key = Buffer.from(keyBase64, "base64");
-  const decipher = crypto.createDecipheriv("aes-256-ecb", key, null);
-  return Buffer.concat([decipher.update(Buffer.from(dataBase64, "base64")), decipher.final()]).toString("utf8");
-}
 
 function newEwbNo(stateCode) {
   const state = String(stateCode || "33").padStart(2, "0");
@@ -36,6 +24,7 @@ async function generateEwb({ bill, company, gst, transporter, now = new Date() }
 
   const mode = gst.mode || "sandbox";
   if (mode === "cleartax") return clearTax.generateEwb({ bill, company, gst, payload });
+  if (mode === "nic") return nic.generateEwb({ bill, company, gst, payload });
   if (mode === "sandbox") {
     await new Promise(r => setTimeout(r, 450 + Math.random() * 300));
     const days = ewbValidityDays(transporter.distance, now);
@@ -75,39 +64,14 @@ async function generateEwb({ bill, company, gst, transporter, now = new Date() }
     };
   }
 
-  // NIC direct — requires a portal access token and the app key configured in Settings.
-  if (!gst.ewbAuthToken || !gst.appKey) return { ok: false, error: "NIC e-way bill credentials (access token + app key) are not configured", payload };
-  const base = (gst.ewbBaseUrl || "").replace(/\/$/, "");
-  const url = base + (gst.generateEwbPath || "/ewayapi/v1.03/genEwayBill");
-  let res;
-  try {
-    res = await requestJson(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authtoken: gst.ewbAuthToken,
-        username: gst.gstinUsername || "",
-        gstin: company.gstin,
-        ip_address: "127.0.0.1"
-      },
-      body: JSON.stringify({ action: "GENEWAYBILL", data: encryptAes(payload, gst.appKey) })
-    });
-  } catch (e) {
-    logApi("EWB", "nic", url, payload, { error: e.message }, "failed");
-    return { ok: false, uncertain: true, error: "Could not confirm the e-way bill response", payload };
-  }
-  logApi("EWB", "nic", url, payload, res.body, res.status === 200 ? "success" : "failed");
-  const b = res.body || {};
-  if (res.status !== 200 || b.status === "0" || b.error) {
-    return { ok: false, error: b.error?.message || b.statusDesc || "E-way bill generation failed", payload, response: res.body };
-  }
-  return { ok: true, ewbNo: b.ewbNo || b.num, ewbDt: b.ewbDt, validTill: b.validUpto, response: res.body, payload, mode };
+  return { ok: false, error: "Unknown GST mode", payload };
 }
 
 async function cancelEwb({ bill, company, gst, reason }) {
   assertProductionGst(gst);
   const mode = gst.mode || "sandbox";
   if (mode === "cleartax") return clearTax.cancelEwb({ bill, company, gst, reason });
+  if (mode === "nic") return nic.cancelEwb({ bill, company, gst, reason });
   const payload = { ewbNo: bill.ewb_no, cancelReason: "Others", remark: String(reason).slice(0, 100) };
   if (mode === "sandbox") {
     await new Promise(r => setTimeout(r, 300));
@@ -115,17 +79,14 @@ async function cancelEwb({ bill, company, gst, reason }) {
     logApi("EWB", "sandbox", gst.cancelEwbPath || "/ewayapi/v1.03/cancelEwayBill", payload, response, "success");
     return { ok: true, ...response, payload, response, mode, simulated: true };
   }
-  const base = (gst.ewbBaseUrl || "").replace(/\/$/, "");
-  const url = mode === "gsp" ? gst.gspGatewayUrl : base + (gst.cancelEwbPath || "/ewayapi/v1.03/cancelEwayBill");
+  const url = gst.gspGatewayUrl;
   if (!url) return { ok: false, error: "GSP gateway URL is not configured" };
-  const headers = mode === "gsp"
-    ? { "content-type": "application/json", authorization: "Bearer " + (gst.gspToken || "") }
-    : { "content-type": "application/json", authtoken: gst.ewbAuthToken || "", username: gst.gstinUsername || "", gstin: company.gstin };
+  const headers = { "content-type": "application/json", authorization: "Bearer " + (gst.gspToken || "") };
   let res;
   try {
     res = await requestJson(url, {
       method: "POST", headers,
-      body: JSON.stringify(mode === "gsp" ? { action: "CANCELEWAYBILL", payload } : { action: "CANCELEWAYBILL", data: encryptAes(payload, gst.appKey || "") })
+      body: JSON.stringify({ action: "CANCELEWAYBILL", payload })
     });
   } catch (e) { return { ok: false, error: "Could not reach the e-way bill portal: " + e.message }; }
   logApi("EWB", mode, url, payload, res.body, res.status === 200 ? "success" : "failed");
@@ -137,6 +98,7 @@ async function extendEwb({ bill, company, gst, hours, reason }) {
   assertProductionGst(gst);
   const mode = gst.mode || "sandbox";
   if (mode === "cleartax") throw new HttpError(400, "Extend this e-way bill in ClearTax. ClearTax requires current transport details.");
+  if (mode === "nic") throw new HttpError(400, "Extend this e-way bill in the NIC portal. NIC needs the current location and remaining distance.");
   const payload = { ewbNo: bill.ewb_no, extnRsnCode: "1", extnRemark: String(reason).slice(0, 100), remainingHours: hours };
   if (mode === "sandbox") {
     await new Promise(r => setTimeout(r, 300));
@@ -146,15 +108,12 @@ async function extendEwb({ bill, company, gst, hours, reason }) {
     logApi("EWB", "sandbox", gst.extendEwbPath || "/ewayapi/v1.03/extendEwayBill", payload, response, "success");
     return { ok: true, ...response, payload, response, mode, validTill: next.toISOString(), simulated: true };
   }
-  const base = (gst.ewbBaseUrl || "").replace(/\/$/, "");
-  const url = mode === "gsp" ? gst.gspGatewayUrl : base + (gst.extendEwbPath || "/ewayapi/v1.03/extendEwayBill");
+  const url = gst.gspGatewayUrl;
   if (!url) return { ok: false, error: "GSP gateway URL is not configured" };
-  const headers = mode === "gsp"
-    ? { "content-type": "application/json", authorization: "Bearer " + (gst.gspToken || "") }
-    : { "content-type": "application/json", authtoken: gst.ewbAuthToken || "", username: gst.gstinUsername || "", gstin: company.gstin };
+  const headers = { "content-type": "application/json", authorization: "Bearer " + (gst.gspToken || "") };
   let res;
   try {
-    res = await requestJson(url, { method: "POST", headers, body: JSON.stringify(mode === "gsp" ? { action: "EXTENDEWAYBILL", payload } : { action: "EXTENDEWAYBILL", data: encryptAes(payload, gst.appKey || "") }) });
+    res = await requestJson(url, { method: "POST", headers, body: JSON.stringify({ action: "EXTENDEWAYBILL", payload }) });
   } catch (e) { return { ok: false, error: "Could not reach the e-way bill portal: " + e.message }; }
   logApi("EWB", mode, url, payload, res.body, res.status === 200 ? "success" : "failed");
   if (res.status !== 200 || res.body?.status === "0") return { ok: false, error: res.body?.error?.message || "E-way bill extension failed" };
@@ -165,6 +124,7 @@ async function updateTransporter({ bill, company, gst, transporter }) {
   assertProductionGst(gst);
   const mode = gst.mode || "sandbox";
   if (mode === "cleartax") throw new HttpError(400, "Update transport details for this e-way bill in ClearTax.");
+  if (mode === "nic") return nic.updateTransporter({ bill, company, gst, transporter });
   const payload = {
     ewbNo: bill.ewb_no,
     transporterId: transporter.gstin || "",
@@ -180,19 +140,16 @@ async function updateTransporter({ bill, company, gst, transporter }) {
     logApi("EWB", "sandbox", gst.updateTransporterPath || "/ewayapi/v1.03/updateTransporter", payload, response, "success");
     return { ok: true, ...response, payload, response, mode, simulated: true };
   }
-  const base = (gst.ewbBaseUrl || "").replace(/\/$/, "");
-  const url = mode === "gsp" ? gst.gspGatewayUrl : base + (gst.updateTransporterPath || "/ewayapi/v1.03/updateTransporter");
+  const url = gst.gspGatewayUrl;
   if (!url) return { ok: false, error: "GSP gateway URL is not configured" };
-  const headers = mode === "gsp"
-    ? { "content-type": "application/json", authorization: "Bearer " + (gst.gspToken || "") }
-    : { "content-type": "application/json", authtoken: gst.ewbAuthToken || "", username: gst.gstinUsername || "", gstin: company.gstin };
+  const headers = { "content-type": "application/json", authorization: "Bearer " + (gst.gspToken || "") };
   let res;
   try {
-    res = await requestJson(url, { method: "POST", headers, body: JSON.stringify(mode === "gsp" ? { action: "UPDATETRANSPORTER", payload } : { action: "UPDATETRANSPORTER", data: encryptAes(payload, gst.appKey || "") }) });
+    res = await requestJson(url, { method: "POST", headers, body: JSON.stringify({ action: "UPDATETRANSPORTER", payload }) });
   } catch (e) { return { ok: false, error: "Could not reach the e-way bill portal: " + e.message }; }
   logApi("EWB", mode, url, payload, res.body, res.status === 200 ? "success" : "failed");
   if (res.status !== 200 || res.body?.status === "0") return { ok: false, error: res.body?.error?.message || "Transporter update failed" };
   return { ok: true, response: res.body };
 }
 
-module.exports = { generateEwb, cancelEwb, extendEwb, updateTransporter, encryptAes, decryptAes };
+module.exports = { generateEwb, cancelEwb, extendEwb, updateTransporter };

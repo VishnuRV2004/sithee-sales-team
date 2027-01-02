@@ -26,6 +26,13 @@ function logApi(provider, mode, endpoint, request, response, status) {
 
 function portalTimestamp(value) {
   let text = String(value ?? "").trim();
+  const meridiem = text.match(/^(\d{2}\/\d{2}\/\d{4}) (\d{1,2})[.:](\d{2}):(\d{2})\s*(AM|PM)$/i);
+  if (meridiem) {
+    const [, day, hour, minute, second, period] = meridiem;
+    if (Number(hour) < 1 || Number(hour) > 12) return null;
+    text = day + " " + String(Number(hour) % 12 + (period.toUpperCase() === "PM" ? 12 : 0)).padStart(2, "0") +
+      ":" + minute + ":" + second;
+  }
   const date = text.match(/^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}:\d{2}(?::\d{2})?)$/);
   if (date) text = `${date[3]}-${date[2]}-${date[1]}T${date[4]}+05:30`;
   else if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(text)) text = text.replace(" ", "T") + "+05:30";
