@@ -133,6 +133,35 @@ test("Login 1 shared billing desk: B2B, B2C, documents, history and role boundar
       await request(`/api/bills/${l2.id}/reopen`, "POST", { expectedUpdatedAt: l2.updatedAt }, 403);
       await request(`/api/bills/${l2.id}/versions`, "GET", undefined, 403);
     });
+    await t.test("Bill preparation selects a registered customer and issues the required documents for its own sale", async () => {
+      await login("prep");
+      const buyer = (await request("/api/meta?scope=billing")).customers.find(c => c.gstin?.startsWith("32"));
+      assert.ok(buyer);
+      assert.ok((await request("/api/customers")).customers.every(c => !c.gstin));
+      await request("/api/customers", "POST", { name: "Restricted GST buyer", gstin: buyer.gstin }, 400);
+      await request("/api/bills", "POST", { customerName: "Unsaved GST buyer", customerGstin: buyer.gstin, items: [item] }, 400);
+      const saved = (await request("/api/bills", "POST", { customerId: unregistered.id, items: [{ ...item, qty: 1000, rate: 120 }] }, 201)).bill;
+      bill = (await request(`/api/bills/${saved.id}`, "PUT", { customerId: buyer.id, expectedUpdatedAt: saved.updatedAt })).bill;
+      assert.equal(bill.customerGstin, buyer.gstin);
+      assert.equal(bill.placeOfSupply, "32");
+      assert.ok(bill.igst > 0 && bill.assessment.einvRequired && bill.assessment.ewbRequired);
+      assert.ok((await request("/api/bills?status=preparing")).bills.some(row => row.id === bill.id));
+      assert.ok((await request(`/api/bills/${bill.id}/versions`)).versions.length);
+      await request(`/api/bills/${originalMain}/irn`, "POST", {}, 403);
+      bill = (await request(`/api/bills/${bill.id}/payment`, "PUT", { method: "upi" })).bill;
+      await request(`/api/bills/${bill.id}/add-to-sales`, "POST", {}, 400);
+      await change("approve");
+      await change("irn");
+      assert.ok(bill.irnActive);
+      await request(`/api/bills/${bill.id}/add-to-sales`, "POST", {}, 400);
+      await change("ewb", { transporter: { name: "Demo Transport", vehicle: "TN01AB1234", distance: 200, mode: "1" } });
+      assert.ok(bill.ewbActive);
+      await change("add-to-sales");
+      assert.equal(bill.status, "posted");
+      await request(`/api/bills/${bill.id}/reopen`, "POST", { expectedUpdatedAt: bill.updatedAt }, 400);
+      await login("main");
+      assert.ok((await request("/api/bills?status=posted")).bills.some(row => row.id === bill.id && row.customerGstin === buyer.gstin));
+    });
     await t.test("both workspaces reserve unique custom numbers and Login 2 corrections replace the posted amount", async () => {
       const localCustomer = meta.customers.find(c => !c.gstin && c.state_code === meta.company.stateCode);
       assert.ok(localCustomer);

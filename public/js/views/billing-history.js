@@ -51,7 +51,7 @@ export function createBillHistory(dialog, { states, supplierState, mode, role = 
   const defaultTab = "all";
   let bills = [], tab = defaultTab, selected = null, historyRequest = 0;
   const showRevisions = role === "l2";
-  const canManage = b => b.createdRole === role && (role === "l1" || !b.registered);
+  const canManage = b => b.createdRole === role;
   const $ = s => dialog.querySelector(s);
   dialog.innerHTML = `<div class="billing-history-header"><div><h2>Bill history</h2><p class="tiny muted">Saved drafts, completed sales and deleted records</p></div><button class="btn" type="button" data-close>Close</button></div>
     <div class="billing-history-tabs" role="tablist" aria-label="Bill records">${[["drafts", "Drafts"], ["all", "All bills"], ["deleted", "Deleted"]].map(([id, name]) => `<button class="btn" role="tab" data-tab="${id}" aria-selected="false">${name} <span data-count="${id}"></span></button>`).join("")}</div>

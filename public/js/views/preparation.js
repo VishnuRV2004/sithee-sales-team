@@ -17,7 +17,7 @@ export async function render(root, ctx) {
   const data = await get("/api/bills");
   if (location.hash !== requestedHash) return;
   const role = ctx.state.user.role;
-  const all = role === "l2" ? data.bills.filter(b => b.createdRole === "l2" && !b.registered) : data.bills;
+  const all = role === "l2" ? data.bills.filter(b => b.createdRole === "l2") : data.bills;
   const bills = new Map(all.map(b => [b.id, b]));
   const pendingActions = new Set();
   const paymentSaved = bill => Boolean(bill.paymentPlan && !bill.paymentPlan.needsReview);
@@ -52,6 +52,7 @@ export async function render(root, ctx) {
       return secondary + `<button type="button" class="btn btn-sm btn-primary" data-prep-action="approve">Approve</button>`;
     }
     if (b.status !== "approved") return secondary;
+    if (b.canGenerateIrn) return secondary + `<a class="btn btn-sm btn-primary" href="${href}&amp;preview=1">Continue to e-invoice</a>`;
     const needsEway = b.assessment.ewbRequired && b.canGenerateEwb;
     return secondary + (needsEway ? `<button type="button" class="btn btn-sm btn-primary" data-prep-action="eway">Generate e-way bill</button>` : "") +
       `<button type="button" class="btn btn-sm ${needsEway ? "" : "btn-primary"}" data-prep-action="post" ${b.canPost ? "" : 'disabled title="Complete the required GST documents before posting"'}>Post sale</button>`;

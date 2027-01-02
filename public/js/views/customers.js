@@ -56,7 +56,7 @@ export async function render(root, ctx) {
       </table></div>` : emptyState("No customers", "Add a buyer to start preparing bills.", "customers")}
     </div>
 
-    <p class="help-note mt-2">${role === "l2" ? "Bill preparation bills unregistered customers. The customer state determines the place of supply." : "GSTIN is validated against the official checksum. Place of supply is taken from the buyer state and drives CGST/SGST versus IGST on the invoice."}</p>`;
+    <p class="help-note mt-2">${role === "l2" ? "This directory shows unregistered customers. You can select a saved GST-registered customer in Billing." : "GSTIN is validated against the official checksum. Place of supply is taken from the buyer state and drives CGST/SGST versus IGST on the invoice."}</p>`;
 
   bindListSearch(root);
   root.querySelectorAll("[data-edit]").forEach(btn => {

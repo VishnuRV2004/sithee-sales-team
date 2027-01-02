@@ -62,7 +62,7 @@ for (const role of ['l1', 'l2']) test(`${role} saves a draft, clears the desk, a
   const records = new Map(), writes = [];
   let rejectSave = false, releaseSave;
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
-    if (url === '/api/meta') return Response.json(meta);
+    if (url === (role === 'l2' ? '/api/meta?scope=billing' : '/api/meta')) return Response.json(meta);
     if (url === '/api/bills?deleted=all') return Response.json({ bills: [...records.values()] });
     if (options.method === 'POST' || options.method === 'PUT') {
       writes.push({ url, body: JSON.parse(options.body) });

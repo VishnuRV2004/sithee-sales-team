@@ -36,9 +36,14 @@ function getBill(id, { includeDeleted = false } = {}) {
 
 function assertLogin2Bill(row) {
   const origin = row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role;
+  if (origin !== "l2") throw new HttpError(403, "Bill preparation can manage only bills created in its workspace");
+}
+
+function assertUnregisteredPrepBill(row) {
+  assertLogin2Bill(row);
   const customer = get("SELECT gstin, is_registered FROM customers WHERE id=?", row.customer_id);
-  if (origin !== "l2" || row.customer_gstin || customer?.gstin || customer?.is_registered) {
-    throw new HttpError(403, "Bill preparation can manage only its own unregistered-customer bills");
+  if (row.customer_gstin || customer?.gstin || customer?.is_registered) {
+    throw new HttpError(403, "This action is available only for unregistered-customer bills");
   }
 }
 
@@ -58,7 +63,7 @@ function listBills({ status, q, role, deleted } = {}) {
   let sql = `SELECT ${BILL_FIELDS} FROM bills`;
   const where = [], params = [];
   where.push(deleted === "1" ? "deleted_at IS NOT NULL" : deleted === "all" ? "1=1" : "deleted_at IS NULL");
-  if (role === "l2") where.push("COALESCE(created_role,(SELECT role FROM users WHERE username=bills.created_by))='l2' AND COALESCE(customer_gstin,'')=''");
+  if (role === "l2") where.push("COALESCE(created_role,(SELECT role FROM users WHERE username=bills.created_by))='l2'");
   else if (role) where.push("preparation_only = 0");
   if (status === "pending") where.push("status IN ('preparing','awaiting','approved')");
   else if (status) where.push("status = ?", params.push(status));
@@ -373,7 +378,7 @@ function createBill(input, user) {
   const company = getCompany();
   const gst = getGst();
   const customer = resolveCustomer(input);
-  if (user.role === "l2" && customer.gstin) throw new HttpError(400, "Bill preparation bills are limited to unregistered customers");
+  if (user.role === "l2" && customer.gstin && !customer.id) throw new HttpError(400, "Select a saved GST-registered customer");
   const items = validateItems(input.items);
   const invoiceDate = input.invoiceDate ? isoDate(input.invoiceDate) : isoDate();
   const today = isoDate();
@@ -443,7 +448,10 @@ function updateBill(id, input, user) {
       pin: row.customer_pin, phone: row.customer_phone, email: row.customer_email,
       city: row.customer_city, shipping: row.ship_to
     };
-    if (user.role === "l2" && customer.gstin) throw new HttpError(400, "Bill preparation bills are limited to unregistered customers");
+    if (user.role === "l2" && customer.gstin && !customer.id) throw new HttpError(400, "Select a saved GST-registered customer");
+    if (customer.gstin && !row.customer_gstin && (row.ai_revised || row.active_regeneration_id || row.dual_state || row.preparation_only)) {
+      throw new HttpError(400, "Undo the bill revision and share the draft before selecting a GST-registered customer");
+    }
     const items = validateItems(input.items || parseJson(row.items));
     const discount = input.discount !== undefined ? Math.max(0, Number(input.discount) || 0) : row.discount;
     const computed = computeInvoice(items, {
@@ -572,7 +580,9 @@ function returnBill(id, reason, user) {
 
 async function generateIrnFor(id, user) {
   const row = getBill(id);
-  if (user.role !== "l1" && !(user.role === "l2" && (row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role) === "l2")) throw new HttpError(403, "You cannot generate documents for this bill");
+  requireSharedBill(row);
+  if (user.role === "l2") assertLogin2Bill(row);
+  else if (user.role !== "l1") throw new HttpError(403, "You cannot generate documents for this bill");
   if (!row.approved) throw new HttpError(400, "Approve the draft before generating an e-invoice");
   if (user.role === "l2" && row.status !== "approved") throw new HttpError(400, "Bill preparation can generate documents only for an approved, unposted bill");
   if (row.irn && row.irn_status === "ACT") throw new HttpError(400, "An active IRN already exists for this invoice");
@@ -595,7 +605,7 @@ async function generateEwbFor(id, input, user) {
   const row = getBill(id);
   requireSharedBill(row);
   if (user.role === "l2") assertLogin2Bill(row);
-  if (user.role !== "l1" && !(user.role === "l2" && (row.created_role || get("SELECT role FROM users WHERE username=?", row.created_by)?.role) === "l2")) throw new HttpError(403, "You cannot generate documents for this bill");
+  else if (user.role !== "l1") throw new HttpError(403, "You cannot generate documents for this bill");
   if (!row.approved) throw new HttpError(400, "Approve the draft before generating an e-way bill");
   if (user.role === "l2" && row.status !== "approved") throw new HttpError(400, "Bill preparation can generate documents only for an approved, unposted bill");
   if (row.ewb_no && row.ewb_status === "ACT" && new Date(row.ewb_valid_till) > new Date()) {
@@ -807,7 +817,7 @@ async function generateCreditNoteIrn(billId, cnId, user) {
 module.exports = {
   REGENERATION_THRESHOLD,
   getBill, listBills, serialize, serializeList, appendAudit, nextInvoiceNo, assertInvoiceNumberAvailable,
-  createBill, updateBill, submitBill, approveBill, returnBill, assertLogin2Bill, assertBillingOwner, assertBillVisible, setPreparationDestination,
+  createBill, updateBill, submitBill, approveBill, returnBill, assertLogin2Bill, assertUnregisteredPrepBill, assertBillingOwner, assertBillVisible, setPreparationDestination,
   generateIrnFor, generateEwbFor, cancelIrnFor, cancelEwbFor, extendEwbFor, updateTransporterFor,
   postBill, addToSales, addCreditNote, generateCreditNoteIrn, creditNotes, history,
   validateTransporter, requireReviewedPayment
